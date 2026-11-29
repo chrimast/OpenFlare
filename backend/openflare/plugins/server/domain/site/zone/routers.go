@@ -4,30 +4,13 @@
 package zone
 
 import (
-	"errors"
 	"net/http"
 
 	"Wavelet/openflare/plugins/server/kernel/apiutil"
 	"Wavelet/pkg/response"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
-
-func abort(c *gin.Context, err error, missing string) bool {
-	if err == nil {
-		return false
-	}
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.AbortNotFound(c, missing)
-	case err.Error() == errDomainExists:
-		response.AbortConflict(c, err.Error())
-	default:
-		response.AbortBadRequest(c, err.Error())
-	}
-	return true
-}
 
 // ListHandler lists registered Zones.
 // @Summary 获取 Zone 列表
@@ -35,6 +18,7 @@ func abort(c *gin.Context, err error, missing string) bool {
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=[]zone.ListItem}
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones [get]
 func ListHandler(c *gin.Context) {
 	items, err := List(c.Request.Context())
@@ -54,6 +38,7 @@ func ListHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.Zone}
 // @Failure 400 {object} response.Any
 // @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones [post]
 func CreateHandler(c *gin.Context) {
 	var input Input
@@ -74,7 +59,9 @@ func CreateHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "Zone ID"
 // @Success 200 {object} response.Any{data=zone.Overview}
+// @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/overview [get]
 func GetOverviewHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -99,6 +86,7 @@ func GetOverviewHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=zone.Stats}
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/stats [get]
 func GetStatsHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -124,6 +112,7 @@ func GetStatsHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/update [post]
 func UpdateHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -150,6 +139,8 @@ func UpdateHandler(c *gin.Context) {
 // @Success 200 {object} response.Any
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/delete [post]
 func DeleteHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -175,6 +166,7 @@ func DeleteHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/domains [post]
 func CreateDomainHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -206,6 +198,7 @@ func CreateDomainHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
 // @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/domains/{domainId}/update [post]
 func UpdateDomainHandler(c *gin.Context) {
 	zoneID, ok := httpx.IDParam(c)
@@ -237,6 +230,8 @@ func UpdateDomainHandler(c *gin.Context) {
 // @Success 200 {object} response.Any
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/domains/{domainId}/delete [post]
 func DeleteDomainHandler(c *gin.Context) {
 	zoneID, ok := httpx.IDParam(c)
@@ -263,6 +258,7 @@ func DeleteDomainHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=zone.CleanupUnlinkedDomainsResult} "清理结果"
 // @Failure 400 {object} response.Any
 // @Failure 404 {object} response.Any
+// @Failure 500 {object} response.Any
 // @Router /api/v1/d/zones/{id}/domains/cleanup-unlinked [post]
 func CleanupUnlinkedDomainsHandler(c *gin.Context) {
 	zoneID, ok := httpx.IDParam(c)

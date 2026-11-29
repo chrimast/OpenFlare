@@ -4,7 +4,6 @@
 package updater
 
 import (
-	"context"
 	"net/http"
 	"time"
 
@@ -23,6 +22,7 @@ import (
 // @Produce json
 // @Security SessionCookie
 // @Success 200 {object} response.Any{data=updater.Status} "更新状态"
+// @Failure 400 {object} response.Any "上游仓库配置无效或无可用版本"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
 // @Failure 500 {object} response.Any "查询失败"
@@ -30,8 +30,7 @@ import (
 func GetUpdateStatus(c *gin.Context) {
 	status, _, err := defaultManager.status(c.Request.Context())
 	if err != nil {
-		logger.ErrorF(c.Request.Context(), "[Updater] check release failed: %v", err)
-		response.AbortInternal(c, err.Error())
+		abortUpdaterError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(status))
@@ -47,24 +46,17 @@ func GetUpdateStatus(c *gin.Context) {
 // @Failure 400 {object} response.Any "当前版本不可升级"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无管理员权限"
+// @Failure 409 {object} response.Any "已有升级任务正在进行"
 // @Failure 500 {object} response.Any "升级准备失败"
 // @Router /api/v1/admin/update/apply [post]
 func ApplyUpdate(c *gin.Context) {
-	executable, stagedBinary, err := defaultManager.prepareUpgrade(c.Request.Context())
+	ctx := c.Request.Context()
+	executable, stagedBinary, err := defaultManager.prepareUpgrade(ctx)
 	if err != nil {
-		logger.ErrorF(c.Request.Context(), "[Updater] prepare upgrade failed: %v", err)
-		response.AbortBadRequest(c, err.Error())
+		abortUpdaterError(c, err)
 		return
 	}
 
-	logger.InfoF(c.Request.Context(), "[Updater] upgrade prepared; restarting with %s", stagedBinary)
 	c.JSON(http.StatusOK, response.OKNil())
-
-	util.Go(func() {
-		time.Sleep(time.Second)
-		if err := replaceAndRestart(executable, stagedBinary); err != nil {
-			defaultManager.finishUpgrade()
-			logger.ErrorF(context.Background(), "[Updater] replace and restart failed: %v", err)
-		}
-	})
+	defaultManager.scheduleRestart(ctx, executable, stagedBinary)
 }

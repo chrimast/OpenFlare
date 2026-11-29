@@ -65,10 +65,10 @@ func (h *SourceActionHandler) ValidatePayload(payload []byte) ([]byte, error) {
 	decoder := json.NewDecoder(bytes.NewReader(payload))
 	decoder.DisallowUnknownFields()
 	if err := decoder.Decode(&input); err != nil {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	if err := ensureJSONEOF(decoder); err != nil {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	input.Action = strings.TrimSpace(input.Action)
 	input.Actor = strings.TrimSpace(input.Actor)
@@ -81,7 +81,7 @@ func (h *SourceActionHandler) ValidatePayload(payload []byte) ([]byte, error) {
 		input.TriggerType = pagesSourceTriggerManualSync
 	}
 	if !validSourceActionPayload(input) {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	return json.Marshal(input)
 }
@@ -143,7 +143,7 @@ func (h *SourceActionHandler) Execute(ctx context.Context, payload []byte) (*tas
 			return &task.TaskResult{Message: errPagesSourceActionStale}, nil
 		}
 		logger.ErrorF(ctx, "[PagesSource] load source failed: source_id=%d error=%v", input.SourceID, err)
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	if source.ConfigVersion != input.ConfigVersion {
 		task.AppendLog(ctx, "[resolve] Source configuration changed; skipping task")
@@ -164,7 +164,7 @@ func (h *SourceActionHandler) Execute(ctx context.Context, payload []byte) (*tas
 	snapshot, outcome, err := acquireSourceLease(ctx, input.SourceID, input.ConfigVersion, input.Action)
 	if err != nil {
 		logger.ErrorF(ctx, "[PagesSource] acquire lease failed: source_id=%d error=%v", input.SourceID, err)
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	switch outcome {
 	case sourceLeaseBusy:
@@ -190,7 +190,7 @@ func executeGitHubCheckAction(ctx context.Context, snapshot *sourceExecutionSnap
 		if isPermanentSourceSyncError(checkErr) || shouldSkipGitHubActionRetry(checkErr) {
 			return nil, task.PermanentError(checkErr.Error())
 		}
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	if checkResult == nil || checkResult.Stale {
 		return &task.TaskResult{Message: errPagesSourceActionStale}, nil
@@ -218,7 +218,7 @@ func executeSourceSyncAction(
 		if isPermanentSourceSyncError(err) || shouldSkipGitHubActionRetry(err) {
 			return nil, task.PermanentError(errPagesSourceSyncFailed)
 		}
-		return nil, errors.New(errPagesSourceSyncFailed)
+		return nil, newInternalError(errPagesSourceSyncFailed)
 	}
 	if result == nil || result.Stale {
 		task.AppendLog(ctx, "[activate] Source configuration or ownership changed; deployment was not switched")
@@ -308,16 +308,16 @@ func dispatchSourceActionByProject(
 	targetRevision = strings.TrimSpace(targetRevision)
 	confirmedRevision = strings.TrimSpace(confirmedRevision)
 	if action != sourceActionCheck && action != sourceActionSync {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	if !validPagesSourceActor(actor) {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 
 	source, err := repository.GetPagesProjectSourceByProjectID(ctx, projectID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, errors.New(errPagesSourceNotFound)
+			return nil, newNotFoundError(errPagesSourceNotFound)
 		}
 		return nil, err
 	}
@@ -329,7 +329,7 @@ func dispatchSourceActionByProject(
 		return nil, err
 	}
 	if busy {
-		return nil, errors.New(errPagesSourceActionBusy)
+		return nil, newConflictError(errPagesSourceActionBusy)
 	}
 	return dispatchSourceActionSnapshot(ctx, *source, action, actor, targetRevision, confirmedRevision, "manual")
 }
@@ -342,19 +342,19 @@ func validateSourceActionPreflight(
 	confirmedRevision string,
 ) error {
 	if source == nil {
-		return errors.New(errPagesSourceNotFound)
+		return newNotFoundError(errPagesSourceNotFound)
 	}
 	if source.SourceType != PagesSourceTypeRemoteURL && source.SourceType != PagesSourceTypeGitHubRelease {
-		return errors.New(errPagesSourceTypeUnsupported)
+		return newValidationError(errPagesSourceTypeUnsupported)
 	}
 	if action == sourceActionCheck && source.SourceType == PagesSourceTypeRemoteURL {
-		return errors.New(errPagesSourceCheckUnsupported)
+		return newValidationError(errPagesSourceCheckUnsupported)
 	}
 	if source.SourceType == PagesSourceTypeRemoteURL && (targetRevision != "" || confirmedRevision != "") {
-		return errors.New(errPagesSourceActionInvalid)
+		return newValidationError(errPagesSourceActionInvalid)
 	}
 	if action == sourceActionCheck && (targetRevision != "" || confirmedRevision != "") {
-		return errors.New(errPagesSourceActionInvalid)
+		return newValidationError(errPagesSourceActionInvalid)
 	}
 	if source.SourceType == PagesSourceTypeGitHubRelease && action == sourceActionSync {
 		if err := preflightGitHubSyncConfirmation(ctx, source.ID, confirmedRevision); err != nil {
@@ -403,7 +403,7 @@ func dispatchSourceActionSnapshotWithTrigger(
 		ConfirmedRevision: confirmedRevision,
 	})
 	if err != nil {
-		return nil, errors.New(errPagesSourceActionInvalid)
+		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 	payload, err := handler.ValidatePayload(rawPayload)
 	if err != nil {
@@ -412,16 +412,24 @@ func dispatchSourceActionSnapshotWithTrigger(
 	taskID, err := task.DispatchTask(ctx, TaskTypePagesSourceAction, payload, triggeredBy)
 	if err != nil {
 		logger.ErrorF(ctx, "[PagesSource] dispatch action failed: project_id=%d source_id=%d action=%s error=%v", source.ProjectID, source.ID, action, err)
-		return nil, errors.New(errPagesSourceTaskDispatchFailed)
+		return nil, newInternalError(errPagesSourceTaskDispatchFailed)
 	}
 	execution, err := repository.GetTaskExecutionByTaskID(ctx, taskID)
 	if err != nil {
 		logger.ErrorF(ctx, "[PagesSource] load dispatched execution failed: source_id=%d task_id=%s error=%v", source.ID, taskID, err)
-		return nil, errors.New(errPagesSourceTaskDispatchFailed)
+		return nil, newInternalError(errPagesSourceTaskDispatchFailed)
 	}
 	return &SourceActionReceipt{
 		TaskID:      taskID,
 		ExecutionID: strconv.FormatUint(execution.ID, 10),
 		Action:      action,
 	}, nil
+}
+
+// RegisterTasks registers Pages deployment source async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: PagesSourceScanTask, Handler: &SourceScanHandler{}, Meta: PagesSourceScanMeta},
+		task.Definition{Type: PagesSourceActionTask, Handler: &SourceActionHandler{}, Meta: PagesSourceActionMeta},
+	)
 }

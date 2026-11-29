@@ -33,6 +33,7 @@ func handleLogicError(c *gin.Context, err error) bool {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes [get]
 func ListNodesHandler(c *gin.Context) {
 	nodes, err := ListNodes(c.Request.Context())
@@ -54,6 +55,7 @@ func ListNodesHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes [post]
 func CreateNodeHandler(c *gin.Context) {
 	var input Input
@@ -80,6 +82,7 @@ func CreateNodeHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/update [post]
 func UpdateNodeHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -108,6 +111,7 @@ func UpdateNodeHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/delete [post]
 func DeleteNodeHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -129,6 +133,7 @@ func DeleteNodeHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=node.BootstrapView} "引导令牌"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/bootstrap-token [get]
 func GetBootstrapTokenHandler(c *gin.Context) {
 	view, err := GetBootstrapToken(c.Request.Context())
@@ -147,6 +152,7 @@ func GetBootstrapTokenHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=node.BootstrapView} "新引导令牌"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/bootstrap-token/rotate [post]
 func RotateBootstrapTokenHandler(c *gin.Context) {
 	view, err := RotateBootstrapToken(c.Request.Context())
@@ -168,6 +174,7 @@ func RotateBootstrapTokenHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/agent-release [get]
 func GetAgentReleaseHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -194,6 +201,7 @@ func GetAgentReleaseHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/agent-update [post]
 func RequestAgentUpdateHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -225,6 +233,7 @@ func RequestAgentUpdateHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/edge-restart [post]
 func RequestEdgeRestartHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -249,6 +258,7 @@ func RequestEdgeRestartHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/force-sync [post]
 func RequestForceSyncHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -276,6 +286,7 @@ func RequestForceSyncHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/observability [get]
 func GetObservabilityHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -305,6 +316,7 @@ func GetObservabilityHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/observability/cleanup [post]
 func CleanupHealthEventsHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -382,13 +394,7 @@ func GetNodeHandler(c *gin.Context) {
 		return
 	}
 	view, err := GetNode(c.Request.Context(), id)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		response.AbortNotFound(c, errNodeNotFound)
-		return
-	}
-	if err != nil {
-		logger.ErrorF(c.Request.Context(), "Failed to get node: %v", err)
-		response.AbortInternal(c, errListNodesFailed)
+	if handleLogicError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(view))
@@ -405,6 +411,7 @@ func GetNodeHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/certificate-deliveries [get]
 func GetCertificateDeliveriesHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -431,6 +438,7 @@ func GetCertificateDeliveriesHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/quarantine [post]
 func QuarantineNodeHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -462,6 +470,7 @@ func QuarantineNodeHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或节点不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/nodes/{id}/unquarantine [post]
 func UnquarantineNodeHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)

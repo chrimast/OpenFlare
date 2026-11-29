@@ -64,25 +64,37 @@ type WarmImageCachePayload struct {
 // WarmImageCacheHandler serially warms compressed image cache entries.
 type WarmImageCacheHandler struct{}
 
+var (
+	_ task.TaskHandler      = (*WarmImageCacheHandler)(nil)
+	_ task.PayloadValidator = (*WarmImageCacheHandler)(nil)
+)
+
 // ValidatePayload validates and normalizes image cache warmup parameters.
 func (h *WarmImageCacheHandler) ValidatePayload(payload []byte) ([]byte, error) {
 	if len(payload) == 0 {
-		return nil, errors.New(ErrImageCacheWarmupPayloadRequired)
+		return nil, errors.New(errImageCacheWarmupPayloadRequired)
 	}
 
 	var req WarmImageCachePayload
 	if err := json.Unmarshal(payload, &req); err != nil {
-		return nil, fmt.Errorf(ErrInvalidImageCacheWarmupPayload, err)
+		return nil, fmt.Errorf(errInvalidImageCacheWarmupPayload, err)
 	}
 
 	req.Quality = strings.ToLower(strings.TrimSpace(req.Quality))
-	if req.Quality != ImageQualityLow &&
-		req.Quality != ImageQualityMedium &&
-		req.Quality != ImageQualityHigh {
-		return nil, errors.New(ErrInvalidImageCacheWarmupQuality)
+	if req.Quality != imageQualityLow &&
+		req.Quality != imageQualityMedium &&
+		req.Quality != imageQualityHigh {
+		return nil, errors.New(errInvalidImageCacheWarmupQuality)
 	}
 
 	return json.Marshal(req)
+}
+
+type warmupCounters struct {
+	processed int
+	cached    int
+	generated int
+	failed    int
 }
 
 // Execute serially converts all managed images to WebP cache entries.
@@ -95,22 +107,16 @@ func (h *WarmImageCacheHandler) Execute(ctx context.Context, payload []byte) (*c
 
 	var req WarmImageCachePayload
 	if err := json.Unmarshal(normalizedPayload, &req); err != nil {
-		return nil, fmt.Errorf(ErrParseImageCacheWarmupPayload, err)
+		return nil, fmt.Errorf(errParseImageCacheWarmupPayload, err)
 	}
 
 	logger.InfoF(ctx, "等待获取图片缓存预热执行锁，质量: %s", req.Quality)
 	warmImageCacheMu.Lock()
 	defer warmImageCacheMu.Unlock()
 
-	const (
-		batchSize      = 50
-		maxFailureLogs = 5
-	)
+	const batchSize = 50
 	var lastID uint64
-	var totalProcessed int
-	var totalCached int
-	var totalGenerated int
-	var totalFailed int
+	var totals warmupCounters
 
 	logger.InfoF(ctx, "开始串行预热图片压缩缓存，质量: %s，每批: %d", req.Quality, batchSize)
 
@@ -138,7 +144,6 @@ func (h *WarmImageCacheHandler) Execute(ctx context.Context, payload []byte) (*c
 			logger.ErrorF(ctx, "查询图片上传记录失败: %v", err)
 			return nil, fmt.Errorf(shared.ErrQueryImagesForCacheWarmup, err)
 		}
-
 		if len(uploads) == 0 {
 			break
 		}
@@ -185,11 +190,69 @@ func (h *WarmImageCacheHandler) Execute(ctx context.Context, payload []byte) (*c
 
 	msg := fmt.Sprintf(
 		"Image cache warmup completed; processed %d, generated %d, hits %d, failed %d",
-		totalProcessed,
-		totalGenerated,
-		totalCached,
-		totalFailed,
+		totals.processed,
+		totals.generated,
+		totals.cached,
+		totals.failed,
 	)
 	logger.InfoF(ctx, "%s", msg)
 	return &contracts.TaskResultDTO{Message: msg}, nil
+}
+
+func warmImageCacheBatch(
+	ctx context.Context,
+	uploads []model.Upload,
+	quality string,
+	totals *warmupCounters,
+) (uint64, error) {
+	const maxFailureLogs = 5
+	var lastID uint64
+	var batch warmupCounters
+
+	for i := range uploads {
+		if err := ctx.Err(); err != nil {
+			return lastID, fmt.Errorf("image cache warmup canceled: %w", err)
+		}
+
+		upload := &uploads[i]
+		totals.processed++
+		lastID = upload.ID
+
+		_, cacheHit, err := ensureCompressedImageCache(ctx, upload, quality)
+		if err != nil {
+			totals.failed++
+			batch.failed++
+			if totals.failed <= maxFailureLogs {
+				task.AppendLog(ctx, "Failed to process image [ID:%d]: %v", upload.ID, err)
+			}
+			continue
+		}
+		if cacheHit {
+			totals.cached++
+			batch.cached++
+			continue
+		}
+		totals.generated++
+		batch.generated++
+	}
+
+	task.AppendLog(
+		ctx,
+		"Batch completed, last ID: %d, generated: %d, hits: %d, failed: %d",
+		lastID,
+		batch.generated,
+		batch.cached,
+		batch.failed,
+	)
+	return lastID, nil
+}
+
+// RegisterTasks registers upload domain async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: StorageMigrationTask, Handler: &MigrationHandler{}, Meta: StorageMigrationMeta},
+		task.Definition{Type: SystemCleanupTask, Handler: &SystemCleanupHandler{}, Meta: SystemCleanupMeta},
+		task.Definition{Type: WarmImageCacheTask, Handler: &WarmImageCacheHandler{}, Meta: WarmImageCacheMeta},
+		task.Definition{Type: RebuildUploadStatsTask, Handler: &RebuildUploadStatsHandler{}, Meta: RebuildUploadStatsMeta},
+	)
 }

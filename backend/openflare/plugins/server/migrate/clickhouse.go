@@ -8,9 +8,9 @@ import (
 	"context"
 	"database/sql"
 	"embed"
+	"fmt"
 	"io/fs"
 	"log"
-	"time"
 
 	"Wavelet/openflare/plugins/server/kernel/runtimeconfig"
 
@@ -21,8 +21,6 @@ import (
 const (
 	clickhouseMigrationDir      = "clickhouse"
 	clickhouseGooseVersionTable = "goose_clickhouse_version"
-	clickhouseMaxExecTime       = 60
-	clickhouseReadTimeoutFactor = 2
 )
 
 //go:embed clickhouse/*.sql
@@ -91,7 +89,6 @@ func UpClickHouse() error {
 		log.Printf("[ClickHouse] get migrated goose version failed: %v\n", err)
 		return err
 	}
-	closeClickHouseDB(sqlDB)
 
 	log.Println("[ClickHouse] goose migrate success")
 	return nil

@@ -107,7 +107,7 @@ func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
 	view, err := CreateProxyRoute(ctx, Input{
 		SiteName:       "pages",
 		ZoneDomainIDs:  []uint{domain.ID},
-		UpstreamType:   proxyRouteUpstreamTypePages,
+		UpstreamType:   edgeconfig.UpstreamTypePages,
 		PagesProjectID: &project.ID,
 		Enabled:        true,
 	})

@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"gorm.io/gorm"
 )
@@ -84,21 +83,25 @@ func DefaultConfig() Config {
 	}
 }
 
+func parseConfigJSON(raw string) (Config, error) {
+	cfg := DefaultConfig()
+	if strings.TrimSpace(raw) == "" {
+		return cfg, nil
+	}
+	if err := json.Unmarshal([]byte(raw), &cfg); err != nil {
+		return Config{}, err
+	}
+	return cfg, nil
+}
+
 // LoadConfig loads the active storage configuration.
 func LoadConfig(ctx context.Context) (Config, error) {
 	pubSubOnce.Do(startPubSubListener)
 
-	cacheMutex.RLock()
-	isCacheValid := time.Since(lastChecked) < 5*time.Second && activeConfigJSON != ""
-	configJSON := activeConfigJSON
-	cacheMutex.RUnlock()
-
-	if isCacheValid {
-		cfg := DefaultConfig()
-		if strings.TrimSpace(configJSON) != "" {
-			if err := json.Unmarshal([]byte(configJSON), &cfg); err != nil {
-				return Config{}, fmt.Errorf("parse storage config from cache: %w", err)
-			}
+	if configJSON, ok := cachedConfigJSON(); ok {
+		cfg, err := parseConfigJSON(configJSON)
+		if err != nil {
+			return Config{}, fmt.Errorf("parse storage config from cache: %w", err)
 		}
 		return cfg, nil
 	}
@@ -196,7 +199,7 @@ func saveSystemConfig(ctx context.Context, key string, value any, description st
 func upsertSystemConfig(_ context.Context, tx *gorm.DB, key string, value any, description string) error {
 	data, err := json.Marshal(value)
 	if err != nil {
-		return fmt.Errorf("marshal %s: %w", key, err)
+		return fmt.Errorf("marshal %s: %w", model.ConfigKeyStorageConfig, err)
 	}
 	type sysConfig struct {
 		Key         string `gorm:"primaryKey"`

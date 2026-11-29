@@ -30,12 +30,8 @@ var (
 
 // ResetAccessCaches clears in-process upload access caches.
 func ResetAccessCaches() {
-	ResetMigrationAccessCache()
-
-	fileAccessWhitelistMu.Lock()
-	fileAccessWhitelistValid = false
-	fileAccessWhitelistTypes = nil
-	fileAccessWhitelistMu.Unlock()
+	migrationAccessCache.reset()
+	fileAccessWhitelistCache.reset()
 }
 
 // PublishAccessCacheInvalidation broadcasts upload access cache eviction to all nodes.
@@ -46,8 +42,25 @@ func PublishAccessCacheInvalidation(ctx context.Context) {
 	ResetAccessCaches()
 }
 
-// IsFilePublic reports whether uploadType is in the public access whitelist.
-func IsFilePublic(ctx context.Context, uploadType string) bool {
+// StopAccessCacheListener stops the Redis Pub/Sub subscription listener and resets the sync.Once guard.
+func StopAccessCacheListener() {
+	accessListenerMu.Lock()
+	cancel := accessListenerCancel
+	done := accessListenerDone
+	accessListenerCancel = nil
+	accessListenerDone = nil
+	accessListenerMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			<-done
+		}
+	}
+	accessListenerOnce = sync.Once{}
+}
+
+func isFilePublic(ctx context.Context, uploadType string) bool {
 	whitelist := loadFileAccessWhitelist(ctx)
 	_, ok := whitelist[strings.ToLower(uploadType)]
 	return ok
@@ -150,4 +163,36 @@ func parseCommaSeparatedWhitelist(value string) []string {
 		}
 	}
 	return whitelist
+}
+
+func loadMigrationAccessState(ctx context.Context) migrationAccessState {
+	ensureAccessCacheListener()
+	return migrationAccessCache.get(ctx, buildMigrationAccessState)
+}
+
+func buildMigrationAccessState(ctx context.Context) migrationAccessState {
+	execution, ok, err := latestMigrationExecution(ctx)
+	if err != nil {
+		return migrationAccessState{LoadErr: err, ReadOnly: true}
+	}
+	if !ok {
+		return migrationAccessState{}
+	}
+
+	state := migrationAccessState{
+		ReadOnly: execution.Status != model.TaskExecutionStatusSucceeded,
+	}
+	if execution.Status == model.TaskExecutionStatusSucceeded {
+		return state
+	}
+
+	target, err := parseMigrationTargetConfig(ctx, []byte(execution.Payload))
+	if err != nil {
+		state.TargetErr = err
+		return state
+	}
+
+	state.Target = target
+	state.HasTarget = true
+	return state
 }

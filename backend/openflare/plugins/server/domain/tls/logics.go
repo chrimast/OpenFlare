@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"mime/multipart"
 	"strings"
@@ -147,10 +146,7 @@ func CreateCertificate(ctx context.Context, input CertificateInput) (*model.TLSC
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.CreateTLSCertificateRecord(ctx, certificate); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, errors.New(errCertificateNameExists)
-		}
+	if err = mapCertSaveError(repository.CreateTLSCertificateRecord(ctx, certificate)); err != nil {
 		return nil, err
 	}
 	return sanitizeCertificateForResponse(certificate), nil
@@ -159,7 +155,7 @@ func CreateCertificate(ctx context.Context, input CertificateInput) (*model.TLSC
 // CreateCertificateFromFiles 从上传文件创建证书。
 func CreateCertificateFromFiles(ctx context.Context, name string, certFile *multipart.FileHeader, keyFile *multipart.FileHeader, remark string) (*model.TLSCertificate, error) {
 	if certFile == nil || keyFile == nil {
-		return nil, errors.New(errCertificateFilesRequired)
+		return nil, badRequestError(errCertificateFilesRequired)
 	}
 	certContent, err := readMultipartFile(certFile)
 	if err != nil {
@@ -187,10 +183,7 @@ func UpdateCertificate(ctx context.Context, id uint, input CertificateInput) (*m
 	if err != nil {
 		return nil, err
 	}
-	if err = repository.SaveTLSCertificate(ctx, certificate); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, errors.New(errCertificateNameExists)
-		}
+	if err = mapCertSaveError(repository.SaveTLSCertificate(ctx, certificate)); err != nil {
 		return nil, err
 	}
 	return sanitizeCertificateForResponse(certificate), nil
@@ -216,17 +209,11 @@ func ApplyCertificate(ctx context.Context, input ApplyInput) (*model.TLSCertific
 	}
 	fillAcmeCertificateFields(cert, input)
 	if cert.Name == "" {
-		return nil, errors.New(errCertificateNameRequired)
+		return nil, badRequestError(errCertificateNameRequired)
 	}
-	if err := repository.CreateTLSCertificateRecord(ctx, cert); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, errors.New(errCertificateNameExists)
-		}
+	if err := mapCertSaveError(repository.CreateTLSCertificateRecord(ctx, cert)); err != nil {
 		return nil, err
 	}
-
-	// 先取响应快照再启动异步续签：sanitize 会整体拷贝 cert，若与异步 goroutine
-	// 的字段写入并发会构成数据竞争（生产真实问题）。
 	returned := sanitizeCertificateForResponse(cert)
 
 	obtainFn := obtainTLSCertificate // 捕获当前实现，避免 goroutine 内读可变包变量（测试热替换）
@@ -245,19 +232,15 @@ func UpdateACMECertificate(ctx context.Context, id uint, input ApplyInput) (*mod
 		return nil, err
 	}
 	if cert.Provider != tlsProviderACME {
-		return nil, errors.New(errCertificateOnlyACME)
+		return nil, conflictError(errCertificateOnlyACME)
 	}
 	fillAcmeCertificateFields(cert, input)
 	if cert.Name == "" {
-		return nil, errors.New(errCertificateNameRequired)
+		return nil, badRequestError(errCertificateNameRequired)
 	}
-	if err := repository.SaveTLSCertificate(ctx, cert); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, errors.New(errCertificateNameExists)
-		}
+	if err := mapCertSaveError(repository.SaveTLSCertificate(ctx, cert)); err != nil {
 		return nil, err
 	}
-
 	returned := sanitizeCertificateForResponse(cert)
 
 	obtainFn := obtainTLSCertificate // 捕获当前实现，避免 goroutine 内读可变包变量（测试热替换）
@@ -276,20 +259,17 @@ func ConvertCertificateToACME(ctx context.Context, id uint, input ApplyInput) (*
 		return nil, err
 	}
 	if cert.Provider != "upload" {
-		return nil, errors.New(errCertificateOnlyUploadConvert)
+		return nil, conflictError(errCertificateOnlyUploadConvert)
 	}
 	if cert.ApplyStatus == tlsApplyStatusApplying {
-		return nil, errors.New(errCertificateAlreadyApplying)
+		return nil, conflictError(errCertificateAlreadyApplying)
 	}
 	fillAcmeCertificateFields(cert, input)
 	if cert.Name == "" {
-		return nil, errors.New(errCertificateNameRequired)
+		return nil, badRequestError(errCertificateNameRequired)
 	}
 	cert.ApplyMessage = ""
-	if err := repository.SaveTLSCertificate(ctx, cert); err != nil {
-		if isUniqueConstraintError(err) {
-			return nil, errors.New(errCertificateNameExists)
-		}
+	if err := mapCertSaveError(repository.SaveTLSCertificate(ctx, cert)); err != nil {
 		return nil, err
 	}
 
@@ -301,7 +281,7 @@ func ConvertCertificateToACME(ctx context.Context, id uint, input ApplyInput) (*
 		}
 		latest, err := repository.GetTLSCertificateByID(asyncCtx, cert.ID)
 		if err != nil {
-			return
+			return err
 		}
 		latest.Provider = tlsProviderACME
 		latest.ApplyStatus = tlsApplyStatusReady
@@ -328,7 +308,7 @@ func dispatchACMERenewal(ctx context.Context, id uint, revokePrevious bool, trig
 		return nil, err
 	}
 	if cert.Provider != tlsProviderACME {
-		return nil, errors.New(errCertificateOnlyACMERenew)
+		return nil, conflictError(errCertificateOnlyACMERenew)
 	}
 
 	reqPayload := SSLSingleRenewPayload{
@@ -379,7 +359,7 @@ func UpdateDNSAccount(ctx context.Context, id uint, input DNSAccountInput) (*mod
 		return nil, err
 	}
 	if input.Type != account.Type {
-		return nil, dnsAccountInputError(errDNSAccountTypeChange)
+		return nil, badRequestError(errDNSAccountTypeChange)
 	}
 	if err = applyDNSAccountInput(account, input); err != nil {
 		return nil, err
@@ -392,18 +372,14 @@ func UpdateDNSAccount(ctx context.Context, id uint, input DNSAccountInput) (*mod
 	return dnsaccount.Refresh(ctx, account.ID)
 }
 
-type dnsAccountInputError string
-
-func (err dnsAccountInputError) Error() string { return string(err) }
-
 func applyDNSAccountInput(account *model.DNSAccount, input DNSAccountInput) error {
 	name, provider := strings.TrimSpace(input.Name), strings.ToLower(strings.TrimSpace(input.Type))
 	authorization := strings.TrimSpace(input.Authorization)
 	if name == "" {
-		return dnsAccountInputError(errDNSAccountNameRequired)
+		return badRequestError(errDNSAccountNameRequired)
 	}
 	if err := dnsprovider.ValidateCredentials(provider, authorization); err != nil {
-		return dnsAccountInputError(err.Error())
+		return badRequestWrap(err)
 	}
 	sealed, err := credential.Seal(authorization)
 	if err != nil {
@@ -423,14 +399,14 @@ func DeleteDNSAccount(ctx context.Context, id uint) error {
 		return err
 	}
 	if count > 0 {
-		return dnsAccountInputError(errDNSAccountInUse)
+		return conflictError(errDNSAccountInUse)
 	}
 	used, err := repository.DNSAccountHasPointingRecords(ctx, id)
 	if err != nil {
 		return err
 	}
 	if used {
-		return dnsAccountInputError(errDNSAccountUsedByDNS)
+		return conflictError(errDNSAccountUsedByDNS)
 	}
 	return repository.DeleteDNSAccountRecord(ctx, id)
 }
@@ -444,23 +420,52 @@ func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
 	return sanitizeAcmeAccountForResponse(account), nil
 }
 
+func startAsyncCertificateObtain(ctx context.Context, cert *model.TLSCertificate, afterSuccess func(context.Context, uint) error) {
+	// Snapshot struct value and capture obtainTLSCertificate before spawning goroutine.
+	certClone := *cert
+	obtainFn := obtainTLSCertificate
+	asyncCtx := context.WithoutCancel(ctx)
+	go func(c *model.TLSCertificate) {
+		if err := obtainFn(asyncCtx, c); err != nil {
+			logger.WarnF(asyncCtx, "[TLS] async ACME obtain failed for cert %d: %v", c.ID, err)
+			return
+		}
+		if afterSuccess == nil {
+			return
+		}
+		if err := afterSuccess(asyncCtx, c.ID); err != nil {
+			logger.WarnF(asyncCtx, "[TLS] async post-obtain finalize failed for cert %d: %v", c.ID, err)
+		}
+	}(&certClone)
+}
+
+func mapCertSaveError(err error) error {
+	if err == nil {
+		return nil
+	}
+	if repository.IsUniqueConstraintError(err) {
+		return conflictError(errCertificateNameExists)
+	}
+	return err
+}
+
 func buildCertificate(_ context.Context, existing *model.TLSCertificate, input CertificateInput) (*model.TLSCertificate, error) {
 	name := strings.TrimSpace(input.Name)
 	certPEM := strings.TrimSpace(input.CertPEM)
 	keyPEM := strings.TrimSpace(input.KeyPEM)
 	remark := strings.TrimSpace(input.Remark)
 	if name == "" {
-		return nil, errors.New(errCertificateNameRequired)
+		return nil, badRequestError(errCertificateNameRequired)
 	}
 	if certPEM == "" || keyPEM == "" {
-		return nil, errors.New(errCertificateContentRequired)
+		return nil, badRequestError(errCertificateContentRequired)
 	}
 	parsed, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM))
 	if err != nil {
-		return nil, fmt.Errorf("%s: %w", errCertificateContentInvalid, err)
+		return nil, badRequestWrap(fmt.Errorf("%s: %w", errCertificateContentInvalid, err))
 	}
 	if len(parsed.Certificate) == 0 {
-		return nil, errors.New(errCertificateContentInvalid)
+		return nil, badRequestError(errCertificateContentInvalid)
 	}
 	leaf, err := parseLeafCertificate(certPEM)
 	if err != nil {
@@ -507,7 +512,7 @@ func ensureCertificateNotReferenced(ctx context.Context, id uint) error {
 		return err
 	}
 	if count > 0 {
-		return errors.New(errCertificateDeleteReferenced)
+		return conflictError(errCertificateDeleteReferenced)
 	}
 	return nil
 }

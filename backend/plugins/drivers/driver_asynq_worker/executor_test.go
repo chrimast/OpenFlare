@@ -8,7 +8,6 @@ import (
 	"Wavelet/pkg/testhelper"
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -65,15 +64,7 @@ func successHandler() *mockHandler {
 	}
 }
 
-// failHandler 返回失败的处理器
-func failHandler() *mockHandler {
-	return &mockHandler{
-		executeFunc: func(ctx context.Context, payload []byte) (*TaskResult, error) {
-			AppendLog(ctx, "开始执行任务")
-			return nil, fmt.Errorf("模拟执行失败: 数据库连接超时")
-		},
-	}
-}
+// failHandler intentionally unused after removing mock-only test; keep successHandler for setupTest.
 
 const testTaskType = "test:mock_task"
 
@@ -101,7 +92,6 @@ func setupTest(t *testing.T) func() {
 }
 
 func TestRegisterAndGetHandler(t *testing.T) {
-	_ = testTaskType
 	cleanup := setupTest(t)
 	defer cleanup()
 
@@ -113,6 +103,24 @@ func TestRegisterAndGetHandler(t *testing.T) {
 	// 未注册的 handler
 	_, ok = getHandler("nonexistent")
 	assert.False(t, ok, "non-existent handler should return false")
+}
+
+func TestDispatchTaskRejectsNilAsynqClient(t *testing.T) {
+	cleanup := setupTest(t)
+	defer cleanup()
+
+	RegisterTaskMeta(TaskMeta{Type: testTaskType, AsynqTask: testTaskType, Name: "Nil client test", Queue: QueueDefault})
+	AsynqClient = nil
+
+	_, err := DispatchTask(context.Background(), testTaskType, nil, "manual")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), errAsynqClientNotInitialized)
+}
+
+func TestProcessTaskUnregisteredHandlerReturnsError(t *testing.T) {
+	err := ProcessTask(context.Background(), asynq.NewTask("test:unregistered_task_type", nil))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "unregistered task handler")
 }
 
 func TestGetTaskIDFromContext(t *testing.T) {
@@ -378,12 +386,13 @@ func TestCompleteTaskExecutionFlushesLog(t *testing.T) {
 	completeTaskExecution(
 		ctx,
 		execution,
-		asynq.NewTask(testTaskType, nil),
+		testTaskType,
 		100*time.Millisecond,
 		finishTime,
 		&TaskResult{Message: "处理完成"},
 		nil,
 		trace.SpanFromContext(ctx),
+		false,
 	)
 
 	found, err := GetTaskExecutionByTaskID(ctx, execution.TaskID)

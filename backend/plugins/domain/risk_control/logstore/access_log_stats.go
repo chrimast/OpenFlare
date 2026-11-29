@@ -56,7 +56,7 @@ func GetDailyTrend(ctx context.Context, days int) ([]DailyTrend, error) {
 
 	result := make([]analyticsmodel.DailyTrend, 0, days)
 	for i := days - 1; i >= 0; i-- {
-		dateStr := time.Now().AddDate(0, 0, -i).Format("2006-01-02")
+		dateStr := now.AddDate(0, 0, -i).Format("2006-01-02")
 		result = append(result, analyticsmodel.DailyTrend{
 			Date:  dateStr,
 			Count: trendMap[dateStr],

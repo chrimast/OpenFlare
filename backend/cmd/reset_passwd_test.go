@@ -6,17 +6,17 @@ package cli
 import (
 	"Wavelet/pkg/testhelper"
 	"bytes"
-	"io"
-	"os"
+	"strings"
 	"testing"
 	"time"
 
 	userdomain "Wavelet/plugins/domain/user"
 )
 
-func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
+func seedTestUser(t *testing.T, id uint64, username string) (*gorm.DB, model.User) {
+	t.Helper()
 	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
-	defer cleanup()
+	t.Cleanup(cleanup)
 
 	// Seed test user
 	user := userdomain.User{
@@ -27,30 +27,31 @@ func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
 		IsActive:    true,
 		LastLoginAt: time.Now(),
 	}
-	_ = user.SetEncryptedPassword("oldpassword")
-	if err := dbConn.Create(&user).Error; err != nil {
-		t.Fatalf("failed to create test user: %v", err)
-	}
+	require.NoError(t, u.SetEncryptedPassword("oldpassword"))
+	require.NoError(t, dbConn.Create(&u).Error)
+	return dbConn, u
+}
+
+func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
+	dbConn, u := seedTestUser(t, 1001, "testuser1")
 
 	// Create access token to test invalidation/deletion
 	token := userdomain.AccessToken{
 		ID:          1,
-		UserID:      user.ID,
+		UserID:      u.ID,
 		Name:        "testtoken",
 		TokenHash:   "somehash",
 		MaskedToken: "some...",
 	}
-	if err := dbConn.Create(&token).Error; err != nil {
-		t.Fatalf("failed to create access token: %v", err)
-	}
+	require.NoError(t, dbConn.Create(&token).Error)
 
-	// Override PreRun to bypass goose migrations in unit tests
-	oldPreRun := resetPasswdCmd.PreRun
-	resetPasswdCmd.PreRun = nil
-	defer func() { resetPasswdCmd.PreRun = oldPreRun }()
+	cmd := newResetPasswdCommandWithMigrate(nil)
+	var out bytes.Buffer
+	cmd.SetOut(&out)
+	cmd.SetErr(&out)
+	cmd.SetArgs([]string{"--user", "testuser1", "--password", "newpassword123"})
 
-	// Execute command with args
-	rootCmd.SetArgs([]string{"reset-passwd", "--user", "testuser1", "--password", "newpassword123"})
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
 
 	// Capture output
 	oldStdout := os.Stdout
@@ -82,7 +83,6 @@ func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
 		t.Errorf("password was not updated correctly in DB")
 	}
 
-	// Verify token deleted
 	var count int64
 	dbConn.Model(&userdomain.AccessToken{}).Where("user_id = ?", user.ID).Count(&count)
 	if count != 0 {
@@ -91,8 +91,7 @@ func TestResetPasswdCmd_WithUserAndPassword(t *testing.T) {
 }
 
 func TestResetPasswdCmd_WithUserAndRandomPassword(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
-	defer cleanup()
+	dbConn, u := seedTestUser(t, 1002, "testuser2")
 
 	// Seed test user
 	user := userdomain.User{
@@ -108,10 +107,7 @@ func TestResetPasswdCmd_WithUserAndRandomPassword(t *testing.T) {
 		t.Fatalf("failed to create test user: %v", err)
 	}
 
-	// Override PreRun
-	oldPreRun := resetPasswdCmd.PreRun
-	resetPasswdCmd.PreRun = nil
-	defer func() { resetPasswdCmd.PreRun = oldPreRun }()
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
 
 	// Reset flags
 	usernameFlag = ""
@@ -152,8 +148,7 @@ func TestResetPasswdCmd_WithUserAndRandomPassword(t *testing.T) {
 }
 
 func TestResetPasswdCmd_InteractiveMode(t *testing.T) {
-	dbConn, _, cleanup := testhelper.SetupTestEnvironment(t)
-	defer cleanup()
+	dbConn, u := seedTestUser(t, 1003, "testuser3")
 
 	// Seed test user
 	user := userdomain.User{
@@ -169,10 +164,7 @@ func TestResetPasswdCmd_InteractiveMode(t *testing.T) {
 		t.Fatalf("failed to create test user: %v", err)
 	}
 
-	// Override PreRun
-	oldPreRun := resetPasswdCmd.PreRun
-	resetPasswdCmd.PreRun = nil
-	defer func() { resetPasswdCmd.PreRun = oldPreRun }()
+	require.NoError(t, cmd.ExecuteContext(t.Context()))
 
 	// Mock stdin
 	inR, inW, err := os.Pipe()

@@ -3,7 +3,8 @@
 
 package upload
 
-// Upload size, path, media quality, and cache constants shared across subpackages.
+import "time"
+
 const (
 	MaxUploadSize           = 32 * 1024 * 1024 // 32MB
 	DetectContentBytes      = 512              // http.DetectContentType 需要的最小字节数

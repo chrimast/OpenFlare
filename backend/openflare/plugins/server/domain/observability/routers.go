@@ -14,6 +14,20 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+func abortObservabilityError(c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var ve *validationError
+	if errors.As(err, &ve) {
+		response.AbortBadRequest(c, ve.Error())
+		return true
+	}
+	logger.ErrorF(c.Request.Context(), "[Observability] API failed: %v", err)
+	response.AbortInternal(c, errObservabilityOperation)
+	return true
+}
+
 // GetAccessLogOverviewHandler 获取访问日志概览。
 // @Summary 获取访问日志概览
 // @Description 返回访问日志汇总指标、趋势与 Top 排行，需要管理员权限
@@ -298,7 +312,7 @@ func readAccessLogQuery(c *gin.Context) (AccessLogQuery, error) {
 	if raw := c.Query("status_code"); raw != "" {
 		code, err := strconv.Atoi(raw)
 		if err != nil || code < 100 || code > 599 {
-			return AccessLogQuery{}, errors.New(errInvalidStatusCode)
+			return AccessLogQuery{}, newValidationError(errInvalidStatusCode)
 		}
 		query.StatusCode = code
 	}

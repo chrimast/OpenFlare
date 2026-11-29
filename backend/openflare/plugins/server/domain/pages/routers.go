@@ -27,41 +27,33 @@ func handleLogicError(c *gin.Context, err error) bool {
 }
 
 func handleSourceLogicError(c *gin.Context, err error) bool {
+	return abortPagesError(c, err, errPagesSourceNotFound, errPagesSourceInternal)
+}
+
+func abortPagesError(c *gin.Context, err error, notFoundMsg, internalMsg string) bool {
 	if err == nil {
 		return false
 	}
-	if errors.Is(err, gorm.ErrRecordNotFound) || err.Error() == errPagesSourceNotFound {
-		response.AbortNotFound(c, errPagesSourceNotFound)
+	var le *logicError
+	if errors.As(err, &le) {
+		switch le.status {
+		case http.StatusBadRequest:
+			response.AbortBadRequest(c, le.msg)
+		case http.StatusNotFound:
+			response.AbortNotFound(c, le.msg)
+		case http.StatusConflict:
+			response.AbortConflict(c, le.msg)
+		default:
+			response.AbortInternal(c, internalMsg)
+		}
 		return true
 	}
-	switch err.Error() {
-	case errPagesSourceActionBusy:
-		response.AbortConflict(c, errPagesSourceActionBusy)
-	case errPagesSourceTypeRequired,
-		errPagesSourceTypeUnsupported,
-		errPagesSourceRemoteFields,
-		errPagesSourceRemoteURLRequired,
-		errPagesSourceRemoteURLInvalid,
-		errPagesSourceGitHubFields,
-		errPagesSourceRepositoryInvalid,
-		errPagesSourceSelectorInvalid,
-		errPagesSourceAssetNameInvalid,
-		errPagesSourceCheckInterval,
-		errPagesSourceAutoNotAvailable,
-		errPagesSourceReleaseNotFound,
-		errPagesSourceDigestInvalid,
-		errPagesSourceDigestMismatch,
-		errPagesSourceConfirmationNeeded,
-		errPagesSourceConfirmationStale,
-		errPagesSourceCheckUnsupported,
-		errPagesSourceActionInvalid:
-		response.AbortBadRequest(c, err.Error())
-	case errPagesSourceTaskDispatchFailed:
-		response.AbortInternal(c, errPagesSourceInternal)
-	default:
-		logger.ErrorF(c.Request.Context(), "[PagesSource] API operation failed: error=%v", err)
-		response.AbortInternal(c, errPagesSourceInternal)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		response.AbortNotFound(c, notFoundMsg)
+		return true
 	}
+	logger.ErrorF(c.Request.Context(), "[Pages] API operation failed: error=%v", err)
+	response.AbortInternal(c, internalMsg)
 	return true
 }
 

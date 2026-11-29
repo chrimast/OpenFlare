@@ -11,6 +11,8 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
+const errDashboardLoadFailed = "failed to load dashboard overview"
+
 // GetOverviewHandler 获取仪表盘概览数据。
 // @Summary 获取仪表盘概览
 // @Description 聚合节点与可观测性数据，返回 OpenFlare 控制台仪表盘概览，需要管理员权限

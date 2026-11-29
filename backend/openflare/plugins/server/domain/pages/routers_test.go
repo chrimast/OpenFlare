@@ -6,11 +6,8 @@ package pages
 import (
 	"bytes"
 	"encoding/json"
-	"fmt"
-	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"testing"
 
 	"Wavelet/core/contracts"
@@ -18,26 +15,42 @@ import (
 
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 )
 
-func TestUploadDeploymentHandlerRecordsCurrentUserActor(t *testing.T) {
+func newPagesTestRouter() http.Handler {
+	r := testhelper.NewTestGinEngine()
+	r.GET("/pages", ListProjectsHandler)
+	r.POST("/pages", CreateProjectHandler)
+	r.GET("/pages/:id", GetProjectHandler)
+	return r
+}
+
+func doPagesRequest(router http.Handler, method, path string, payload any) *httptest.ResponseRecorder {
+	var body bytes.Buffer
+	if payload != nil {
+		_ = json.NewEncoder(&body).Encode(payload)
+	}
+	req := httptest.NewRequest(method, path, &body)
+	if payload != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestPagesHandlerErrorMappingAndDBSanitization(t *testing.T) {
 	cleanup := setupPagesTestDB(t)
 	defer cleanup()
-	_, disableStorage := setupPagesStorageMock(t)
-	defer disableStorage()
+	router := newPagesTestRouter()
 
-	project, err := CreateProject(t.Context(), Input{Name: "Actor Upload", Slug: "actor-upload", Enabled: true})
-	require.NoError(t, err)
-	packageBytes := testPagesZip(t, map[string]string{"index.html": "ok"})
+	invalid := doPagesRequest(router, http.MethodPost, "/pages", Input{Name: "  "})
+	assert.Equal(t, http.StatusBadRequest, invalid.Code, invalid.Body.String())
+	assert.Contains(t, invalid.Body.String(), errPagesNameRequired)
 
-	var requestBody bytes.Buffer
-	writer := multipart.NewWriter(&requestBody)
-	part, err := writer.CreateFormFile("package", "site.zip")
-	require.NoError(t, err)
-	_, err = part.Write(packageBytes)
-	require.NoError(t, err)
-	require.NoError(t, writer.Close())
+	missing := doPagesRequest(router, http.MethodGet, "/pages/99999", nil)
+	assert.Equal(t, http.StatusNotFound, missing.Code, missing.Body.String())
+	assert.Contains(t, missing.Body.String(), errPagesProjectNotFound)
 
 	req := httptest.NewRequest(http.MethodPost, "/api/v1/d/pages/1/deployments/upload", &requestBody)
 	req.Header.Set("Content-Type", writer.FormDataContentType())

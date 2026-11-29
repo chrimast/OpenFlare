@@ -41,25 +41,27 @@ func getTaskService() contracts.TaskService {
 
 // StartScheduler 启动调度器 (该函数阻塞，直到调度器退出)
 func StartScheduler() error {
-	var err error
-	schedulerOnce.Do(func() {
-		quitChan = make(chan struct{})
-		done := quitChan
+	schedulerMutex.Lock()
+	if quitChan != nil {
+		schedulerMutex.Unlock()
+		return nil
+	}
+	done := make(chan struct{})
+	quitChan = done
+	schedulerMutex.Unlock()
 
-		// 初始化并运行首次调度
-		if err = ReloadScheduler(); err != nil {
-			err = fmt.Errorf("initial reload failed: %w", err)
-			return
-		}
+	if err := ReloadScheduler(context.Background()); err != nil {
+		StopScheduler()
+		return fmt.Errorf("initial reload failed: %w", err)
+	}
 
-		signalCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
-		defer stopSignals()
+	signalCtx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stopSignals()
 
-		if waitForStop(done, signalCtx.Done()) {
-			StopScheduler()
-		}
-	})
-	return err
+	if waitForStop(done, signalCtx.Done()) {
+		StopScheduler()
+	}
+	return nil
 }
 
 // StopScheduler 停止调度服务并解除 StartScheduler 阻塞
@@ -79,7 +81,7 @@ func StopScheduler() {
 }
 
 // ReloadScheduler 重载调度器配置 (线程安全)
-func ReloadScheduler() error {
+func ReloadScheduler(ctx context.Context) error {
 	schedulerMutex.Lock()
 	defer schedulerMutex.Unlock()
 
@@ -97,7 +99,7 @@ func ReloadScheduler() error {
 
 	location, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
-		return fmt.Errorf(errLoadLocationFailed, err)
+		return fmt.Errorf("failed to load location: %w", err)
 	}
 
 	// 3. 实例化新的调度器
@@ -123,7 +125,7 @@ func ReloadScheduler() error {
 			asynq.Queue(queue),
 		); err != nil {
 			// 定时任务配置可能有误（如 Cron 格式不被 Asynq 识别），记录日志并跳过
-			logger.ErrorF(context.Background(), "[Scheduler] Failed to register scheduled task id=%d name=%s: %v", s.ID, s.Name, err)
+			logger.ErrorF(ctx, "[Scheduler] Failed to register scheduled task id=%d name=%s: %v", s.ID, s.Name, err)
 			continue
 		}
 	}
@@ -134,7 +136,7 @@ func ReloadScheduler() error {
 	}
 	activeScheduler = newScheduler
 
-	logger.InfoF(context.Background(), "[Scheduler] Reloaded schedules and registered %d active tasks", len(schedules))
+	logger.InfoF(ctx, "[Scheduler] Reloaded schedules and registered %d active tasks", len(schedules))
 	return nil
 }
 

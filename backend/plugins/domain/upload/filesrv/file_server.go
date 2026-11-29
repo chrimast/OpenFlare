@@ -50,15 +50,6 @@ type compressedImageCacheResult struct {
 	err    error
 }
 
-type fileTypeCategory string
-
-const (
-	fileTypeImage fileTypeCategory = "image"
-	fileTypeVideo fileTypeCategory = "video"
-	fileTypeAudio fileTypeCategory = "audio"
-	fileTypeOther fileTypeCategory = "other"
-)
-
 // ServeFileByID 根据 ID 获取并提供已上传的文件
 // @Summary 获取已上传文件
 // @Description 根据文件 ID 获取并提供已上传的临时或正式文件，若配置了缓存则优先走本地缓存，否则从 S3 等后端存储读取并流式返回
@@ -87,7 +78,7 @@ func ServeFileByID(c *gin.Context) {
 		return
 	}
 
-	ServeUpload(c, upload)
+	serveUpload(c, &upload)
 }
 
 // AbortUploadRecordError maps an upload record lookup failure to its HTTP
@@ -159,13 +150,15 @@ func ServeUpload(c *gin.Context, upload *models.Upload) {
 	default:
 		serveOriginalWithConditionalCheck(c, upload)
 	}
+
+	serveOriginalWithConditionalCheck(c, upload)
 }
 
 func setCacheHeaders(c *gin.Context, upload *models.Upload) {
 	if cache.IsFilePublic(c.Request.Context(), upload.Type) {
 		c.Header("Cache-Control", "public, max-age=31536000")
 	} else {
-		c.Header("Cache-Control", "private, no-cache")
+		c.Header("Cache-Control", privateCacheNoCache)
 	}
 }
 
@@ -198,11 +191,11 @@ func serveCompressedImage(c *gin.Context, upload *models.Upload, quality string)
 	}
 	if err != nil {
 		if len(webpBytes) > 0 {
-			logger.WarnF(c.Request.Context(), "failed to cache compressed image: %v", err)
+			logger.WarnF(c.Request.Context(), "Failed to cache compressed image: %v", err)
 			c.Data(http.StatusOK, "image/webp", webpBytes)
 			return
 		}
-		logger.ErrorF(c.Request.Context(), "failed to prepare compressed image cache: %v", err)
+		logger.ErrorF(c.Request.Context(), "Failed to prepare compressed image cache: %v", err)
 		serveOriginal(c, upload)
 		return
 	}
@@ -210,8 +203,7 @@ func serveCompressedImage(c *gin.Context, upload *models.Upload, quality string)
 	c.Data(http.StatusOK, "image/webp", webpBytes)
 }
 
-// EnsureCompressedImageCache returns cached or freshly generated WebP bytes for an upload.
-func EnsureCompressedImageCache(
+func ensureCompressedImageCache(
 	ctx context.Context,
 	upload *models.Upload,
 	quality string,
@@ -261,7 +253,7 @@ func generateCompressedImageCache(
 		return compressedImageCacheResult{}, fmt.Errorf("read original image: %w", err)
 	}
 
-	webpBytes, err = CompressImageToWebP(bytes.NewReader(origBytes), quality)
+	webpBytes, err = compressImageToWebP(bytes.NewReader(origBytes), quality)
 	if err != nil {
 		return compressedImageCacheResult{}, fmt.Errorf("compress image to WebP: %w", err)
 	}

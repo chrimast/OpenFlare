@@ -52,7 +52,7 @@ func TestApplyUploadStatsDeltaTxWithinTransaction(t *testing.T) {
 	if err := shared.GetDB(ctx).Transaction(func(tx *gorm.DB) error {
 		return ApplyUploadStatsDeltaTx(tx, upload, 1)
 	}); err != nil {
-		t.Fatalf("ApplyUploadStatsDeltaTx returned error: %v", err)
+		t.Fatalf("applyUploadStatsDeltaTx returned error: %v", err)
 	}
 
 	stats, err := loadUploadStatsSnapshot(ctx)
@@ -82,8 +82,8 @@ func TestApplyUploadStatsAddAndRemove(t *testing.T) {
 		Status:    models.UploadStatusUsed,
 		CreatedAt: time.Now(),
 	}
-	if err := ApplyUploadStatsAdd(ctx, upload); err != nil {
-		t.Fatalf("ApplyUploadStatsAdd returned error: %v", err)
+	if err := applyUploadStatsAdd(ctx, upload); err != nil {
+		t.Fatalf("applyUploadStatsAdd returned error: %v", err)
 	}
 
 	stats, err := loadUploadStatsSnapshot(ctx)
@@ -94,8 +94,8 @@ func TestApplyUploadStatsAddAndRemove(t *testing.T) {
 		t.Fatalf("unexpected total stats: count=%d size=%d", stats.TotalCount, stats.TotalSize)
 	}
 
-	if err := ApplyUploadStatsRemove(ctx, upload); err != nil {
-		t.Fatalf("ApplyUploadStatsRemove returned error: %v", err)
+	if err := applyUploadStatsRemove(ctx, upload); err != nil {
+		t.Fatalf("applyUploadStatsRemove returned error: %v", err)
 	}
 
 	stats, err = loadUploadStatsSnapshot(ctx)

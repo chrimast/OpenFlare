@@ -74,7 +74,7 @@ func abortUserLogicError(c *gin.Context, err error, notFoundMsg string, forbidde
 func ListUsers(c *gin.Context) {
 	var req model.ListUsersRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
@@ -148,7 +148,7 @@ func GetUser(c *gin.Context) {
 func UpdateUserStatus(c *gin.Context) {
 	var req model.UpdateUserStatusRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
@@ -164,7 +164,6 @@ func UpdateUserStatus(c *gin.Context) {
 		response.AbortInternal(c, errs.UpdateUserFailed)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
@@ -201,7 +200,6 @@ func DeleteUser(c *gin.Context) {
 		response.AbortInternal(c, errs.DeleteUserFailed)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
@@ -222,7 +220,7 @@ func DeleteUser(c *gin.Context) {
 func CreateUser(c *gin.Context) {
 	var req model.CreateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
@@ -260,7 +258,7 @@ func CreateUser(c *gin.Context) {
 func UpdateUser(c *gin.Context) {
 	var req model.UpdateUserRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, invalidUserParams)
 		return
 	}
 
@@ -289,6 +287,5 @@ func UpdateUser(c *gin.Context) {
 		response.AbortInternal(c, errs.UpdateUserInfoFailed)
 		return
 	}
-
 	c.JSON(http.StatusOK, response.OKNil())
 }

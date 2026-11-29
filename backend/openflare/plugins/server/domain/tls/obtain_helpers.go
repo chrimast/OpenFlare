@@ -5,6 +5,7 @@ package tls
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"Wavelet/openflare/plugins/server/kernel/repository"
@@ -14,11 +15,16 @@ import (
 )
 
 func resolveAcmeAccount(ctx context.Context, cert *model.TLSCertificate) (*model.AcmeAccount, error) {
-	acmeAccount, err := repository.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
-	if err == nil {
-		return acmeAccount, nil
+	if cert.AcmeAccountID != 0 {
+		acmeAccount, err := repository.GetAcmeAccountByID(ctx, cert.AcmeAccountID)
+		if err == nil {
+			return acmeAccount, nil
+		}
+		if !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("failed to get ACME account: %w", err)
+		}
 	}
-	acmeAccount, err = repository.GetDefaultAcmeAccount(ctx)
+	acmeAccount, err := repository.GetDefaultAcmeAccount(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to get ACME account: %w", err)
 	}

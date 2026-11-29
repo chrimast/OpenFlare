@@ -7,23 +7,15 @@ import (
 	"Wavelet/plugins/domain/auth"
 	"Wavelet/plugins/infra/database"
 	"bufio"
-	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"log"
-	"os"
+	"io"
 	"strings"
 
 	userdomain "Wavelet/plugins/domain/user"
 
 	"github.com/spf13/cobra"
-	"gorm.io/gorm"
-)
-
-var (
-	usernameFlag string
-	passwordFlag string
 )
 
 const (
@@ -54,13 +46,21 @@ var resetPasswdCmd = &cobra.Command{
 			userdomain.SetDBService(database.NewService(dbConn))
 		}
 
-		var username string
-		if usernameFlag != "" {
-			username = usernameFlag
-		} else {
-			fmt.Print("Enter username: ")
-			reader := bufio.NewReader(os.Stdin)
-			input, err := reader.ReadString('\n')
+func newResetPasswdCommandWithMigrate(migrateFn func()) *cobra.Command {
+	var usernameFlag string
+	var passwordFlag string
+
+	cmd := &cobra.Command{
+		Use:   "reset-passwd",
+		Short: "Reset the password for a specified account",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if migrateFn != nil {
+				migrateFn()
+			}
+			runBootstrap(bootstrap.Options{})
+
+			username, err := resolveUsernameInput(usernameFlag, cmd.InOrStdin(), cmd.OutOrStdout())
 			if err != nil {
 				log.Fatalf("Failed to read username: %v\n", err)
 			}
@@ -113,14 +113,26 @@ var resetPasswdCmd = &cobra.Command{
 
 		auth.InvalidateCachedUser(ctx, user.ID)
 
-		fmt.Println("Password reset successfully")
-		fmt.Printf("Username: %s\n", user.Username)
-		fmt.Printf("New password: %s\n", password)
-	},
+	cmd.Flags().StringVar(&usernameFlag, "user", "", "Username of the account whose password will be reset")
+	cmd.Flags().StringVar(&passwordFlag, "password", "", "New password; generated randomly if omitted")
+	return cmd
 }
 
-func init() {
-	resetPasswdCmd.Flags().StringVar(&usernameFlag, "user", "", "Username of the account whose password will be reset")
-	resetPasswdCmd.Flags().StringVar(&passwordFlag, "password", "", "New password; generated randomly if omitted")
-	rootCmd.AddCommand(resetPasswdCmd)
+func resolveUsernameInput(usernameFlag string, in io.Reader, out io.Writer) (string, error) {
+	if username := strings.TrimSpace(usernameFlag); username != "" {
+		return username, nil
+	}
+	if _, err := fmt.Fprint(out, "Enter username: "); err != nil {
+		return "", err
+	}
+	reader := bufio.NewReader(in)
+	input, err := reader.ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", fmt.Errorf("failed to read username: %w", err)
+	}
+	username := strings.TrimSpace(input)
+	if username == "" {
+		return "", errors.New("username must not be empty")
+	}
+	return username, nil
 }

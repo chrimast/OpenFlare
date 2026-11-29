@@ -900,8 +900,8 @@ func TestUserUploadManagement(t *testing.T) {
 		router1.ServeHTTP(w, req)
 
 		var resp struct {
-			ErrorMsg string              `json:"error_msg"`
-			Data     listMyFilesResponse `json:"data"`
+			ErrorMsg string            `json:"error_msg"`
+			Data     listFilesResponse `json:"data"`
 		}
 		_ = json.Unmarshal(w.Body.Bytes(), &resp)
 

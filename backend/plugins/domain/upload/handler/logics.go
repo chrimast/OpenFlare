@@ -28,19 +28,34 @@ func softDeleteOwnedUpload(ctx context.Context, userID, uploadID uint64) (models
 	return ingest.RemoveOwned(ctx, userID, uploadID)
 }
 
-func listDistinctUploadTypes(ctx context.Context) ([]string, error) {
-	types, err := repository.ListDistinctUploadTypes(ctx)
-	if err != nil {
-		return nil, err
-	}
-	sort.Strings(types)
-	return types, nil
+type multipartUploadInput struct {
+	UserID        uint64
+	FileName      string
+	ReportedSize  int64
+	HeaderMIME    string
+	Reader        io.Reader
+	UploadType    string
+	AccessModeRaw string
+	MetadataRaw   string
+	UserAgent     string
+	ClientIP      string
 }
 
-type updateMyUploadInput struct {
-	FileName   string
-	AccessMode *int
+type batchArchiveEntry struct {
+	Upload      model.Upload
+	ArchiveName string
 }
+
+func processMultipartUpload(ctx context.Context, input multipartUploadInput) (model.Upload, error) {
+	if input.ReportedSize > maxUploadSize {
+		return model.Upload{}, badRequestError(errGenericFileTooLarge)
+	}
+
+	origName := input.FileName
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(origName), "."))
+	if ext == "" {
+		ext = "bin"
+	}
 
 func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, input updateMyUploadInput) (models.Upload, error) {
 	u, err := repository.GetActiveUploadByID(ctx, uploadID)
@@ -52,11 +67,11 @@ func updateOwnedUpload(ctx context.Context, userID, uploadID uint64, input updat
 	}
 
 	updates := make(map[string]any)
-	if input.FileName != "" {
-		updates["file_name"] = input.FileName
+	if req.FileName != "" {
+		updates["file_name"] = req.FileName
 	}
-	if input.AccessMode != nil {
-		updates["access_mode"] = *input.AccessMode
+	if req.AccessMode != nil {
+		updates["access_mode"] = *req.AccessMode
 	}
 	if err := repository.UpdateUpload(ctx, &u, updates); err != nil {
 		return models.Upload{}, err

@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 
@@ -16,6 +17,40 @@ import (
 
 	"github.com/gin-gonic/gin"
 )
+
+func abortAgentError(c *gin.Context, err error) bool {
+	return abortAgentErrorWithContext(c.Request.Context(), c, err)
+}
+
+func abortAgentErrorWithContext(ctx context.Context, c *gin.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	var ae *agentError
+	if errors.As(err, &ae) {
+		if ae.status == http.StatusForbidden && ae.msg == errNodeQuarantined {
+			c.Header(agentQuarantinedHeader, agentQuarantinedHeaderTrue)
+		}
+		switch ae.status {
+		case http.StatusBadRequest:
+			response.AbortBadRequest(c, ae.msg)
+		case http.StatusUnauthorized:
+			response.AbortUnauthorized(c, ae.msg)
+		case http.StatusForbidden:
+			response.AbortForbidden(c, ae.msg)
+		case http.StatusNotFound:
+			response.AbortNotFound(c, ae.msg)
+		case http.StatusConflict:
+			response.AbortConflict(c, ae.msg)
+		default:
+			response.AbortInternal(c, errAgentOperationFailed)
+		}
+		return true
+	}
+	logger.ErrorF(ctx, "[Agent] API failed: %v", err)
+	response.AbortInternal(c, errAgentOperationFailed)
+	return true
+}
 
 // RegisterHandler registers or discovers an agent node.
 // @Summary 注册或发现 Agent 节点
@@ -29,6 +64,7 @@ import (
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "节点已隔离"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/nodes/register [post]
 func RegisterHandler(c *gin.Context) {
 	var request protocol.RegisterNodeRequest
@@ -65,6 +101,7 @@ func RegisterHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "节点已隔离"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/nodes/heartbeat [post]
 func HeartbeatHandler(c *gin.Context) {
 	var payload protocol.NodePayload
@@ -144,6 +181,7 @@ func SyncWAFIPGroupsHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.OpenFlareApplyLog} "日志记录"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/apply-logs [post]
 func ReportApplyLogHandler(c *gin.Context) {
 	var payload protocol.ApplyLogPayload
@@ -226,6 +264,7 @@ func DownloadPagesPackageHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "资源不在节点发布范围内"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/pages/projects/{project_id}/latest/hash [get]
 func GetPagesProjectLatestHashHandler(c *gin.Context) {
 	projectID, ok := pagesUintParam(c, "project_id")
@@ -257,6 +296,7 @@ func GetPagesProjectLatestHashHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 403 {object} response.Any "资源不在节点发布范围内"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/pages/projects/{project_id}/latest/package [get]
 func DownloadPagesProjectLatestPackageHandler(c *gin.Context) {
 	projectID, ok := pagesUintParam(c, "project_id")
@@ -281,7 +321,7 @@ func allowPagesProject(ctx context.Context, c *gin.Context, projectID uint) bool
 		return true
 	}
 	allowed, err := pingoraPagesProjectAllowed(ctx, projectID)
-	if httpx.AbortBadRequestOnError(c, err) {
+	if abortAgentErrorWithContext(ctx, c, err) {
 		return false
 	}
 	if !allowed {
@@ -306,6 +346,7 @@ func pagesUintParam(c *gin.Context, name string) (uint, bool) {
 // @Success 200 {object} response.Any "上报成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/ping/result [post]
 func ReportPingResultHandler(c *gin.Context) {
 	authNode, ok := NodeFromContext(c)
@@ -317,7 +358,13 @@ func ReportPingResultHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &payload) {
 		return
 	}
-	if err := ping.RecordResultWithError(c.Request.Context(), authNode.NodeID, payload); httpx.AbortBadRequestOnError(c, err) {
+	if err := ping.RecordResultWithError(c.Request.Context(), authNode.NodeID, payload); err != nil {
+		if ping.IsValidationError(err) {
+			response.AbortBadRequest(c, err.Error())
+			return
+		}
+		logger.ErrorF(c.Request.Context(), "[Agent] record ping result for node %s failed: %v", authNode.NodeID, err)
+		response.AbortInternal(c, "failed to record ping result")
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -334,6 +381,7 @@ func ReportPingResultHandler(c *gin.Context) {
 // @Success 200 {object} response.Any "上报成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/net-probe/result [post]
 func ReportNetProbeResultHandler(c *gin.Context) {
 	authNode, ok := NodeFromContext(c)
@@ -365,6 +413,7 @@ func ReportNetProbeResultHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "Token 无效"
 // @Failure 404 {object} response.Any "任务不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/exec/result [post]
 func ReportExecResultHandler(c *gin.Context) {
 	authNode, ok := NodeFromContext(c)
@@ -388,6 +437,7 @@ func ReportExecResultHandler(c *gin.Context) {
 // @Tags openflare-agent
 // @Security AgentTokenAuth
 // @Failure 401 {object} response.Any "Token 无效"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/agent/ws [get]
 func WebSocketHandler(c *gin.Context) {
 	authNode, ok := NodeFromContext(c)

@@ -6,6 +6,7 @@ package fleet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -132,22 +133,23 @@ type UptimeKumaSyncHandler struct{}
 
 // Execute runs Uptime Kuma sync when integration is enabled and the interval has elapsed.
 func (h *UptimeKumaSyncHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult, error) {
-	// 从 SystemConfig 读取 UptimeKuma 配置
-	enabled, _ := repository.GetBoolByKey(ctx, model.ConfigKeyUptimeKumaEnabled)
+	enabled, err := repository.GetBoolByKey(ctx, model.ConfigKeyUptimeKumaEnabled)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		logger.ErrorF(ctx, "[OpenFlareTasks] failed to read Uptime Kuma enabled flag: %v", err)
+		return nil, err
+	}
 	if !enabled {
 		msg := "Uptime Kuma integration is disabled; skipping execution"
 		task.AppendLog(ctx, "%s", msg)
 		return &task.TaskResult{Message: msg}, nil
 	}
 
-	interval, _ := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaSyncInterval)
+	interval, err := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaSyncInterval)
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		logger.ErrorF(ctx, "[OpenFlareTasks] failed to read Uptime Kuma sync interval: %v", err)
+	}
 	if interval <= 0 {
 		interval = 5
-	}
-	if time.Since(lastUptimeKumaSyncTime) < time.Duration(interval)*time.Minute {
-		msg := fmt.Sprintf("Less than %d minutes since the last synchronization; skipping execution", interval)
-		task.AppendLog(ctx, "%s", msg)
-		return &task.TaskResult{Message: msg}, nil
 	}
 
 	if !uptimeKumaSyncMutex.TryLock() {
@@ -156,6 +158,12 @@ func (h *UptimeKumaSyncHandler) Execute(ctx context.Context, _ []byte) (*task.Ta
 		return &task.TaskResult{Message: msg}, nil
 	}
 	defer uptimeKumaSyncMutex.Unlock()
+
+	if time.Since(lastUptimeKumaSyncTime) < time.Duration(interval)*time.Minute {
+		msg := fmt.Sprintf("Less than %d minutes since the last synchronization; skipping execution", interval)
+		task.AppendLog(ctx, "%s", msg)
+		return &task.TaskResult{Message: msg}, nil
+	}
 
 	task.AppendLog(ctx, "Synchronizing proxy routes with Uptime Kuma")
 	if err := uptimekuma.SyncToUptimeKuma(ctx); err != nil {
@@ -167,4 +175,14 @@ func (h *UptimeKumaSyncHandler) Execute(ctx context.Context, _ []byte) (*task.Ta
 	msg := "Uptime Kuma synchronization completed"
 	task.AppendLog(ctx, "%s", msg)
 	return &task.TaskResult{Message: msg}, nil
+}
+
+// RegisterTasks registers shared OpenFlare async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SSLRenewTask, Handler: &SSLRenewHandler{}, Meta: SSLRenewMeta},
+		task.Definition{Type: WAFIPGroupSyncTask, Handler: &WAFIPGroupSyncHandler{}, Meta: WAFIPGroupSyncMeta},
+		task.Definition{Type: UptimeKumaSyncTask, Handler: &UptimeKumaSyncHandler{}, Meta: UptimeKumaSyncMeta},
+		task.Definition{Type: LogDBSwitchTask, Handler: &LogDBSwitchHandler{}, Meta: LogDBSwitchMeta},
+	)
 }

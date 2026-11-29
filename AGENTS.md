@@ -81,23 +81,19 @@
 - 核心业务（如 `oauth`、`user`）禁止直接 import push/custom_events；经 `backend/openflare/plugins/server/listener` 发域事件，push 在 bootstrap 订阅。
 - 依赖任务/推送注册的测试须显式 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()` 等，不依赖 `init()`。
 - API 错误必须 `response.Abort*` + `ErrorHandlerMiddleware`；禁止 Handler 直接 `c.JSON(..., response.Err(...))` 或用 HTTP 200 表示失败。
-- 根据单次任务工作量动态调整测试力度,不要改个文案就去跑全量测试。
 
 ### 文档与 Changelog
 
 - 内容变更同步**中文文档**。
 - 代码/配置变更写入 [`docs/changelog/index.md`](./docs/changelog/index.md) 的 `[Unreleased]`；纯文档变更不写 changelog。
+- 不要写无意义提交，例如格式化、临时调试、无关重构、修改CI/CD、文档更新等无关项目主线, 对用户无感知的修改。
 - Changelog：合并相近项；不记格式化/调试/无关重构；用户可读完整中文句；说明效果；不编造；不写密钥等敏感信息；空分类可省略。
-
-## 技术栈
-
-- **后端**：Go 1.25+、Gin、GORM、PostgreSQL、可选 ClickHouse、Redis、Asynq、Cobra、Viper、Swaggo、OTel、Zap、AWS SDK v2、Snowflake IDs
-- **前端**：Next.js App Router、TypeScript、Tailwind、pnpm、shadcn/ui
+- 新增md文档不会导致文档站产生错误或警告. 不要在每次更新文档后跑构建测试
 
 
 ## Git 提交规范
 
-每次完成一个功能点开发或修复一个问题后，务必提交 Git commit , 禁止推送远程仓库。
+每次完成一个功能点开发或修复一个问题后，务必提交 Git commit , 除非用户在对话明确提到"推送"字样,否则默认禁止推送远程仓库。
 遵循 Conventional Commits：`<type>(<scope>): <subject>`（例：`feat(auth): support email login`）。
 若涉及非琐碎改动（技术选型/架构重构/核心改动/踩坑复盘），必须将对应的 Agent Note（`.agents/notes/...`）与代码同批原子提交。
 - **改动范围约束**：仅允许提交自己明确修改的文件，严禁提交非本次任务修改的文件（杜绝盲目 `git add .` 或 `git commit -a` 卷入无关变动）。
@@ -108,19 +104,8 @@
 
 ## 后端
 
-### 命名
-
-| 类别 | 规则 | 例 |
-|------|------|-----|
-| 包/文件 | 小写蛇形 | `auth_source`、`postgres_logger.go` |
-| 导出/未导出标识符 | PascalCase / camelCase | — |
-| 请求/响应结构体 | camelCase + 后缀 | `listUsersRequest` |
-| 错误文案常量 | camelCase 字符串 `const`（非包级 `error`） | `errBindParamsFailed` |
-| YAML 键 | 小写蛇形 | — |
-
 ### Handler
 
-- 命名：动词 + 名词（`ListUsers`）；绑定用 `ShouldBindQuery` / `ShouldBindJSON`。
 - 每个 HTTP API 需完整 Swagger 注释；API 变更后 `make swagger`。
 - Handler：绑定 → 调 logic → 映射为 `Abort*` 或 `response.OK`。
 - `logics.go`：接受 `context.Context`，返回结果/error；**禁止**依赖 `*gin.Context`、调用 `Abort*` / `c.JSON`。参考 `backend/internal/apps/user/logics.go`。

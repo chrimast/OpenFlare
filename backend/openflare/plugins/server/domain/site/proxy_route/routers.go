@@ -29,6 +29,7 @@ func handleLogicError(c *gin.Context, err error) bool {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/proxy-routes [get]
 func GetProxyRoutes(c *gin.Context) {
 	routes, err := ListProxyRoutes(c.Request.Context())
@@ -49,6 +50,7 @@ func GetProxyRoutes(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或规则不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/proxy-routes/{id} [get]
 func GetProxyRouteHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -74,6 +76,8 @@ func GetProxyRouteHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 409 {object} response.Any "站点或域名冲突"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/proxy-routes [post]
 func CreateProxyRouteHandler(c *gin.Context) {
 	var input Input
@@ -100,6 +104,8 @@ func CreateProxyRouteHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或规则不存在"
+// @Failure 409 {object} response.Any "站点或域名冲突"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/proxy-routes/{id}/update [post]
 func UpdateProxyRouteHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
@@ -128,6 +134,7 @@ func UpdateProxyRouteHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或规则不存在"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/proxy-routes/{id}/delete [post]
 func DeleteProxyRouteHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)

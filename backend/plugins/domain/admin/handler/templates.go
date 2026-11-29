@@ -50,7 +50,7 @@ func abortTemplateLogicError(c *gin.Context, err error) bool {
 func CreateTemplate(c *gin.Context) {
 	var req model.CreateTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errTemplateInvalidParams)
 		return
 	}
 
@@ -76,7 +76,7 @@ func CreateTemplate(c *gin.Context) {
 func ListTemplates(c *gin.Context) {
 	templates, err := service.ListTemplates(c.Request.Context())
 	if err != nil {
-		response.AbortInternal(c, err.Error())
+		abortTemplateError(c, err)
 		return
 	}
 
@@ -124,7 +124,7 @@ func GetTemplate(c *gin.Context) {
 func UpdateTemplate(c *gin.Context) {
 	var req model.UpdateTemplateRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		response.AbortBadRequest(c, errTemplateInvalidParams)
 		return
 	}
 

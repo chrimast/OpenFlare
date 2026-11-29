@@ -29,7 +29,7 @@ func GetCacheStatus(c *gin.Context) {
 
 // UpdateCacheConfig 更新磁盘缓存策略配置
 // @Summary 更新缓存配置
-// @Description 更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰淘汰算法，并进行热更新
+// @Description 更改磁盘缓存最大容量限制、文件生存时间（TTL）以及是否启用 LRU 淘汰算法，并进行热更新
 // @Tags admin
 // @Accept json
 // @Produce json

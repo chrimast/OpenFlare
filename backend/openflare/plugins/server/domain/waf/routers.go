@@ -12,18 +12,12 @@ import (
 	"github.com/gin-gonic/gin"
 )
 
-func routeIDParam(c *gin.Context) (uint, bool) {
-	raw := c.Param("route_id")
-	if raw == "" {
-		response.AbortBadRequest(c, "invalid id")
-		return 0, false
-	}
-	id, err := httpx.ParseUint(raw)
-	if err != nil || id == 0 {
-		response.AbortBadRequest(c, "invalid id")
-		return 0, false
-	}
-	return id, true
+func handleSiteRuleError(c *gin.Context, err error) bool {
+	return handleWAFError(c, err, "proxy route was not found")
+}
+
+func handleIPGroupError(c *gin.Context, err error) bool {
+	return handleWAFError(c, err, "IP group was not found")
 }
 
 // GetSiteRuleGroupsHandler 获取站点的 WAF 规则组绑定。
@@ -36,17 +30,16 @@ func routeIDParam(c *gin.Context) (uint, bool) {
 // @Success 200 {object} response.Any{data=waf.SiteRuleGroupsView} "站点规则组绑定"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 404 {object} response.Any "记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/sites/{route_id}/rule-groups [get]
 func GetSiteRuleGroupsHandler(c *gin.Context) {
-	routeID, ok := routeIDParam(c)
+	routeID, ok := httpx.NamedIDParam(c, "route_id")
 	if !ok {
 		return
 	}
 	view, err := GetSiteRuleGroups(c.Request.Context(), routeID)
-	if handleRuleError(c, err) {
+	if handleSiteRuleError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(view))
@@ -64,12 +57,11 @@ func GetSiteRuleGroupsHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=waf.SiteRuleGroupsView} "更新后的站点规则组绑定"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 404 {object} response.Any "记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/sites/{route_id}/rule-groups [post]
 func ReplaceSiteRuleGroupsHandler(c *gin.Context) {
-	routeID, ok := routeIDParam(c)
+	routeID, ok := httpx.NamedIDParam(c, "route_id")
 	if !ok {
 		return
 	}
@@ -78,7 +70,7 @@ func ReplaceSiteRuleGroupsHandler(c *gin.Context) {
 		return
 	}
 	view, err := ReplaceSiteRuleGroups(c.Request.Context(), routeID, request.IDs)
-	if handleRuleError(c, err) {
+	if handleSiteRuleError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(view))
@@ -98,7 +90,7 @@ func ReplaceSiteRuleGroupsHandler(c *gin.Context) {
 // @Router /api/v1/d/waf/ip-groups [get]
 func ListIPGroupsHandler(c *gin.Context) {
 	groups, err := ListIPGroups(c.Request.Context())
-	if handleRuleError(c, err) {
+	if handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(groups))
@@ -114,7 +106,6 @@ func ListIPGroupsHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=waf.IPGroupView} "IP 组详情"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 404 {object} response.Any "记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/ip-groups/{id} [get]
@@ -124,7 +115,7 @@ func GetIPGroupHandler(c *gin.Context) {
 		return
 	}
 	group, err := GetIPGroup(c.Request.Context(), id)
-	if handleRuleError(c, err) {
+	if handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(group))
@@ -150,7 +141,7 @@ func CreateIPGroupHandler(c *gin.Context) {
 		return
 	}
 	group, err := CreateIPGroup(c.Request.Context(), input)
-	if handleRuleError(c, err) {
+	if handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(group))
@@ -168,7 +159,6 @@ func CreateIPGroupHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=waf.IPGroupView} "更新后的 IP 组"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 404 {object} response.Any "记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/ip-groups/{id}/update [post]
@@ -182,7 +172,7 @@ func UpdateIPGroupHandler(c *gin.Context) {
 		return
 	}
 	group, err := UpdateIPGroup(c.Request.Context(), id, input)
-	if handleRuleError(c, err) {
+	if handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(group))
@@ -198,8 +188,8 @@ func UpdateIPGroupHandler(c *gin.Context) {
 // @Success 200 {object} response.Any "删除成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 404 {object} response.Any "记录不存在"
+// @Failure 409 {object} response.Any "IP 组仍被 WAF 规则引用"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/ip-groups/{id}/delete [post]
 func DeleteIPGroupHandler(c *gin.Context) {
@@ -207,7 +197,7 @@ func DeleteIPGroupHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := DeleteIPGroup(c.Request.Context(), id); handleRuleError(c, err) {
+	if err := DeleteIPGroup(c.Request.Context(), id); handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
@@ -223,7 +213,6 @@ func DeleteIPGroupHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=waf.IPGroupSyncResult} "同步结果"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 404 {object} response.Any "记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/waf/ip-groups/{id}/sync [post]
@@ -233,7 +222,7 @@ func SyncIPGroupHandler(c *gin.Context) {
 		return
 	}
 	result, err := SyncIPGroup(c.Request.Context(), id)
-	if handleRuleError(c, err) {
+	if handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))
@@ -259,7 +248,7 @@ func TestIPGroupAutoConfigHandler(c *gin.Context) {
 		return
 	}
 	result, err := TestIPGroupAutoConfig(c.Request.Context(), input)
-	if handleRuleError(c, err) {
+	if handleIPGroupError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(result))

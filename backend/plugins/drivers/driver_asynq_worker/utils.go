@@ -48,6 +48,8 @@ func maintNotificationsConfig(enabled bool) *maintnotifications.Config {
 	return &maintnotifications.Config{Mode: mode}
 }
 
+var clientMu sync.Mutex
+
 // RedisOpt asynq Redis 连接配置（兼容 Standalone/Sentinel/Cluster）
 var RedisOpt asynq.RedisConnOpt
 

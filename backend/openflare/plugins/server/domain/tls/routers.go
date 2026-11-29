@@ -4,14 +4,12 @@
 package tls
 
 import (
-	"errors"
 	"net/http"
 
 	"Wavelet/openflare/plugins/server/kernel/apiutil"
 	"Wavelet/pkg/response"
 
 	"github.com/gin-gonic/gin"
-	"gorm.io/gorm"
 )
 
 func handleLogicError(c *gin.Context, err error) bool {
@@ -51,8 +49,7 @@ func GetCertificates(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.TLSCertificate} "证书详情"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id} [get]
 func GetCertificateDetail(c *gin.Context) {
@@ -77,8 +74,7 @@ func GetCertificateDetail(c *gin.Context) {
 // @Success 200 {object} response.Any{data=tls.CertificateContent} "证书 PEM 内容"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/content [get]
 func GetCertificateContentHandler(c *gin.Context) {
@@ -105,6 +101,7 @@ func GetCertificateContentHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 409 {object} response.Any "证书名称冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates [post]
 func CreateCertificateHandler(c *gin.Context) {
@@ -131,8 +128,8 @@ func CreateCertificateHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.TLSCertificate} "更新后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "证书名称冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/update [post]
 func UpdateCertificateHandler(c *gin.Context) {
@@ -166,6 +163,7 @@ func UpdateCertificateHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 409 {object} response.Any "证书名称冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/import-file [post]
 func ImportCertificateFile(c *gin.Context) {
@@ -198,8 +196,8 @@ func ImportCertificateFile(c *gin.Context) {
 // @Success 200 {object} response.Any "删除成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "证书仍被域名引用"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/delete [post]
 func DeleteCertificateHandler(c *gin.Context) {
@@ -225,6 +223,7 @@ func DeleteCertificateHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 409 {object} response.Any "证书名称冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/apply [post]
 func ApplyCertificateHandler(c *gin.Context) {
@@ -251,8 +250,8 @@ func ApplyCertificateHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.TLSCertificate} "更新后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "证书状态或名称冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/update-acme [post]
 func UpdateACMECertificateHandler(c *gin.Context) {
@@ -283,8 +282,8 @@ func UpdateACMECertificateHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.TLSCertificate} "转换后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "证书状态或名称冲突"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/convert-acme [post]
 func ConvertCertificateToACMEHandler(c *gin.Context) {
@@ -313,8 +312,8 @@ func ConvertCertificateToACMEHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.TLSCertificate} "续期后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "非 ACME 证书无法续期"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/renew [post]
 func RenewCertificateHandler(c *gin.Context) {
@@ -340,6 +339,7 @@ func RenewCertificateHandler(c *gin.Context) {
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
+// @Failure 409 {object} response.Any "非 ACME 证书无法轮换"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/tls-certificates/{id}/rotate-revoke [post]
 func RotateCompromisedCertificateHandler(c *gin.Context) {
@@ -412,8 +412,7 @@ func CreateDNSAccountHandler(c *gin.Context) {
 // @Success 200 {object} response.Any{data=model.DNSAccount} "更新后的 DNS 账号"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/dns-accounts/{id}/update [post]
 func UpdateDNSAccountHandler(c *gin.Context) {
@@ -466,8 +465,8 @@ func RefreshDNSAccountHandler(c *gin.Context) {
 // @Success 200 {object} response.Any "删除成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
+// @Failure 409 {object} response.Any "DNS 账号仍被引用"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/dns-accounts/{id}/delete [post]
 func DeleteDNSAccountHandler(c *gin.Context) {
@@ -481,23 +480,6 @@ func DeleteDNSAccountHandler(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
-func handleDNSAccountError(c *gin.Context, err error) bool {
-	if err == nil {
-		return false
-	}
-	var invalid dnsAccountInputError
-	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound):
-		response.AbortNotFound(c, errDNSAccountNotFound)
-	case errors.As(err, &invalid):
-		response.AbortBadRequest(c, invalid.Error())
-	default:
-		logger.ErrorF(c.Request.Context(), "DNS account operation failed: %v", err)
-		response.AbortInternal(c, errDNSAccountOperation)
-	}
-	return true
-}
-
 // GetDefaultAcmeAccountHandler 获取默认 ACME 账号。
 // @Summary 获取默认 ACME 账号
 // @Description 返回系统默认 ACME 账号配置，需要管理员权限
@@ -507,8 +489,7 @@ func handleDNSAccountError(c *gin.Context, err error) bool {
 // @Success 200 {object} response.Any{data=model.AcmeAccount} "默认 ACME 账号"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
-// @Failure 404 {object} response.Any "无权限或不存在"
-// @Failure 404 {object} response.Any "记录不存在"
+// @Failure 404 {object} response.Any "无权限或记录不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/acme-accounts/default [get]
 func GetDefaultAcmeAccountHandler(c *gin.Context) {

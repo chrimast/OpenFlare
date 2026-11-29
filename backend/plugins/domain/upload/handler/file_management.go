@@ -13,7 +13,6 @@ import (
 	"Wavelet/plugins/domain/upload/shared"
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 
@@ -53,39 +52,18 @@ type listFilesResponse struct {
 // @Router /api/v1/admin/uploads [get]
 // @Router /api/v1/admin/uploads/files [get]
 func ListFiles(c *gin.Context) {
-	ctx := c.Request.Context()
-
 	var req listFilesRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidParams)
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
-	if req.Page <= 0 {
-		req.Page = 1
-	}
-	if req.PageSize <= 0 || req.PageSize > 100 {
-		req.PageSize = 20
-	}
 
-	total, items, err := listUploadFiles(ctx, repository.UploadListFilter{
-		UserID:    req.UserID,
-		Keyword:   req.Keyword,
-		Type:      req.Type,
-		Extension: req.Extension,
-		Page:      req.Page,
-		PageSize:  req.PageSize,
-	})
+	res, err := listUploadFiles(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, ErrQueryFileListFailed)
+		abortUploadError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, response.OK(listFilesResponse{
-		Total:    total,
-		Page:     req.Page,
-		PageSize: req.PageSize,
-		Items:    items,
-	}))
+	c.JSON(http.StatusOK, response.OK(res))
 }
 
 // DeleteFile 软删除指定的文件记录
@@ -100,9 +78,8 @@ func ListFiles(c *gin.Context) {
 // @Router /api/v1/admin/uploads/{id} [delete]
 // @Router /api/v1/admin/uploads/files/{id} [delete]
 func DeleteFile(c *gin.Context) {
-	ctx := c.Request.Context()
-	if ReadOnly(ctx) {
-		response.AbortConflict(c, ErrStorageReadOnly)
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
@@ -167,43 +144,28 @@ type listMyFilesResponse struct {
 // @Param type query string false "业务分类过滤"
 // @Param extension query string false "扩展名过滤"
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=listMyFilesResponse} "查询成功"
+// @Success 200 {object} response.Any{data=listFilesResponse} "查询成功"
+// @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/upload/my [get]
 func ListMyFiles(c *gin.Context) {
 	currUser, _ := ginutil.GetFromContext[*contracts.UserDTO](c, contracts.AuthUserObjKey)
 	ctx := c.Request.Context()
 
-	var req listMyFilesRequest
+	var req listFilesRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidParams)
+		response.AbortBadRequest(c, errInvalidParams)
 		return
 	}
-	if req.Page <= 0 {
-		req.Page = 1
-	}
-	if req.PageSize <= 0 || req.PageSize > 100 {
-		req.PageSize = 20
-	}
+	req.UserID = currUser.ID
 
-	total, items, err := listMyUploadFiles(ctx, currUser.ID, repository.UploadListFilter{
-		Keyword:   req.Keyword,
-		Type:      req.Type,
-		Extension: req.Extension,
-		Page:      req.Page,
-		PageSize:  req.PageSize,
-	})
+	res, err := listUploadFiles(c.Request.Context(), req)
 	if err != nil {
-		response.AbortBadRequest(c, ErrQueryFileListFailed)
+		abortUploadError(c, err)
 		return
 	}
-
-	c.JSON(http.StatusOK, response.OK(listMyFilesResponse{
-		Total:    total,
-		Page:     req.Page,
-		PageSize: req.PageSize,
-		Items:    items,
-	}))
+	c.JSON(http.StatusOK, response.OK(res))
 }
 
 // DeleteMyFile 软删除当前用户本人的文件
@@ -214,6 +176,8 @@ func ListMyFiles(c *gin.Context) {
 // @Param id path string true "文件 ID"
 // @Security SessionCookie
 // @Success 200 {object} response.Any "删除成功"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
 // @Failure 403 {object} response.Any "无权操作"
 // @Failure 404 {object} response.Any "文件不存在"
 // @Router /api/v1/upload/{id} [delete]
@@ -225,9 +189,8 @@ func DeleteMyFile(c *gin.Context) {
 		return
 	}
 
-	uploadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, ErrInvalidFileID)
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
@@ -246,11 +209,6 @@ func DeleteMyFile(c *gin.Context) {
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
-type updateMyFileRequest struct {
-	FileName   string `json:"file_name" binding:"max=255"`
-	AccessMode *int   `json:"access_mode" binding:"omitempty,oneof=0 1"`
-}
-
 // UpdateMyFile 更新当前用户本人的文件信息
 // @Summary 更新我的文件信息
 // @Description 更新当前用户本人的文件名或访问权限模式 (AccessMode)
@@ -263,6 +221,8 @@ type updateMyFileRequest struct {
 // @Success 200 {object} response.Any{data=models.Upload} "更新成功"
 // @Failure 403 {object} response.Any "无权操作"
 // @Failure 404 {object} response.Any "文件不存在"
+// @Failure 409 {object} response.Any "存储只读"
+// @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/upload/{id} [put]
 func UpdateMyFile(c *gin.Context) {
 	currUser, _ := ginutil.GetFromContext[*contracts.UserDTO](c, contracts.AuthUserObjKey)
@@ -272,15 +232,13 @@ func UpdateMyFile(c *gin.Context) {
 		return
 	}
 
-	uploadID, err := strconv.ParseUint(c.Param("id"), 10, 64)
-	if err != nil {
-		response.AbortBadRequest(c, ErrInvalidFileID)
+	uploadID, ok := httpx.PositiveUint64Param(c, "id", errInvalidFileID)
+	if !ok {
 		return
 	}
 
 	var req updateMyFileRequest
-	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, ErrInvalidParams)
+	if !httpx.BindJSON(c, &req) {
 		return
 	}
 

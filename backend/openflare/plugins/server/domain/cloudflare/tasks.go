@@ -156,22 +156,31 @@ func dispatch(ctx context.Context, taskType string, payload any, triggeredBy str
 	return dispatchTaskFn(ctx, taskType, encoded, triggeredBy)
 }
 
+func validateIDTaskPayload[T any](payload []byte, invalidPrefix, zeroMsg string, idFn func(T) uint) ([]byte, error) {
+	if len(payload) == 0 {
+		return nil, errors.New("task parameters must not be empty")
+	}
+	var input T
+	if err := decodePayload(payload, &input); err != nil {
+		return nil, fmt.Errorf("%s: %w", invalidPrefix, err)
+	}
+	if idFn(input) == 0 {
+		return nil, errors.New(zeroMsg)
+	}
+	return json.Marshal(input)
+}
+
 // SyncMemberTaskHandler reconciles one member.
 type SyncMemberTaskHandler struct{}
 
 // ValidatePayload validates a one-member task payload.
 func (handler *SyncMemberTaskHandler) ValidatePayload(payload []byte) ([]byte, error) {
-	if len(payload) == 0 {
-		return nil, errors.New("task parameters must not be empty")
-	}
-	var input SyncMemberPayload
-	if err := decodePayload(payload, &input); err != nil {
-		return nil, fmt.Errorf("invalid Cloudflare member synchronization parameters: %w", err)
-	}
-	if input.MemberID == 0 {
-		return nil, errors.New("member ID must be nonzero")
-	}
-	return json.Marshal(input)
+	return validateIDTaskPayload(
+		payload,
+		"invalid Cloudflare member synchronization parameters",
+		"member ID must be nonzero",
+		func(in SyncMemberPayload) uint { return in.MemberID },
+	)
 }
 
 // Execute reconciles one member.
@@ -181,7 +190,9 @@ func (handler *SyncMemberTaskHandler) Execute(ctx context.Context, payload []byt
 		return nil, task.PermanentError(err.Error())
 	}
 	var input SyncMemberPayload
-	_ = json.Unmarshal(normalized, &input)
+	if err = json.Unmarshal(normalized, &input); err != nil {
+		return nil, task.PermanentError(err.Error())
+	}
 
 	state, loadErr := repository.GetCFPointingMemberContext(ctx, input.MemberID)
 	if loadErr != nil {
@@ -236,17 +247,12 @@ type SyncGroupTaskHandler struct{}
 
 // ValidatePayload validates a group task payload.
 func (handler *SyncGroupTaskHandler) ValidatePayload(payload []byte) ([]byte, error) {
-	if len(payload) == 0 {
-		return nil, errors.New("task parameters must not be empty")
-	}
-	var input SyncGroupPayload
-	if err := decodePayload(payload, &input); err != nil {
-		return nil, fmt.Errorf("invalid Cloudflare group synchronization parameters: %w", err)
-	}
-	if input.GroupID == 0 {
-		return nil, errors.New("group ID must be nonzero")
-	}
-	return json.Marshal(input)
+	return validateIDTaskPayload(
+		payload,
+		"invalid Cloudflare group synchronization parameters",
+		"group ID must be nonzero",
+		func(in SyncGroupPayload) uint { return in.GroupID },
+	)
 }
 
 // Execute reconciles every member in a group.
@@ -295,11 +301,12 @@ type SyncByNodeTaskHandler struct{}
 
 // ValidatePayload validates a node task payload.
 func (handler *SyncByNodeTaskHandler) ValidatePayload(payload []byte) ([]byte, error) {
-	var input SyncByNodePayload
-	if err := decodePayload(payload, &input); err != nil || input.NodeID == 0 {
-		return nil, errors.New("invalid Cloudflare node synchronization parameters")
-	}
-	return json.Marshal(input)
+	return validateIDTaskPayload(
+		payload,
+		"invalid Cloudflare node synchronization parameters",
+		"node ID must be nonzero",
+		func(in SyncByNodePayload) uint { return in.NodeID },
+	)
 }
 
 // Execute reconciles every member targeting a node.
@@ -423,4 +430,14 @@ func (handler *FailoverCheckTaskHandler) Execute(ctx context.Context, payload []
 	message := fmt.Sprintf("Cloudflare node failover check completed; switched %d groups", changed)
 	task.AppendLog(ctx, "%s", message)
 	return &task.TaskResult{Message: message}, nil
+}
+
+// RegisterTasks registers Cloudflare pointing async task handlers and metadata.
+func RegisterTasks() {
+	task.RegisterAll(
+		task.Definition{Type: SyncMemberTask, Handler: &SyncMemberTaskHandler{}, Meta: SyncMemberMeta},
+		task.Definition{Type: SyncGroupTask, Handler: &SyncGroupTaskHandler{}, Meta: SyncGroupMeta},
+		task.Definition{Type: SyncByNodeTask, Handler: &SyncByNodeTaskHandler{}, Meta: SyncByNodeMeta},
+		task.Definition{Type: FailoverCheckTask, Handler: &FailoverCheckTaskHandler{}, Meta: FailoverCheckMeta},
+	)
 }

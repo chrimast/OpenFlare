@@ -18,15 +18,11 @@ func TestDiskCacheBasic(t *testing.T) {
 	key := "key1"
 	val := []byte("value1")
 
-	// Get non-existent
-	_, err := c.Get(key)
-	if err != ErrCacheMiss {
+	if _, err := c.Get(key); err != ErrCacheMiss {
 		t.Fatalf("expected ErrCacheMiss, got %v", err)
 	}
 
-	// Set & Get
-	err = c.Set(key, val, 10*time.Second)
-	if err != nil {
+	if err := c.Set(key, val, 10*time.Second); err != nil {
 		t.Fatalf("failed to set cache: %v", err)
 	}
 
@@ -34,19 +30,14 @@ func TestDiskCacheBasic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("failed to get cache: %v", err)
 	}
-
 	if !bytes.Equal(got, val) {
 		t.Errorf("expected %s, got %s", val, got)
 	}
 
-	// Delete
-	err = c.Delete(key)
-	if err != nil {
+	if err := c.Delete(key); err != nil {
 		t.Fatalf("failed to delete: %v", err)
 	}
-
-	_, err = c.Get(key)
-	if err != ErrCacheMiss {
+	if _, err := c.Get(key); err != ErrCacheMiss {
 		t.Errorf("expected ErrCacheMiss after delete, got %v", err)
 	}
 }
@@ -60,13 +51,10 @@ func TestDiskCacheTTL(t *testing.T) {
 	key := "ttlkey"
 	val := []byte("ttlval")
 
-	// Set with 200ms TTL
-	err := c.Set(key, val, 200*time.Millisecond)
-	if err != nil {
+	if err := c.Set(key, val, 60*time.Millisecond); err != nil {
 		t.Fatalf("failed to set: %v", err)
 	}
 
-	// Immediate Get should succeed
 	got, err := c.Get(key)
 	if err != nil {
 		t.Fatalf("failed to get: %v", err)
@@ -75,12 +63,9 @@ func TestDiskCacheTTL(t *testing.T) {
 		t.Errorf("expected %s, got %s", val, got)
 	}
 
-	// Sleep 250ms to expire
-	time.Sleep(250 * time.Millisecond)
+	time.Sleep(90 * time.Millisecond)
 
-	// Get should fail with cache miss
-	_, err = c.Get(key)
-	if err != ErrCacheMiss {
+	if _, err := c.Get(key); err != ErrCacheMiss {
 		t.Errorf("expected ErrCacheMiss after TTL expiration, got %v", err)
 	}
 }
@@ -90,7 +75,7 @@ func TestDiskCacheExpirationPolicies(t *testing.T) {
 
 	c := New(testDir)
 	defer func() { _ = c.Clear() }()
-	c.defaultTTL = 50 * time.Millisecond
+	c.defaultTTL = 40 * time.Millisecond
 
 	if err := c.Set("default", []byte("default"), DefaultExpiration); err != nil {
 		t.Fatalf("Set(default, DefaultExpiration) returned error: %v", err)
@@ -150,24 +135,17 @@ func TestDiskCacheLRUEviction(t *testing.T) {
 	c := New(testDir)
 	defer func() { _ = c.Clear() }()
 
-	// Force a very small max size of 20 bytes for testing (8 bytes header + payload)
-	// So 2 items of 2 bytes payload = 2 * (8 + 2) = 20 bytes max.
+	// 8 bytes header + 2 bytes payload = 10 bytes per entry; max 20 bytes holds 2 entries.
 	c.maxSize = 20
 	c.lruEnabled = true
 
-	// Write item 1: 8 + 2 = 10 bytes
-	err := c.Set("k1", []byte("v1"), DefaultExpiration)
-	if err != nil {
+	if err := c.Set("k1", []byte("v1"), DefaultExpiration); err != nil {
 		t.Fatalf("failed to set k1: %v", err)
 	}
-
-	// Write item 2: 8 + 2 = 10 bytes
-	err = c.Set("k2", []byte("v2"), DefaultExpiration)
-	if err != nil {
+	if err := c.Set("k2", []byte("v2"), DefaultExpiration); err != nil {
 		t.Fatalf("failed to set k2: %v", err)
 	}
 
-	// Both should exist
 	if _, err := c.Get("k1"); err != nil {
 		t.Errorf("k1 should exist: %v", err)
 	}
@@ -178,22 +156,35 @@ func TestDiskCacheLRUEviction(t *testing.T) {
 	// Access k1 again to make it MRU, k2 becomes LRU
 	_, _ = c.Get("k1")
 
-	err = c.Set("k3", []byte("v3"), DefaultExpiration)
-	if err != nil {
+	if err := c.Set("k3", []byte("v3"), DefaultExpiration); err != nil {
 		t.Fatalf("failed to set k3: %v", err)
 	}
 
-	// k2 should be evicted, k1 and k3 should exist
-	_, err = c.Get("k2")
-	if err != ErrCacheMiss {
+	if _, err := c.Get("k2"); err != ErrCacheMiss {
 		t.Errorf("expected k2 to be evicted, got error %v", err)
 	}
-
 	if _, err := c.Get("k1"); err != nil {
 		t.Errorf("k1 should still exist: %v", err)
 	}
-
 	if _, err := c.Get("k3"); err != nil {
 		t.Errorf("k3 should exist: %v", err)
+	}
+}
+
+func TestDiskCacheCleanupWorkerStops(t *testing.T) {
+	c := New(t.TempDir())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		c.StartCleanupWorkerWithContext(context.Background(), 10*time.Millisecond)
+	}()
+
+	c.StopCleanupWorker()
+	c.StopCleanupWorker() // idempotent
+
+	select {
+	case <-done:
+	case <-time.After(time.Second):
+		t.Fatal("cleanup worker did not exit after StopCleanupWorker")
 	}
 }

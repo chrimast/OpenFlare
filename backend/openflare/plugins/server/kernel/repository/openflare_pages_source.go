@@ -22,6 +22,10 @@ func WithPagesTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 
 // GetPagesProjectSourceByID loads a project source by primary key.
 func GetPagesProjectSourceByID(ctx context.Context, id uint) (*model.PagesProjectSource, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var source model.PagesProjectSource
 	if err := DB(ctx).Where("id = ?", id).First(&source).Error; err != nil {
 		return nil, err
@@ -31,6 +35,10 @@ func GetPagesProjectSourceByID(ctx context.Context, id uint) (*model.PagesProjec
 
 // GetPagesProjectSourceByProjectID loads the unique source for a project.
 func GetPagesProjectSourceByProjectID(ctx context.Context, projectID uint) (*model.PagesProjectSource, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var source model.PagesProjectSource
 	if err := DB(ctx).Where("project_id = ?", projectID).First(&source).Error; err != nil {
 		return nil, err
@@ -44,6 +52,10 @@ func GetPagesProjectSourceByIDAndConfigVersion(
 	id uint,
 	configVersion int,
 ) (*model.PagesProjectSource, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var source model.PagesProjectSource
 	if err := DB(ctx).Where("id = ? AND config_version = ?", id, configVersion).First(&source).Error; err != nil {
 		return nil, err
@@ -56,6 +68,10 @@ func GetPagesProjectSourceRuntimeBySourceID(
 	ctx context.Context,
 	sourceID uint,
 ) (*model.PagesProjectSourceRuntime, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var runtime model.PagesProjectSourceRuntime
 	if err := DB(ctx).Where("source_id = ?", sourceID).First(&runtime).Error; err != nil {
 		return nil, err
@@ -334,6 +350,10 @@ func ListExpiredPagesSourceLeaseCandidates(
 	now time.Time,
 	syncStatuses []string,
 ) ([]model.PagesExpiredSourceLeaseCandidate, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var candidates []model.PagesExpiredSourceLeaseCandidate
 	err := DB(ctx).
 		Table("of_pages_project_source_runtime AS runtime").
@@ -405,6 +425,10 @@ func GetPagesDeploymentBySourceRevision(
 	sourceIdentity string,
 	revision string,
 ) (*model.PagesDeployment, error) {
+	conn, err := pagesDB(ctx)
+	if err != nil {
+		return nil, err
+	}
 	var deployment model.PagesDeployment
 	err := DB(ctx).
 		Where("project_id = ? AND source_identity = ? AND source_revision = ?", projectID, sourceIdentity, revision).
