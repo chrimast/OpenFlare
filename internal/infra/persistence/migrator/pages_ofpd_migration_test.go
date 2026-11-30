@@ -1,0 +1,112 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package migrator
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/glebarez/sqlite"
+	"github.com/pressly/goose/v3"
+	"github.com/stretchr/testify/require"
+	"gorm.io/driver/postgres"
+	"gorm.io/gorm"
+)
+
+func TestPagesOFPDMigrations(t *testing.T) {
+	t.Run("sqlite", func(t *testing.T) {
+		testPagesOFPDMigrations(t, sqlite.Open(filepath.Join(t.TempDir(), "ofpd.db")), dialectSqlite, "goose/sqlite")
+	})
+	t.Run("postgres", func(t *testing.T) {
+		dsn := strings.TrimSpace(os.Getenv("OPENFLARE_TEST_POSTGRES_DSN"))
+		if dsn == "" {
+			t.Skip("OPENFLARE_TEST_POSTGRES_DSN is not set")
+		}
+		testPagesOFPDMigrations(t, postgres.Open(dsn), dialectPostgres, "goose/postgres")
+	})
+}
+
+func testPagesOFPDMigrations(t *testing.T, dialector gorm.Dialector, dialect, directory string) {
+	t.Helper()
+	db, err := gorm.Open(dialector, &gorm.Config{})
+	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	sqlDB.SetMaxOpenConns(1)
+	t.Cleanup(func() { require.NoError(t, sqlDB.Close()) })
+	if dialect == dialectPostgres {
+		schema := fmt.Sprintf("pages_ofpd_%d", time.Now().UnixNano())
+		require.NoError(t, db.Exec("CREATE SCHEMA "+schema).Error)
+		t.Cleanup(func() { require.NoError(t, db.Exec("DROP SCHEMA "+schema+" CASCADE").Error) })
+		require.NoError(t, db.Exec("SET search_path TO "+schema).Error)
+	}
+	goose.SetBaseFS(migrationFS)
+	require.NoError(t, goose.SetDialect(dialect))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290002))
+	require.True(t, db.Migrator().HasColumn(&model.PagesProject{}, "release_sequence"))
+	require.True(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
+	schedule := model.Schedule{}
+	require.NoError(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&schedule).Error)
+	require.Equal(t, "* * * * *", schedule.Cron)
+	require.True(t, schedule.IsActive)
+	require.True(t, schedule.HideSuccessLog)
+
+	require.NoError(t, db.Exec(`INSERT INTO of_pages_projects (id,name,slug,active_deployment_id,release_sequence)
+		VALUES (901,'fixture','fixture',902,8)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO of_pages_deployments
+		(id, project_id, deployment_number, checksum, artifact_path, ofpd_upload_id, ofpd_retain_until)
+		VALUES (902,901,2,'pending','',0,NULL), (903,901,1,'ready','',10,CURRENT_TIMESTAMP)`).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290004))
+	var project model.PagesProject
+	require.NoError(t, db.First(&project, 901).Error)
+	require.NotNil(t, project.OFPDDeploymentID)
+	require.EqualValues(t, 903, *project.OFPDDeploymentID)
+	require.EqualValues(t, 7, project.OFPDReleaseSequence)
+
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290005))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_port"))
+	require.True(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290006))
+	projectCompute := model.ComputeProject{Name: "fixture"}
+	require.NoError(t, db.Create(&projectCompute).Error)
+	deployment := model.ComputeDeployment{ProjectID: projectCompute.ID, ExecutorNodeID: 1, UploadID: 10, Runtime: "fixture", PackageSHA256: strings.Repeat("a", 64), PackageSize: 123}
+	require.NoError(t, db.Omit("Placement").Create(&deployment).Error)
+	require.NoError(t, db.Create(&model.ComputePreparation{DeploymentID: deployment.ID, Revision: 1, ReportSequence: 1}).Error)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300001))
+	require.True(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300002))
+	require.True(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_call_seed"))
+	require.True(t, db.Migrator().HasColumn(&model.TunnelRelay{}, "compute_gateway_url"))
+	require.True(t, db.Migrator().HasIndex(&model.Tunnel{}, "idx_of_tunnels_compute_node_id"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
+	var upgraded model.ComputeDeployment
+	require.NoError(t, db.First(&upgraded, deployment.ID).Error)
+	require.Nil(t, upgraded.Placement)
+	require.Equal(t, deployment.ExecutorNodeID, upgraded.ExecutorNodeID)
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611300003))
+	require.False(t, db.Migrator().HasColumn(&model.ComputeDeployment{}, "placement"))
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611300004))
+	require.NoError(t, db.First(&upgraded, deployment.ID).Error)
+	require.Equal(t, deployment.ExecutorNodeID, upgraded.ExecutorNodeID)
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290006))
+	require.False(t, db.Migrator().HasColumn(&model.Tunnel{}, "compute_node_id"))
+	require.False(t, db.Migrator().HasColumn(&model.ProxyRoute{}, "compute_project_id"))
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290005))
+	require.False(t, db.Migrator().HasTable(&model.ComputePreparation{}))
+	require.False(t, db.Migrator().HasTable(&model.ComputeDeployment{}))
+	require.False(t, db.Migrator().HasTable(&model.ComputeProject{}))
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611290004))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_port"))
+	require.False(t, db.Migrator().HasColumn(&model.OpenFlareNode{}, "ofc_peer_certificate"))
+
+	require.NoError(t, goose.DownTo(sqlDB, directory, 202611280004))
+	require.False(t, db.Migrator().HasColumn(&model.PagesDeployment{}, "ofpd_upload_id"))
+	require.ErrorIs(t, db.Where("task_type = ?", "of_pages_ofpd_backfill").First(&model.Schedule{}).Error, gorm.ErrRecordNotFound)
+	require.NoError(t, goose.UpTo(sqlDB, directory, 202611290004))
+}

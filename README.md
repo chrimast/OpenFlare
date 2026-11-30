@@ -255,7 +255,9 @@ git config include.path "$(git rev-parse --show-toplevel)/.gitconfig"
 
 ## Open Source License
 
-This project is licensed under the [Apache License 2.0](./LICENSE).
+This project is licensed under the [Elastic License 2.0 (ELv2)](./LICENSE).
+
+Personal and commercial self-hosted use (including operating your own commercial websites) is permitted, while providing OpenFlare or its derivatives to third parties as a hosted or managed service is prohibited.
 
 ## ⭐ Star History
 

@@ -26,11 +26,13 @@ func registerAgentRoutes(apiV1Router core.RouterExtension) {
 			authorizedRoute.POST("/nodes/heartbeat", agent.HeartbeatHandler)
 			authorizedRoute.GET("/pages/projects/:project_id/latest/hash", agent.GetPagesProjectLatestHashHandler)
 			authorizedRoute.GET("/pages/projects/:project_id/latest/package", agent.DownloadPagesProjectLatestPackageHandler)
+			authorizedRoute.GET("/pages/projects/:project_id/deployments/:deployment_id/ofpd", agent.DownloadPagesOFPDHandler)
 			authorizedRoute.POST("/apply-logs", agent.ReportApplyLogHandler)
 			authorizedRoute.POST("/ping/result", agent.ReportPingResultHandler)
 			authorizedRoute.POST("/net-probe/result", agent.ReportNetProbeResultHandler)
 			authorizedRoute.POST("/exec/result", agent.ReportExecResultHandler)
 		}
+		registerComputeAgentRoutes(agentRoute)
 	}
 }
 

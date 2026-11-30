@@ -9,6 +9,7 @@ use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus, InternalError};
 use std::{sync::Arc, time::Instant};
 
 const MAX_INSPECTED_BODY_BYTES: usize = 64 * 1024;
+const COMPUTE_REQUEST_BYTES: u64 = 1 << 20;
 
 impl ProxyService {
     pub(super) async fn handle_request(
@@ -66,11 +67,14 @@ impl ProxyService {
         let content_length = request_content_length(session);
         let login =
             route.site_auth_ttl_hours != 0 && session.req_header().uri.path() == SITE_AUTH_PATH;
-        let max_body = if login {
+        let mut max_body = if login {
             8192
         } else {
             config.config.max_request_body
         };
+        if route.is_compute() && (max_body == 0 || max_body > COMPUTE_REQUEST_BYTES) {
+            max_body = COMPUTE_REQUEST_BYTES;
+        }
         ctx.request_limit = max_body;
         if max_body != 0 && content_length.is_some_and(|length| length > max_body) {
             session.respond_error(413).await?;
@@ -194,6 +198,16 @@ impl ProxyService {
         ) {
             return respond_policy_decision(session, decision).await;
         }
+        if route.is_compute()
+            && (session.req_header().method == http::Method::CONNECT
+                || session
+                    .req_header()
+                    .headers
+                    .contains_key(http::header::UPGRADE))
+        {
+            session.respond_error(400).await?;
+            return Ok(true);
+        }
         if !config.config.websocket
             && !pages_api
             && session.req_header().headers.contains_key("upgrade")
@@ -230,8 +244,8 @@ impl ProxyService {
             if crate::pages::serve_pages(
                 session,
                 route,
-                &config,
-                &self.state_dir,
+                &self.pages_releases,
+                &self.pages_ofpd,
                 ctx.pow_cookie.as_deref(),
             )
             .await?

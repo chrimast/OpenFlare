@@ -81,6 +81,7 @@
 - 核心业务（如 `oauth`、`user`）禁止直接 import push/custom_events；经 `backend/openflare/plugins/server/listener` 发域事件，push 在 bootstrap 订阅。
 - 依赖任务/推送注册的测试须显式 `bootstrap.RegisterTasks()` / `RegisterPushDomainEvents()` 等，不依赖 `init()`。
 - API 错误必须 `response.Abort*` + `ErrorHandlerMiddleware`；禁止 Handler 直接 `c.JSON(..., response.Err(...))` 或用 HTTP 200 表示失败。
+- **前端界面开发强制流程**：任何新增或调整前端界面的功能，编码前必须先调用 `product-design`（`shape`/`spec`/`action`/`harden`）完成页面结构、容器选型、操作范围与状态矩阵决策，再调用 `ui-design`（`Build`/`Audit`/`Break`，配合 `product-ui`）完成编码、审计与边界压测；视觉令牌、虚线无阴影与公共组件规范以本文件约定为准。
 
 ### 文档与 Changelog
 
@@ -112,25 +113,13 @@
 
 ### API 响应
 
-信封：`{ "error_msg": "", "data": ... }`。成功 `error_msg` 空、`data` 为载荷；失败 `data` 为 `null`。分页：`data: { total, results }`。
+详见 `of-api-design-principles` skill（契约与演进原则）与 `of-new-api` skill（路由落地）。硬性底线：
 
-**成功**（始终 HTTP 200）：
-
-```go
-c.JSON(http.StatusOK, response.OK(data))
-c.JSON(http.StatusOK, response.OKNil())
-```
-
-**失败**：仅用 `response.Abort*`（挂 `c.Errors` 并 `Abort`，由 `ErrorHandlerMiddleware` 统一写出并记 OTel）,阅读/internal/shared/response/abort.go使用已有函数
-
-中间件同规则（`oauth.LoginRequired` → Unauthorized；`admin.LoginAdminRequired` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
-
-- 用户可见错误：模块内 `errs.go` 的 camelCase 字符串常量；禁止向客户端暴露驱动错误/堆栈。
-- `response.Err` 仅供中间件构造 JSON，业务禁止用于 `c.JSON`。
-
-**禁止**：`c.JSON(200, response.Err(...))`；Handler 直接 `c.JSON(4xx/5xx, response.Err(...))`；手写 `gin.H` 错误体；在 `logics.go` 里 `Abort*`。
-
-Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 状态声明 `@Failure`。
+- 统一信封 `{ "error_msg": "", "data": ... }`，分页 `{ total, results }`（超大数据集可按需用游标分页）。
+- 成功始终 HTTP 200（`response.OK(data)` / `response.OKNil()`）；失败仅用 `response.Abort*`（阅读 `/internal/shared/response/abort.go`）+ `errs.go` camelCase 常量，禁止暴露驱动错误/堆栈。
+- 中间件同规则（`oauth.LoginRequired` → Unauthorized；`admin.LoginAdminRequired` → NotFound；`cap.VerifyMiddleware` → Unauthorized）。
+- **禁止**：`c.JSON(200, response.Err(...))`；Handler 直接 `c.JSON(4xx/5xx, response.Err(...))`；手写 `gin.H` 错误体；在 `logics.go` 里 `Abort*`。
+- Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 状态声明 `@Failure`。
 
 ### 日志
 
@@ -168,13 +157,78 @@ Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 
 ## 前端
 
 - Next.js：以 `node_modules/next/dist/docs/` 为准（训练数据可能过时）。
-- 示例：`frontend/app/(main)/admin/demo`。
+- 示例与视觉基准：`frontend/app/(main)/admin/demo`、`frontend/app/(main)/pages`。
 
-### 样式
+### 界面设计与交互决策（必须使用 `product-design` + `ui-design`）
 
-- shadcn 用 `variant` + CSS 变量；业务 `className` 不硬编码颜色/背景/阴影。
-- 变体不足时扩展组件 variant，不写一次性颜色。
-- 卡片与内容分区统一采用**虚线外框、无阴影扁平设计**（`Pages` 与 `/admin/demo` 风格）：`frontend/components/ui/card.tsx` 已默认 `border-dashed shadow-none`，业务直接使用 `<Card>` 即可；**禁止**在卡片或列表项容器上添加 `shadow-sm`/`shadow-md` 等投影、`backdrop-blur-*` 毛玻璃或实线立体边框（`Dialog`、`Sheet`、`Popover` 等浮层除外）。自定义列表项/空状态/分块容器同样使用 `border border-dashed` 且不加阴影。
+开发任何带前端界面的功能，**必须**按「先 `product-design` 定结构与交互 → 再 `ui-design`（`product-ui` / `Build` / `Audit` / `Break`）落地与验证」两阶段执行，重点解决以下六类问题（若与 `ui-design` 通用规则有差异，视觉令牌、虚线无阴影及组件复用以本节后续规则为准）：
+
+1. **页面结构（独立页面 vs Tab vs 二级页面）**
+   - **独立一级页面**：具备独立导航入口、独立核心任务目标、且需要稳定可分享 URL 的顶层资源列表或工作台（如 `/nodes`、`/websites`、`/waf`、`/admin/users`）。
+   - **Tab 页签**：同一路由、同一核心实体或工作区内的并行视角切换与平级分类（如详情页内的概览/配置/监控/日志，或同域设置的分组）；切换 Tab 不得丢失当前实体上下文，且每个 Tab 须独立拆文件。
+   - **二级页面（`detail` / `editor` / `preview` / `[id]`）**：承载单实体的深度详情、多区块复杂配置、规则/代码/模板编辑器或独立预览页（如 `nodes/detail`、`waf/rules/editor`、`responses/*/edit`）；须支持刷新直达与明确返回路径。
+2. **交互容器（行内编辑 vs 弹窗 vs 抽屉 vs 独立编辑页）**
+   - 遵循 `product-design` `inline-before-modal`（先内联、后浮层）与 `no-nested-modals`（严禁弹窗套弹窗）：
+   - **行内编辑 / 开关**：列表中高频、单字段、即时生效的轻量操作（如 `ListActionSwitch` 启停、内联筛选栏、局部展开详情）。
+   - **弹窗（`Dialog` / `ConfirmDialog`）**：需要立即聚焦的短决策——不可逆或高风险操作确认（统一使用 `ConfirmDialog`；可逆常规操作优先直接执行并提供反馈，不滥用确认弹窗），或字段很少（通常不超过 5 项）的快速新建/重命名/绑定。
+   - **抽屉（`Sheet`）**：需要在**保留背后列表或主视图上下文**的同时查看中等复杂度详情、侧边筛选或局部编辑的场景。
+   - **独立编辑页**：多区块表单、脚本/JSON/规则编排、含实时预览与分步校验，或需要浏览器历史与独立 URL 承载的重量级编辑任务。
+3. **信息层级（首屏突出 vs 详情收口）**
+   - 遵循 `product-design` `one-primary-action` 与 `ui-design` 信息清晰原则：每个视图只突出一个主行动（CTA）。
+   - **列表/首屏突出**：仅展示识别标志（名称/域名/IP）、运行与健康状态（`StatusBadge`）、关键指标/配额及高频操作，通过主次字重与 `foreground`/`muted-foreground` 拉开层级。
+   - **收进详情/抽屉/次级区块**：长文本、完整 ID 与审计时间、原始 JSON/日志载荷、低频高级参数与诊断字段；用 `KeyValueGrid` 或二级详情展示，避免撑高列表行或干扰主视线。
+4. **信息密度（表格、紧凑列表、趋势图优先，拒绝卡片墙）**
+   - 遵循 `ui-design` `product-ui` 原则，优先保证数据扫描效率与克制留白，**禁止**为凑布局把数据拆成满屏大卡片网格（仅当卡片本身是独立交互单元或逻辑分区时使用 `<Card>` / `<SectionCard>`）：
+   - **表格（`DataTableFrame`）**：多字段结构化对比、分页检索、排序与行内操作的首选；数字与 ID 列使用 `tabular-nums` 或 `font-mono`。
+   - **紧凑列表**：字段较少、结构略异构或只需单行摘要加右侧操作区的集合，采用紧凑列表项。
+   - **趋势图（ECharts + `useChartThemePalette`）**：流量、延迟、命中率、拦截量等随时间变化的连续观测数据优先用时序趋势图；汇总数值用精简指标条承接。
+5. **操作流程（降步骤与三类操作分层）**
+   - 遵循 `product-design` `smallest-intervention` 与 `no-redundant-entry`：能由系统推导或使用安全默认值的，不要求用户重复输入或增加多余中间步骤。
+   - **日常操作**（启停、刷新、重试、检索、日志排查）：紧贴数据行或视图顶部工具栏，一步直达、即时反馈。
+   - **资源管理**（资源增删改查、分组与绑定）：保持「列表检索 → 详情/编辑 → 危险删除（`ConfirmDialog`）」的稳定闭环，不丢失筛选与分页上下文。
+   - **系统配置**（全局开关、阈值策略、集成凭据）：归入 `/admin/settings`、`/admin/system` 或各域 `settings` 页面，采用显式保存/重置与变更影响提示，不与日常高频操作混杂。
+6. **设计一致性（统一模式与闭环验证）**
+   - 同类功能必须复用同一套页面骨架、工具栏槽位顺序（左标题/搜索筛选、右主创建按钮；操作列统一 `ListActions`）、状态展示（`StatusBadge`）及加载/空/错反馈（`LoadingState`、`EmptyState`、`ErrorDisplay`，且区分「尚无数据」与「筛选无结果」两种空状态）。
+   - 新增界面前须先对齐基准页面（`admin/demo`、`admin/users`、`pages`、`admin/database`）与 `@/components/common`，禁止为同类场景另起炉灶。
+   - 编码完成后须按 `ui-design` `Audit`（核查 `loading`/`empty`/`error`/`disabled` 全状态）与 `Break`（长文本、空数据、单条数据、超大数值、窄屏与暗色模式）完成自检。
+
+### 组件库与目录放置
+
+- **先复用、后沉淀**：跨页通用 UI 统一从 `@/components/common`（`frontend/components/common/index.ts`）导入，优先使用现有项目组件库：
+  - 页面壳层：`PageContainer`、`PageHeader`、`SectionCard`
+  - 状态反馈：`LoadingState`、`LoadingStateWithBorder`、`EmptyState`、`EmptyStateWithBorder`、`EmptyInline`、`ErrorDisplay`、`ErrorInline`、`ErrorPage`
+  - 交互与数据：`ConfirmDialog`、`DataTableFrame`、`SearchInput`、`StatusBadge`、`KeyValueGrid`、`ListActions`、`ListActionButton`、`ListActionSwitch`、`FileMimeIcon`、`FileImagePreview`、`BrandMark`、`LanguageSwitcher`
+- **禁止**在业务页重复手写 `<AlertDialog>` 确认弹窗模板（统一用 `ConfirmDialog`）、带清除按钮的搜索框（统一用 `SearchInput`）或手写带圆点/硬编码色值状态标签（统一用 `StatusBadge`）。
+- **禁止**将单路由或单一业务域的页面组件/Tab 放入 `frontend/components/common/`，或将通用状态/业务组件放入 `frontend/components/layout/`；也不得保留零引用的模板/占位死代码（如未使用的 `ui/` 原语或 `"comingSoon"` 占位区块）。
+
+| 类型 | 路径 |
+|------|------|
+| 跨页业务与状态组件 | `frontend/components/common/` |
+| 应用壳层与全局导航 | `frontend/components/layout/` |
+| shadcn 原语 | `frontend/components/ui/` |
+| 图表与数据可视化 | `frontend/components/data/` |
+| 路由专属组件 | 邻近 feature 目录下的 `components/` |
+
+### 样式与设计语言
+
+- **语义令牌与变体扩展**：shadcn 用 `variant` + `globals.css` CSS 变量（`primary`、`destructive`、`success`、`warning`、`info`、`muted`、`border`、`card`、`popover`）；变体不足时在 `frontend/components/ui/` 扩展 `variant`（如 `Button` 的 `variant="dashed"` / `size="xs"`、`Badge` 的 `success`/`warning`/`info`/`neutral`）。
+- **虚线外框、无阴影扁平设计**：卡片与内容分区直接使用 `<Card>`（`frontend/components/ui/card.tsx` 已默认 `border-dashed shadow-none`）、`<SectionCard>` 或 `<DataTableFrame>`；自定义列表项、空状态、编辑器工作区与分块容器同样使用 `border border-dashed` 且不加阴影。
+- **图表配色与安全转义**：ECharts 图表统一通过 `frontend/components/data/chart-theme.ts` 的 `useChartThemePalette()` 获取解析后的 sRGB 色值，tooltip HTML 插值须经 `escapeChartHtml()` 转义。
+- **图标与外链**：图标优先用 `lucide-react` 并统一使用 `size-*`（如 `size-3`、`size-4`、`size-5`）；外链 `<a target="_blank">` 必须补全 `rel="noopener noreferrer"`。
+- **禁止**：
+  - 禁止在业务 `className` 或图表配置中硬编码颜色/背景/渐变文字（如 `bg-emerald-500/10`、`text-amber-600`、`bg-gray-100`、`#1e1e1e`、`hsl(...)`、`bg-gradient-to-r ... bg-clip-text`）。
+  - 禁止在卡片、列表项、工作区容器或画布节点上添加 `shadow-xs`/`shadow-sm`/`shadow-md` 等投影、`backdrop-blur-*` 毛玻璃或实线立体边框（`Dialog`、`AlertDialog`、`Sheet`、`Popover`、右键菜单等浮层除外）。
+  - 禁止使用 Tailwind JIT 无法静态识别的动态类名（如 `w-[${col.width}]`），动态尺寸请用 `style={{ width }}`。
+
+### 页面结构与模块边界
+
+- 根容器使用 `PageContainer`（全宽 `w-full`、`px-1`、`py-6`/`py-4`），标题行使用 `PageHeader`（Lucide 图标直接放标题容器，`size-5 text-primary`；标题仅 `h1 className="text-2xl font-semibold tracking-tight"`）。**禁止**页面级 `max-w-*` 限宽或给标题图标套背景卡片/边框。
+- 多 Tab：各 Tab 独立文件；`page.tsx` 只管 Tabs 状态与触发器；**禁止** `page.tsx` 仅转发同名空壳。
+- 单文件 > ~600 行或状态过重时拆至邻近 `components/`；目录拆分参考 `/admin/database`。多路由共享同一页面骨架（如 `responses` 编辑器/预览）时应抽取共享视图组件并用配置驱动，**禁止**整页复制样板代码。
+- **公共能力统一复用，禁止跨业务域反向耦合**：
+  - 错误提取用 `getErrorMessage`、剪贴板复制用 `copyTextToClipboard`、重定向校验用 `safeRedirectTarget`、日期格式化用 `formatDateTime`（均在 `frontend/lib/utils.ts`）。
+  - 公共配置读取用 `usePublicConfig()`（`frontend/hooks/use-public-config.ts`）；菜单配置与解析用 `frontend/lib/navigation/openflare-nav.ts`（`parseMenuDisplayConfig`）；API 基础地址用 `getApiBaseUrl()`（`frontend/lib/services/core/config.ts`）。
+  - **禁止**跨业务目录导入内部工具（如 `dns` 导入 `websites/components/*`）；**禁止**重复手写 `useQuery({ queryKey: ['public-config'], ... })`、重复封装 `getErrorMessage`/`navigator.clipboard.writeText`/`getApiBaseUrl()`，或在有外层 `<RequireAdminAuth>` 布局时重复实现鉴权跳转；**禁止**在详情页删除后使用 `window.location.href` 整页刷新（改用 `router.replace`/`router.push`）。
 
 ### 列表与行内操作
 
@@ -183,23 +237,12 @@ Swagger：`@Success 200` 用具体类型或 `response.Any`；每个可能 Abort 
 - 表格操作列表头与单元格统一 `text-center`（`align='center'`），非表格卡片列表行末尾可右对齐（`align='end'`）；若整行可点击，操作区须启用 `stopPropagation` 防止事件冒泡。
 - 每个图标按钮必须通过 `Tooltip` 显示清晰操作说明并具备完整可访问名称（`aria-label`，链接按钮同步附带 `sr-only` 文案）；删除、吊销、解绑等危险操作使用 `tone='destructive'`；启停状态开关统一使用 `ListActionSwitch`（`scale-75`）。
 
-### 页面结构
+### 运行时安全、上下文与 Hooks
 
-- 根容器全宽 `w-full`；禁止页面级 `max-w-*`（主布局负责宽度）。
-- 外层间距：`py-6` 或 `py-6 px-1`。
-- 标题行：`flex items-center gap-2`（有右侧操作则加 `justify-between`）。
-- 图标：Lucide 直接放标题容器，`size-5 text-primary`；禁止背景卡片/边框包裹。
-- 标题：仅 `h1 className="text-2xl font-semibold tracking-tight"`。
-- 多 Tab：各 Tab 独立文件；`page.tsx` 只管 Tabs 状态与触发器；禁止 `page.tsx` 仅转发同名空壳。
-- 单文件 > ~600 行或状态过重时拆局部 `components/`；跨页复用放 `frontend/components/common/`。目录拆分参考：`/admin/database`；视觉与卡片风格以 `Pages` 与 `/admin/demo` 为准。
-
-### 组件放置
-
-| 类型 | 路径 |
-|------|------|
-| 跨页业务 | `frontend/components/common/` |
-| shadcn 原语 | `frontend/components/ui/` |
-| 路由专属 | 邻近 feature 目录 |
+- `Context.Provider` 的 `value` 必须使用 `useMemo` 稳定化，对外回调使用 `useCallback` 稳定化，避免级联重渲染。
+- 所有 `setTimeout`、`setInterval`、`requestAnimationFrame` 须在 `useEffect` 清理函数中取消，异步回调更新状态前需有卸载守卫。
+- 访问 `localStorage` / `sessionStorage` 必须用 `try/catch` 兜底；访问 `window` / `document` 必须检查 `typeof window !== 'undefined'`。
+- **禁止**在模块顶层执行 `setInterval` 等持久副作用（需在读写路径惰性清理，避免污染导入与单测）。
 
 ### Services
 
@@ -210,7 +253,8 @@ frontend/lib/services/<name>/
   index.ts
 ```
 
-- 继承 `BaseService`，定义 `basePath`，有类型静态方法；在 `frontend/lib/services/index.ts` 注册。
+- 继承 `BaseService`，定义 `basePath`，有类型静态方法；领域类型统一放入 `types.ts`（**禁止**留空 `types.ts` 并将类型写在 `.service.ts` 内）。
+- OpenFlare 业务服务置于 `frontend/lib/services/openflare/` 并在其 `index.ts` 导出，`frontend/lib/services/index.ts` 通过 `export * from './openflare'` 统一透出并注册到 `services` 对象。
 - 回调/`mutationFn`/`queryFn` **禁止**直接传静态方法引用（丢 `this`）；用箭头：`(p) => XxxService.create(p)`。
 
 ### 国际化 (i18n)
@@ -224,3 +268,9 @@ frontend/lib/services/<name>/
 
 - 展示于网站界面、文档页及内置 HTML 模板的所有前端文案须采用**正式、客观、克制的专业书面语**，禁止口语化表达。并且使用 Humanizer Skills 对文案进行审阅和润色，确保文案清晰、自然、专业，避免空话、重复及模板化表达。
 - **多语言一致性**：修改文案语义时须同步校对 `zh-CN`、`en`、`ru` 三个 fragment 文件；英文与俄文同样须采用正式产品用语（避免 `you've`、`hasn't` 等非正式缩写及 `Did you know:`、`Try a different term?` 等对话腔），并保持占位符与富文本标签一致。
+
+### 测试与验证
+
+- **应该做**：测试面向公共组件契约、状态流转、安全边界与用户交互；动画组件测试包裹 `<MotionConfig reducedMotion="always">`；运行时文案断言使用 `getRuntimeTranslator()`。
+- **禁止做**：禁止编写仅断言配置项个数、静态文案字面量或内部私有实现细节的脆弱测试。
+- **校验命令**（在 `frontend/` 下按改动范围执行）：`pnpm vitest run <相关测试>`、`pnpm exec tsc --noEmit`、`pnpm check:i18n`、`pnpm lint`、`pnpm format:check`；涉及路由、构建配置或公共基建变更时执行 `pnpm build`（低 `pids.max` 容器可用 `taskset -c 0-3 pnpm build`）。

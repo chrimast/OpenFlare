@@ -6,6 +6,7 @@ use tracing_subscriber::{filter::dynamic_filter_fn, prelude::*};
 mod config;
 mod control;
 mod geoip;
+mod ofc;
 mod pages;
 mod policy;
 mod protocol;
@@ -42,6 +43,17 @@ enum Command {
         #[arg(long, default_value_t = 300)]
         idle_timeout_secs: u64,
     },
+    /// Reconcile deployments on a private compute node without starting the proxy.
+    ComputeAgent {
+        #[arg(long)]
+        server_url: String,
+        #[arg(long)]
+        token_file: PathBuf,
+        #[arg(long)]
+        state_dir: PathBuf,
+        #[arg(long)]
+        compute_control_socket: PathBuf,
+    },
     Run {
         #[arg(long)]
         upgrade: bool,
@@ -58,6 +70,12 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
+        /// Local compute executor control socket. Unset on proxy-only nodes.
+        #[arg(long)]
+        compute_control_socket: Option<PathBuf>,
+        /// Local compute executor invocation socket for compute site traffic.
+        #[arg(long, requires = "compute_control_socket")]
+        compute_invoke_socket: Option<PathBuf>,
     },
 }
 
@@ -109,6 +127,11 @@ fn main() -> Result<()> {
             println!("{}", control::update::VERSION);
             Ok(())
         }
+        Command::ComputeAgent { server_url, token_file, state_dir, compute_control_socket } => {
+            #[cfg(target_os = "linux")]
+            harden_process();
+            control::compute_agent::run(server_url, token_file, state_dir, compute_control_socket)
+        }
         Command::AttackRuleCatalog => {
             println!(
                 "{}",
@@ -124,6 +147,8 @@ fn main() -> Result<()> {
             state_dir,
             http_listen,
             tls_listen,
+            compute_control_socket,
+            compute_invoke_socket,
         } => {
             #[cfg(target_os = "linux")]
             harden_process();
@@ -145,7 +170,8 @@ fn main() -> Result<()> {
                 spool.clone(),
                 listeners.clone(),
             )?
-            .with_key_ring(keys.clone());
+            .with_key_ring(keys.clone())
+            .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(
                 proxy::DataPlaneState {

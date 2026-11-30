@@ -1,6 +1,10 @@
 use crate::config::SnapshotStore;
+pub(crate) mod compute;
+pub(crate) mod compute_agent;
+pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
 mod node_ip;
+mod pages_sync;
 mod site_sync;
 pub(crate) mod update;
 mod websocket;
@@ -9,7 +13,7 @@ use config_sync::{Manifest, PERFORMANCE_KEY, TUNNEL_ROUTING_KEY};
 use site_sync::{ActiveConfigMeta, SiteSync};
 
 use crate::config::{self, AppliedConfig, CertificateKeyRing};
-use crate::pages::PagesSyncer;
+use crate::pages::PagesReleases;
 use crate::protocol::config::TunnelRoutingSnapshot;
 use crate::runtime::{
     performance::{LivePolicy, NodePolicy},
@@ -41,6 +45,9 @@ pub struct Runtime {
     token: String,
     state_dir: PathBuf,
     state: SnapshotStore,
+    pages_releases: PagesReleases,
+    pages_ofpd: crate::pages::ofpd::Reader,
+    ofc_volume: crate::ofc::VolumeLedger,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
@@ -51,6 +58,8 @@ pub struct Runtime {
     node_ip: node_ip::NodeIpResolver,
     ready: Arc<AtomicBool>,
     heartbeat_received: Arc<Notify>,
+    compute_executor: Option<compute::Executor>,
+    compute_routes: compute_routing::RemoteRoutes,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -76,6 +85,13 @@ struct NodePayload<'a> {
     config_sync_version: u8,
     edge_update_supported: bool,
     edge_update_ready: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    compute_executor_supported: bool,
+    compute_routing_supported: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    compute_capacity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ofc_peer: Option<crate::ofc::peer::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     access_logs: Vec<NodeAccessLog>,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -104,11 +120,12 @@ struct PersistedIdentity {
     registration_key: Option<String>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 struct Heartbeat {
     config: Manifest,
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
+    compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -152,28 +169,31 @@ impl Runtime {
             }
             token.trim().to_owned()
         };
-        let url = url::Url::parse(&server_url).context("invalid control plane URL")?;
-        let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-        if url.scheme() != "https" && !(loopback && url.scheme() == "http") {
-            anyhow::bail!("control plane URL requires HTTPS");
-        }
-        if !url.username().is_empty()
-            || url.password().is_some()
-            || url.query().is_some()
-            || url.fragment().is_some()
-            || url.host().is_none()
-        {
-            anyhow::bail!("invalid control plane URL components");
-        }
-        let base_url = url.as_str().trim_end_matches('/').to_owned();
-        let client = Client::builder()
-            .timeout(Duration::from_secs(15))
-            .redirect(reqwest::redirect::Policy::none())
-            .user_agent(edge_user_agent())
-            .build()?;
+        let (base_url, client) = controller_client(&server_url)?;
         let performance = LivePolicy::new(NodePolicy::load(&state_dir));
         let tunnel_routing = LiveTunnelRouting::open(&state_dir);
         let node_ip = node_ip::NodeIpResolver::new(&base_url)?;
+        let current = state.current();
+        let pages_releases = PagesReleases::open(
+            &state_dir,
+            current.as_ref().map(|config| &config.pages_releases),
+        );
+        let ofc = performance
+            .current()
+            .policy
+            .settings
+            .as_ref()
+            .map_or_else(crate::ofc::Settings::default, |settings| {
+                settings.startup.ofc
+            });
+        let ofc_volume = crate::ofc::VolumeLedger::default();
+        let pages_ofpd = crate::pages::ofpd::Reader::open(
+            &state_dir,
+            base_url.clone(),
+            client.clone(),
+            ofc,
+            ofc_volume.clone(),
+        );
         Ok(Self {
             base_url,
             token_type,
@@ -181,6 +201,9 @@ impl Runtime {
             geo_ip: crate::geoip::GeoIpStore::open(state_dir.clone()),
             state_dir,
             state,
+            pages_releases,
+            pages_ofpd,
+            ofc_volume,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
@@ -190,12 +213,33 @@ impl Runtime {
             node_ip,
             ready: Arc::default(),
             heartbeat_received: Arc::default(),
+            compute_executor: None,
+            compute_routes: Default::default(),
         })
     }
 
     pub fn with_key_ring(mut self, keys: CertificateKeyRing) -> Self {
         self.keys = keys;
         self
+    }
+
+    pub(crate) fn with_compute_executor(
+        mut self,
+        control_socket: Option<PathBuf>,
+        invoke_socket: Option<PathBuf>,
+    ) -> Result<Self> {
+        self.compute_executor = control_socket
+            .map(|control_socket| compute::Executor::open(control_socket, invoke_socket))
+            .transpose()?;
+        Ok(self)
+    }
+
+    pub(crate) fn compute_ingress(&self) -> Option<compute::Ingress> {
+        self.compute_executor.as_ref()?.ingress()
+    }
+
+    pub(crate) fn compute_routes(&self) -> compute_routing::RemoteRoutes {
+        self.compute_routes.clone()
     }
 
     pub fn performance(&self) -> LivePolicy {
@@ -210,6 +254,18 @@ impl Runtime {
         self.geo_ip.clone()
     }
 
+    pub fn pages_releases(&self) -> PagesReleases {
+        self.pages_releases.clone()
+    }
+
+    pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
+        self.pages_ofpd.clone()
+    }
+
+    pub(crate) fn ofc_volume(&self) -> crate::ofc::VolumeLedger {
+        self.ofc_volume.clone()
+    }
+
     async fn run(&self) {
         let _lease = match crate::runtime::claim_control(&self.state_dir).await {
             Ok(lease) => lease,
@@ -219,7 +275,11 @@ impl Runtime {
             }
         };
         self.state.recover_latest(&self.state_dir);
-        tokio::join!(self.node_ip.initialize(), self.hydrate_persisted_keys());
+        tokio::join!(
+            self.node_ip.initialize(),
+            self.hydrate_persisted_keys(),
+            self.pages_ofpd.initialize_disk(&self.state_dir),
+        );
         let node_ip_refresher = self.node_ip.clone();
         let control_loop = async {
             let mut retry = RetryDelay::default();
@@ -237,23 +297,45 @@ impl Runtime {
                 token: identity.agent_token,
                 ..self.clone()
             };
+            authenticated.pages_ofpd.authorize(&authenticated.token);
+            let peer_port = self
+                .performance
+                .current()
+                .policy
+                .settings
+                .as_ref()
+                .map_or(0, |settings| settings.startup.ofc.ofc_peer_port);
+            if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
+                tracing::warn!(%error, "OFC regional endpoint unavailable");
+            }
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
                     tracing::warn!(%error, "initial TLS private key hydration failed");
                 }
             }
             let wake = websocket::Wake::default();
+            let pages_wake = Notify::new();
             let (plans, updates) = watch::channel(None);
             let (update_errors, errors) = watch::channel(None);
             tokio::join!(
-                authenticated.run_heartbeats(&identity.node_id, &wake, plans, errors),
+                authenticated.run_heartbeats(&identity.node_id, &wake, &pages_wake, plans, errors),
+                authenticated.sync_pages(&pages_wake),
                 websocket::run(
                     &authenticated.base_url,
                     &authenticated.token,
                     &authenticated.client,
                     &wake,
-                    &authenticated.keys
+                    &authenticated.keys,
+                    authenticated.pages_ofpd.regional(),
                 ),
+                authenticated.pages_ofpd.run_regional(),
+                async {
+                    if let Some(executor) = &authenticated.compute_executor {
+                        executor
+                            .run(&compute::Controller::from(&authenticated))
+                            .await;
+                    }
+                },
                 update::run(&self.state_dir, updates, update_errors),
             );
         };
@@ -264,6 +346,7 @@ impl Runtime {
         &self,
         node_id: &str,
         wake: &websocket::Wake,
+        pages_wake: &Notify,
         updates: watch::Sender<Option<update::UpdatePlan>>,
         errors: watch::Receiver<Option<String>>,
     ) {
@@ -281,6 +364,10 @@ impl Runtime {
                 ("", Some(update_error)) => update_error,
                 (config_error, _) => config_error.to_owned(),
             };
+            let ofc_epoch = self
+                .pages_ofpd
+                .regional()
+                .map(|peer| peer.directory_epoch());
             let response = self
                 .heartbeat(
                     node_id,
@@ -330,6 +417,9 @@ impl Runtime {
                 retry.wait().await;
                 continue;
             }
+            if let Some(routes) = response.compute_routes {
+                self.compute_routes.replace(routes);
+            }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
                 Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
                     Ok(policy) => Some(policy),
@@ -346,14 +436,41 @@ impl Runtime {
             if let Some(resource) = manifest.resources.get(TUNNEL_ROUTING_KEY) {
                 self.reconcile_tunnel_routing(resource).await;
             }
+            if let Some(epoch) = ofc_epoch {
+                self.reconcile_ofc_neighbors(epoch, &manifest).await;
+            }
+            if let Some(executor) = &self.compute_executor {
+                executor.offer(&manifest);
+            }
             site.reconcile(self, node_id, &manifest, wake).await;
+            pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
+            let sleep = if ofc_epoch.is_some() {
+                interval.min(Duration::from_secs(10))
+            } else {
+                interval
+            };
             tokio::select! {
-                _ = tokio::time::sleep(interval) => {}
+                _ = tokio::time::sleep(sleep) => {}
                 _ = wake.changed() => {}
             }
+        }
+    }
+
+    async fn reconcile_ofc_neighbors(&self, epoch: u64, manifest: &Manifest) {
+        const KEY: &str = "ofc-neighbors.v1";
+        let Some(regional) = self.pages_ofpd.regional() else {
+            return;
+        };
+        let result = match manifest.resources.get(KEY) {
+            Some(resource) => resource.read(self, KEY).await,
+            None => Ok(Vec::new()),
+        }
+        .and_then(|neighbors| regional.reconcile(epoch, neighbors));
+        if let Err(error) = result {
+            tracing::warn!(%error, "could not apply OFC neighbor directory");
         }
     }
 
@@ -389,40 +506,6 @@ impl Runtime {
                 tracing::error!(%error, "could not apply Pingora performance policy");
                 false
             })
-    }
-
-    async fn refresh_pages(&self) -> Result<()> {
-        if let Some(current) = self.state.current() {
-            if current.routes().any(|route| route.pages.is_some()) {
-                let mut updated = (*current).clone();
-                if self.prepare_pages(&mut updated).await? {
-                    self.state.commit(&self.state_dir, updated)?;
-                }
-            }
-        }
-        Ok(())
-    }
-
-    async fn prepare_pages(&self, candidate: &mut AppliedConfig) -> Result<bool> {
-        let syncer = PagesSyncer::new(
-            self.base_url.clone(),
-            self.token.clone(),
-            self.client.clone(),
-            self.state_dir.join("pages"),
-        );
-        let mut releases = std::collections::HashMap::new();
-        for route in candidate.routes().filter(|route| route.is_pages()) {
-            if let Some(deployment) = route.pages.as_ref() {
-                if let std::collections::hash_map::Entry::Vacant(entry) =
-                    releases.entry(deployment.project_id)
-                {
-                    entry.insert(syncer.ensure_project(deployment).await?);
-                }
-            }
-        }
-        let changed = candidate.pages_releases != releases;
-        candidate.pages_releases = releases;
-        Ok(changed)
     }
 
     async fn report_result(
@@ -508,6 +591,10 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: false,
+            compute_executor_supported: self.compute_executor.is_some(),
+            compute_routing_supported: false,
+            compute_capacity: None,
+            ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
             telemetry: None,
@@ -560,6 +647,10 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
+        let compute_capacity = match &self.compute_executor {
+            Some(executor) => executor.capacity().await,
+            None => None,
+        };
         let payload = NodePayload {
             schema_version: 2,
             node_id,
@@ -576,6 +667,13 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: self.ready.load(Ordering::Acquire),
+            compute_executor_supported: self.compute_executor.is_some(),
+            compute_routing_supported: true,
+            compute_capacity,
+            ofc_peer: self
+                .pages_ofpd
+                .regional()
+                .and_then(crate::ofc::peer::Regional::advertisement),
             access_logs,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
@@ -649,6 +747,13 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
+            self.compute_routes.replace(Vec::new());
+            if let Some(regional) = self.pages_ofpd.regional() {
+                regional.revoke();
+            }
+            if let Some(executor) = &self.compute_executor {
+                executor.revoke();
+            }
             return true;
         }
         false
@@ -678,6 +783,7 @@ impl Runtime {
             token,
             ..self.clone()
         };
+        preauth.pages_ofpd.authorize(&preauth.token);
         match tokio::time::timeout(Duration::from_secs(3), preauth.fetch_missing_keys(&current))
             .await
         {
@@ -777,23 +883,57 @@ impl Runtime {
     }
 }
 
-async fn decode_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
-    const MAX_CONTROL_RESPONSE_BYTES: usize = 128 * 1024 * 1024;
-    let mut response = response.error_for_status()?;
+fn controller_client(server_url: &str) -> Result<(String, Client)> {
+    let url = url::Url::parse(server_url).context("invalid control plane URL")?;
+    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
+    anyhow::ensure!(
+        url.scheme() == "https" || (loopback && url.scheme() == "http"),
+        "control plane URL requires HTTPS"
+    );
+    anyhow::ensure!(
+        url.username().is_empty()
+            && url.password().is_none()
+            && url.query().is_none()
+            && url.fragment().is_none()
+            && url.host().is_some(),
+        "invalid control plane URL components"
+    );
+    let base_url = url.as_str().trim_end_matches('/').to_owned();
+    let client = Client::builder()
+        .timeout(Duration::from_secs(15))
+        .redirect(reqwest::redirect::Policy::none())
+        .user_agent(edge_user_agent())
+        .build()?;
+    Ok((base_url, client))
+}
+
+async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
     if response
         .content_length()
-        .is_some_and(|length| length > MAX_CONTROL_RESPONSE_BYTES as u64)
+        .is_some_and(|length| length > limit as u64)
     {
         anyhow::bail!("controller response exceeds the size limit");
     }
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await? {
         anyhow::ensure!(
-            body.len().saturating_add(chunk.len()) <= MAX_CONTROL_RESPONSE_BYTES,
+            body.len().saturating_add(chunk.len()) <= limit,
             "controller response exceeds the size limit"
         );
         body.extend_from_slice(&chunk);
     }
+    Ok(body)
+}
+
+async fn decode_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
+    decode_bounded_response(response, 128 * 1024 * 1024).await
+}
+
+async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(
+    response: reqwest::Response,
+    limit: usize,
+) -> Result<T> {
+    let body = read_control_body(response.error_for_status()?, limit).await?;
     let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
     if !decoded.error_msg.is_empty() {
         anyhow::bail!("server returned error: {}", decoded.error_msg);

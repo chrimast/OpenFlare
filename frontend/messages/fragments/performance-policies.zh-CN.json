@@ -233,6 +233,10 @@
         "label": "节点缓存",
         "help": "开启后，站点级缓存规则可以在该节点生效。"
       },
+      "cache_ofc_enabled": {
+        "label": "HTTP 缓存使用 OFC",
+        "help": "使用 OFC 的分块存储与冷热分层。启用时从空缓存开始。"
+      },
       "cache_capacity_mib": {
         "label": "内存缓存容量",
         "help": "单位为 MiB。启用磁盘缓存后，此值控制内存热缓存容量。"
@@ -260,6 +264,26 @@
       "cache_lock_wait_timeout": {
         "label": "缓存锁等待超时",
         "help": "同一对象正在回源时允许等待的秒数。"
+      },
+      "ofc_memory_capacity_mib": {
+        "label": "OFC 内存容量",
+        "help": "单位为 MiB。设为 0 时关闭 Pages 数据块的内存缓存，仍会合并并发缺页请求。"
+      },
+      "ofc_disk_capacity_mib": {
+        "label": "OFC 磁盘容量",
+        "help": "单位为 MiB，含数据块和完整部署包。设为 0 时关闭 OFC 磁盘缓存。"
+      },
+      "ofc_archive_capacity_mib": {
+        "label": "OFC 整包容量",
+        "help": "单位为 MiB，从 OFC 磁盘容量中划出。设为 0 时关闭完整部署包预热。"
+      },
+      "ofc_disk_reserve_mib": {
+        "label": "OFC 磁盘保留空间",
+        "help": "单位为 MiB。缓存卷可用空间不足时，OFC 会尝试释放缓存段并暂停无法容纳的写入。"
+      },
+      "ofc_peer_port": {
+        "label": "OFC 同区取件端口",
+        "help": "QUIC 使用的 UDP 端口。设为 0 时关闭同区取件。参与节点须配置网络分组和手动指定的公网 IP。"
       },
       "cache_max_lock_retries": {
         "label": "缓存锁重试上限",

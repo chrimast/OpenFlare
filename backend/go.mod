@@ -28,6 +28,7 @@ require (
 	github.com/gorilla/sessions v1.4.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/hibiken/asynq v0.26.0
+	github.com/klauspost/compress v1.20.2
 	github.com/maypok86/otter/v2 v2.3.0
 	github.com/nikoksr/notify v1.6.0
 	github.com/oschwald/maxminddb-golang v1.13.1

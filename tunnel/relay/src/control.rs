@@ -4,8 +4,7 @@ use openflare_tunnel_common::identity::{save_json_secret, RelayIdentity};
 use openflare_tunnel_common::node_ip::{NodeIpResolver, UNSPECIFIED_IP};
 use openflare_tunnel_common::protocol::{
     ApiResponse, RelayHeartbeatPayload, RelayHeartbeatResponse, RelayRuntimeConfigResponse,
-    HEADER_QUARANTINED, HEADER_RELAY_TOKEN, PATH_RELAY_CONFIG, PATH_RELAY_HEARTBEAT,
-    PATH_RELAY_WS,
+    HEADER_QUARANTINED, HEADER_RELAY_TOKEN, PATH_RELAY_CONFIG, PATH_RELAY_HEARTBEAT, PATH_RELAY_WS,
 };
 use openflare_tunnel_common::updater::TunnelUpdatePlan;
 use openflare_tunnel_common::ws::{spawn_wake_loop, WakeSignal};
@@ -178,6 +177,7 @@ async fn send_heartbeat(
             "websocket".into(),
             "tcp".into(),
             "http-gateway".into(),
+            openflare_tunnel_common::compute::CAPABILITY.into(),
             "hot-reload".into(),
         ],
         public_addr,
@@ -214,7 +214,9 @@ async fn send_heartbeat(
     {
         bail!("relay is quarantined by control plane");
     }
-    let resp = resp.error_for_status().context("relay heartbeat HTTP status")?;
+    let resp = resp
+        .error_for_status()
+        .context("relay heartbeat HTTP status")?;
     let api_resp: ApiResponse<RelayHeartbeatResponse> = resp.json().await?;
     api_resp.into_result()
 }
@@ -232,6 +234,7 @@ async fn sync_runtime_config(
     );
     let resp = client
         .get(url)
+        .query(&[("capability", openflare_tunnel_common::compute::CAPABILITY)])
         .header(HEADER_RELAY_TOKEN, &identity.access_token)
         .send()
         .await?;
@@ -244,7 +247,9 @@ async fn sync_runtime_config(
     {
         bail!("relay is quarantined by control plane");
     }
-    let resp = resp.error_for_status().context("fetch relay runtime config")?;
+    let resp = resp
+        .error_for_status()
+        .context("fetch relay runtime config")?;
     let api_resp: ApiResponse<RelayRuntimeConfigResponse> = resp.json().await?;
     let mut cfg = api_resp.into_result()?;
     gateway_state.set_draining(cfg.draining);
@@ -264,7 +269,9 @@ async fn sync_runtime_config(
         cfg.ws_port = settings.ws_port;
     }
     if !cfg.gateway_secret.is_empty() {
-        gateway_state.set_gateway_secret(cfg.gateway_secret.clone()).await;
+        gateway_state
+            .set_gateway_secret(cfg.gateway_secret.clone())
+            .await;
     }
     rathole_mgr.apply_config(&cfg).await?;
     Ok(())

@@ -7,8 +7,12 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
+	"strconv"
 	"testing"
+	"time"
 
 	"Wavelet/openflare/plugins/server/kernel/model"
 	"Wavelet/openflare/plugins/server/kernel/repository"
@@ -17,10 +21,19 @@ import (
 func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	cleanup := setupPagesTestDB(t)
 	defer cleanup()
-	_, disableStorage := setupPagesStorageMock(t)
-	defer disableStorage()
-
 	ctx := context.Background()
+	settings, err := json.Marshal(objectstore.Config{
+		Driver: objectstore.DriverLocal,
+		Local:  objectstore.LocalConfig{Root: t.TempDir()},
+	})
+	require.NoError(t, err)
+	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(settings)))
+	objectstore.ResetCache()
+	t.Cleanup(func() {
+		require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyStorageConfig))
+		objectstore.ResetCache()
+	})
+
 	project, err := CreateProject(ctx, Input{
 		Name:      "Empty Files",
 		Slug:      "empty-files",
@@ -78,4 +91,72 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 		t.Errorf("GetProjectLatestPackageMetadata(%d) content = (%d files, %d bytes), want (2 files, 0 bytes)",
 			project.ID, got.FileCount, got.TotalSize)
 	}
+	_, err = (&ofpdBackfillHandler{}).Execute(ctx, nil)
+	require.NoError(t, err)
+	origin, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	require.NoError(t, err)
+	require.NotNil(t, origin.OFPD)
+	require.Equal(t, ofpd.Version, origin.OFPD.Version)
+	ofpdETag := strconv.Quote(origin.OFPD.Hash)
+	rootRange := fmt.Sprintf("bytes=%d-%d", origin.OFPD.RootOffset, origin.OFPD.Size-1)
+	verifyOFPD := func() {
+		pinned, err := OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)
+		require.NoError(t, err)
+		root, err := io.ReadAll(pinned.Body)
+		require.NoError(t, err)
+		require.NoError(t, pinned.Body.Close())
+		digest := sha256.Sum256(root)
+		require.Equal(t, origin.OFPD.RootDigest, hex.EncodeToString(digest[:]))
+	}
+	verifyOFPD()
+
+	etag := strconv.Quote(got.Hash)
+	span, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
+	require.NoError(t, err)
+	partial, err := io.ReadAll(span.Body)
+	require.NoError(t, err)
+	require.NoError(t, span.Body.Close())
+	require.Equal(t, packageBytes[4:12], partial)
+	require.Equal(t, int64(8), span.ContentLength)
+	require.Equal(t, fmt.Sprintf("bytes 4-11/%d", len(packageBytes)), span.ContentRange)
+	require.Equal(t, etag, span.ETag)
+
+	invalid, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=0-3,8-11")
+	require.ErrorIs(t, err, ErrPackageRangeInvalid)
+	require.Equal(t, fmt.Sprintf("bytes */%d", len(packageBytes)), invalid.ContentRange)
+
+	next, err := UploadDeployment(ctx, project.ID, testPagesMultipartFile(t, "next.zip", testPagesZip(t, map[string]string{
+		"index.html": "new version",
+	})), "test")
+	require.NoError(t, err)
+	_, err = ActivateDeployment(ctx, project.ID, next.ID)
+	require.NoError(t, err)
+	_, err = OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
+	require.ErrorIs(t, err, ErrPackageVersionMismatch)
+	current, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	require.NoError(t, err)
+	require.Greater(t, current.ReleaseSequence, origin.ReleaseSequence)
+	require.Nil(t, current.OFPD)
+	require.Equal(t, origin.OFPDRelease, current.OFPDRelease)
+
+	// A slow conversion can outlive the old retirement timer. Its current
+	// serving version remains readable and protected from history pruning.
+	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
+		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
+	_, err = pruneProjectDeploymentHistoryOnce(ctx, project.ID, 1, 0)
+	require.NoError(t, err)
+	require.Error(t, DeleteDeployment(ctx, project.ID, deployment.ID))
+	verifyOFPD()
+
+	_, err = (&ofpdBackfillHandler{}).Execute(ctx, nil)
+	require.NoError(t, err)
+	current, err = GetProjectLatestPackageMetadata(ctx, project.ID)
+	require.NoError(t, err)
+	require.Equal(t, next.ID, current.OFPDRelease.DeploymentID)
+	require.Equal(t, current.ReleaseSequence, current.OFPDRelease.ReleaseSequence)
+	verifyOFPD()
+	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
+		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
+	_, err = OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)
+	require.ErrorIs(t, err, ErrOFPDUnavailable)
 }

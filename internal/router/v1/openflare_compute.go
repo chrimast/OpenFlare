@@ -1,0 +1,32 @@
+// Copyright 2026 Arctel.net
+// SPDX-License-Identifier: Apache-2.0
+
+package v1
+
+import (
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
+	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
+	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
+	"github.com/gin-gonic/gin"
+)
+
+func registerOpenFlareComputeRoutes(group *gin.RouterGroup) {
+	routes := group.Group("/compute", openFlareAdminMiddlewares()...)
+	httpx.RegisterCollection(routes, "GET", compute.ListProjectsHandler)
+	httpx.RegisterCollection(routes, "POST", compute.CreateProjectHandler)
+	routes.GET("/:id/deployments", compute.ListDeploymentsHandler)
+	routes.POST("/:id/deployments", compute.UploadDeploymentHandler)
+	routes.POST("/:id/prepare", compute.PrepareHandler)
+	routes.POST("/:id/activate", compute.ActivateHandler)
+	routes.POST("/:id/revoke", compute.RevokeHandler)
+}
+
+func registerComputeAgentRoutes(group *gin.RouterGroup) {
+	routes := group.Group("/compute", agent.ComputeAuth())
+	routes.POST("/heartbeat", agent.ComputeHeartbeatHandler)
+	routes.GET("/assignments", agent.PullComputeAssignmentsHandler)
+	deployments := routes.Group("/projects/:project_id/deployments/:deployment_id")
+	deployments.GET("/package", agent.DownloadComputePackageHandler)
+	deployments.POST("/claim", agent.ClaimComputePreparationHandler)
+	deployments.POST("/readiness", agent.ReportComputeReadinessHandler)
+}

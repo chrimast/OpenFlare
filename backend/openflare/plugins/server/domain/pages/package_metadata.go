@@ -15,17 +15,21 @@ import (
 
 // ProjectLatestPackageMetadata describes the active package limits published to Agents.
 type ProjectLatestPackageMetadata struct {
-	DeploymentID uint
-	Hash         string
-	PackageSize  int64
-	FileCount    int
-	TotalSize    int64
+	DeploymentID    uint
+	Hash            string
+	PackageSize     int64
+	FileCount       int
+	TotalSize       int64
+	ReleaseSequence int64
+	ModifiedUnix    int64
+	OFPD            *protocol.PagesOFPDDescriptor
+	OFPDRelease     *protocol.PagesOFPDRelease
 }
 
 // GetProjectLatestPackageMetadata returns one coherent metadata snapshot for a
 // project's currently active deployment.
 func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*ProjectLatestPackageMetadata, error) {
-	deployment, err := resolveProjectActiveDeploymentForAgent(ctx, projectID)
+	project, deployment, err := resolvePagesRelease(ctx, projectID)
 	if err != nil {
 		return nil, err
 	}
@@ -53,6 +57,26 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 	if hash == "" {
 		return nil, newValidationError(errPagesDeploymentHashMissing)
 	}
+	metadata := &ProjectLatestPackageMetadata{
+		DeploymentID:    deployment.ID,
+		Hash:            hash,
+		PackageSize:     uploadRecord.FileSize,
+		FileCount:       deployment.FileCount,
+		TotalSize:       deployment.TotalSize,
+		ReleaseSequence: project.ReleaseSequence,
+		ModifiedUnix:    pagesDeploymentModifiedUnix(deployment),
+	}
+	delivery, err := getProjectOFPDRelease(ctx, project, deployment)
+	if err != nil {
+		logger.WarnF(ctx, "[Pages] load OFPD release: project_id=%d error=%v", project.ID, err)
+		return metadata, nil
+	}
+	metadata.OFPDRelease = delivery
+	if delivery != nil && delivery.DeploymentID == deployment.ID {
+		metadata.OFPD = &delivery.Descriptor
+	}
+	return metadata, nil
+}
 
 	return &ProjectLatestPackageMetadata{
 		DeploymentID: deployment.ID,
@@ -61,4 +85,11 @@ func GetProjectLatestPackageMetadata(ctx context.Context, projectID uint) (*Proj
 		FileCount:    deployment.FileCount,
 		TotalSize:    deployment.TotalSize,
 	}, nil
+}
+
+func pagesDeploymentModifiedUnix(deployment *model.PagesDeployment) int64 {
+	if deployment.ActivatedAt != nil {
+		return deployment.ActivatedAt.Unix()
+	}
+	return deployment.CreatedAt.Unix()
 }

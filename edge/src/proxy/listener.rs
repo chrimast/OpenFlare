@@ -81,6 +81,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
     } = state;
     let pid_file = state_dir.join("openflare-edge.pid");
     let geo_ip = control.geo_ip();
+    let pages_releases = control.pages_releases();
     let performance = control.performance();
     let tunnel_routing = control.tunnel_routing();
     let active_policy = performance.current();
@@ -111,7 +112,7 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
         upstream_keepalive_pool_size = conf.upstream_keepalive_pool_size,
         "starting Pingora workers"
     );
-    let cache = super::cache::EdgeCache::open(&state_dir, startup)?;
+    let cache = super::cache::EdgeCache::open(&state_dir, startup, control.ofc_volume())?;
     let disk_cleanup = cache.disk_cleanup();
     let mut server = Server::new_with_opt_and_conf(
         Some(Opt {
@@ -129,12 +130,15 @@ pub fn run_server(state: DataPlaneState, control: Runtime, upgrade: bool) -> any
             rate_limiter: Default::default(),
             login_limiter: Default::default(),
             connections: Default::default(),
-            state_dir,
+            pages_releases,
+            pages_ofpd: control.pages_ofpd(),
             pow: Default::default(),
             geo_ip,
             access_logs,
             performance: performance.clone(),
             tunnel_routing,
+            compute_ingress: control.compute_ingress(),
+            compute_routes: control.compute_routes(),
         },
     );
     if let Some(startup) = startup {

@@ -1,8 +1,8 @@
 # Pages 静态托管设计
 
-全量部署同步的后续调整见 [Pages 与边缘计算资源按需分发设计](./edge-artifact-cache-design.md)。
+OpenFlare Pages 通过控制面导入预构建静态产物并绑定域名。主控接收上传或从外部来源拉取归档，完成安全性与入口校验后保存为不可变部署。`openflare-edge` 从 `sites.v1` 确定域名绑定的项目，并通过独立的 Pages 同步循环更新发布指针。 [Pages 与边缘计算资源按需分发设计](./edge-artifact-cache-design.md)
 
-OpenFlare Pages 将「预构建静态产物导入」与「反向代理域名绑定」统一纳入控制面管理：控制面接收本地归档上传或从外部来源拉取预构建包，经统一安全性与入口校验后持久化为不可变部署（Deployment）；`openflare-edge` 通过 `sites.v1` 项目锚点按需同步当前激活包的最新哈希与内容，在本地直接提供支持 `ETag`、`Range`、SPA Fallback 与内嵌 API 代理的静态服务。
+已转换的部署使用 [OFPD](./ofpd-ofc-design.md)。Edge 持有发布描述，直接按路径定位索引和数据块。启动时无需准备静态归档，首块验证通过后即可流式响应。旧归档同步用于尚未发布 OFPD 的项目。
 
 ---
 
@@ -20,14 +20,18 @@ OpenFlare Pages 将「预构建静态产物导入」与「反向代理域名绑�
 flowchart TD
     Visitor["访客 / 浏览器"] -->|HTTPS / HTTP| Edge["openflare-edge 数据面<br/>TLS / WAF / PoW / 站点认证"]
     Edge -->|"命中 api_proxy_path (重写 URI)"| Backend["后端动态 API 服务"]
-    Edge -->|"pages::serve_pages<br/>读取 AppliedConfig.pages_releases[project_id]"| Disk["$STATE_DIR/pages/projects/{project_id}/releases/{hash}"]
+    Edge -->|"按路径定位已发布版本的索引和数据块"| OFC["OFC 内存 / 磁盘"]
+    OFC -->|"本机缺页时按固定版本区间读取"| Server
+    Edge -->|"项目尚无 OFPD 时使用旧版本目录"| Disk["本机旧展开目录"]
 
     Admin["管理员 / 定时巡检"] -->|上传 / Remote URL / GitHub Release| Server["OpenFlare Server 控制面"]
     Server -->|upload.Ingest| UploadStore[("平台文件存储")]
     Server -->|"心跳 / WebSocket config_changed"| Sup["openflare-edge 控制监督环路"]
-    Sup -->|"1. GET /api/v1/agent/pages/projects/:id/latest/hash"| Server
-    Sup -->|"2. 下载并校验 SHA-256 → 解压至 staging → 原子 rename"| Disk
-    Sup -->|"3. 更新 AppliedConfig.pages_releases 并清理旧版本"| Edge
+    Sup -->|"站点快照与 TLS 配置"| Edge
+    Sup -->|"唤醒"| PagesSync["独立 Pages 同步循环"]
+    PagesSync -->|"查询 latest/hash"| Server
+    PagesSync -->|"尚无 OFPD 时下载、校验并展开"| Disk
+    PagesSync -->|"持久化已就绪的 OFPD 发布指针"| Edge
 ```
 
 ### 控制面实体（`internal/apps/openflare/pages`）
@@ -42,7 +46,7 @@ flowchart TD
 
 ### 双轨版本关系
 
-主配置版本（`sites.v1`）中 Pages 路由携带稳定的项目锚点（`pages_project_id` 与入口/SPA/API 代理策略），不锁定具体某次 `deployment_id`。项目内激活回滚或发布新版本时**无需重发主配置**——`openflare-edge` 在定期对账与事件唤醒中直接轮询各引用项目的 `latest/hash` 并原子切换内存中的 `pages_releases[project_id]` 映射。
+主配置版本（`sites.v1`）携带稳定的 Pages 项目锚点及入口、SPA 和 API 代理策略。项目激活或回滚后，独立同步循环读取 `latest/hash`，等资源就绪后原子切换项目版本。站点快照应用和冷启动恢复独立于本地归档状态。尚无可用版本的静态资源请求返回 `503`，应用过的版本继续服务至替代版本就绪。
 
 ---
 
@@ -57,10 +61,10 @@ flowchart TD
 
 ### 3.2 边缘节点同步与服务（`edge/src/pages/`）
 
-1. **防竞态两阶段校验**：`PagesSyncer` 拉取 `/api/v1/agent/pages/projects/{project_id}/latest/hash`，若本地 `releases/{hash}` 尚未就绪，则流式下载 `/latest/package`（节点硬上限 `2 GiB`），并在下载完成后**再次查询 `latest/hash`** 确认期间未发生切换与整包 SHA-256 一致。
-2. **隔离解压与复核**：解压至随机临时目录 `.{hash}-<ts>.tmp`（拒绝软链接、特殊文件、路径逃逸及超过 `1,000` 文件 / `8 GiB` 单文件与总容量上限），遍历实际文件树核对文件数、总字节与入口文件存在性后写入 `.openflare-pages.json` 标记，再原子重命名为 `releases/{hash}`。
+1. **同步发布指针。** `PagesSyncer` 拉取 `/api/v1/agent/pages/projects/{project_id}/latest/hash`，持久化该项目最后就绪的 OFPD。新包准备期间沿用上一个可读版本。请求固定指针，并校验所用索引页和数据块。
+2. **兼容原始归档。** 项目尚无 OFPD 时，用强 `If-Match` 流式下载 `/latest/package`。节点校验整包 SHA-256，隔离解压、复核文件数及入口后发布本地目录，再核对当前版本未在下载期间被替换。后台一次准备一个归档，失败项目独立退避重试。
 3. **请求执行路径（`edge/src/pages/serving.rs`）**：
    * 在 Pingora 请求管线完成 Site Auth、WAF 与 PoW 校验后，优先判定 `pages_api_target`；若命中 `api_proxy_path`，按 `api_proxy_rewrite` 改写 URI 与查询串并转发至 `api_proxy_pass` 上游（兼容 WebSocket 升级）；
    * 静态请求先过滤 `..`、`\`、`\0` 与 `.openflare-pages.json` 等非法片段；命中目录且缺少末尾 `/` 时响应 `301` 补全斜杠；文件不存在且启用 `spa_fallback_enabled` 时回退渲染 `spa_fallback_path`（默认 `index.html`）；非 `GET`/`HEAD` 请求返回 `405`；
-   * 响应自动生成强 `ETag`（`"{mtime:x}-{size:x}"`）与 `Last-Modified`（支持 `304 Not Modified`），完整支持 `Accept-Ranges: bytes`、`If-Range` 与单段 `Range`（`206 Partial Content` / `416 Range Not Satisfiable`），以 `64 KiB` 分块流式写出。开启站点认证时强制附加 `Cache-Control: private, no-store`。
-4. **旧包清理**：新版本在 `AppliedConfig.pages_releases` 切换就绪后清理同一项目目录下不再活跃的旧 `releases/*`，降低节点磁盘占用。
+   * OFPD 使用文件 SHA-256 生成强 `ETag`，旧展开目录使用修改时间和文件长度。支持 `Last-Modified`、条件请求、`If-Range` 与单段 `Range`，按最多 64 KiB 的块流式写出。开启站点认证时强制附加 `Cache-Control: private, no-store`。
+4. **旧目录迁移。** 本机首次切换 OFPD 后等待 15 分钟，核验根索引后撤下旧发布指针。节点每 5 秒最多回收一份旧展开目录或中断暂存。

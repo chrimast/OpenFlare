@@ -23,6 +23,8 @@ use pingora::{
 use pingora_error::ErrorType::{HTTPStatus, InternalError};
 use pingora_http::ResponseHeader;
 use std::{
+    collections::VecDeque,
+    net::SocketAddr,
     path::PathBuf,
     sync::Arc,
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
@@ -40,6 +42,10 @@ pub struct RequestLogContext {
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
     active_tunnel_relay: Option<TunnelEdgeRelayEndpoint>,
+    compute_deployment: Option<u64>,
+    remote_compute: Option<Arc<crate::control::compute_routing::RemoteRoute>>,
+    compute_relay: Option<usize>,
+    compute_addresses: VecDeque<SocketAddr>,
     remote_ip: String,
     https: bool,
     request_header_bytes: usize,
@@ -67,6 +73,10 @@ impl Default for RequestLogContext {
             upstream_start: 0,
             tunnel_relays: Vec::new(),
             active_tunnel_relay: None,
+            compute_deployment: None,
+            remote_compute: None,
+            compute_relay: None,
+            compute_addresses: VecDeque::new(),
             remote_ip: String::new(),
             https: false,
             request_header_bytes: 0,
@@ -131,12 +141,15 @@ pub struct ProxyService {
     rate_limiter: RateLimiter,
     login_limiter: RateLimiter,
     connections: policy::ConcurrencyLimiter,
-    state_dir: PathBuf,
+    pages_releases: crate::pages::PagesReleases,
+    pages_ofpd: crate::pages::ofpd::Reader,
     geo_ip: crate::geoip::GeoIpStore,
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
     performance: LivePolicy,
     tunnel_routing: LiveTunnelRouting,
+    compute_ingress: Option<crate::control::compute::Ingress>,
+    compute_routes: crate::control::compute_routing::RemoteRoutes,
 }
 
 #[async_trait]
@@ -163,6 +176,33 @@ impl ProxyHttp for ProxyService {
         error: Box<Error>,
     ) -> Box<Error> {
         self.retry_upstream(session, peer, ctx, error)
+    }
+
+    fn error_while_proxy(
+        &self,
+        peer: &HttpPeer,
+        session: &mut Session,
+        error: Box<Error>,
+        ctx: &mut Self::CTX,
+        client_reused: bool,
+    ) -> Box<Error> {
+        let mut error = error.more_context(format!("Peer: {peer}"));
+        if ctx.compute_deployment.is_some() {
+            if matches!(
+                error.etype(),
+                pingora_error::ErrorType::ReadTimedout | pingora_error::ErrorType::WriteTimedout
+            ) {
+                error = Error::because(HTTPStatus(504), "compute invocation timed out", error);
+            }
+            error.set_retry(false);
+        } else if !session.req_header().method.is_idempotent()
+            || session.as_ref().retry_buffer_truncated()
+        {
+            error.set_retry(false);
+        } else {
+            error.retry.decide_reuse(client_reused);
+        }
+        error
     }
 
     async fn request_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<bool> {
@@ -224,7 +264,7 @@ impl ProxyHttp for ProxyService {
             if let Some(policy) = snapshot.config.cache.as_ref() {
                 if let Some(route) = snapshot
                     .route_for_host(&ctx.host)
-                    .filter(|route| !route.is_pages())
+                    .filter(|route| !route.is_pages() && !route.is_compute())
                 {
                     if let Some(route_cache) = route.cache.as_ref() {
                         if route.site_auth_ttl_hours == 0 && !route.basic_auth_enabled {

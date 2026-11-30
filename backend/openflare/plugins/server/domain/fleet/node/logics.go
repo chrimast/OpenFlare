@@ -121,6 +121,8 @@ type View struct {
 	QuarantineReason          string                 `json:"quarantine_reason"`
 	IsQuarantined             bool                   `json:"is_quarantined"`
 	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
+	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
 }
 
 // ObservabilityQuery filters node observability data.
@@ -223,9 +225,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if err != nil {
 		return nil, err
 	}
-	if node.NodeType == "edge_node" {
-		node.Engine = enginePingora
-	}
+	node.Engine = enginePingora
 	if !geoManualOverride && ip != "" {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, ip)
 	}
@@ -241,7 +241,9 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 			return nil, err
 		}
 	}
-	listener.EmitNodeRegistered(ctx, node.NodeID)
+	if node.NodeType == nodeTypeEdgeNode {
+		listener.EmitNodeRegistered(ctx, node.NodeID)
+	}
 	view := buildNodeView(node)
 	attachNodeTagsToViews(ctx, []*View{view})
 	return view, nil

@@ -76,8 +76,12 @@ pub(crate) struct Startup {
     pub ipv6_only: bool,
     pub dscp: u8,
     pub cache_capacity_mib: usize,
+    #[serde(default)]
+    pub cache_ofc_enabled: bool,
     #[serde(flatten)]
     pub disk_cache: DiskCacheSettings,
+    #[serde(flatten)]
+    pub ofc: crate::ofc::Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -194,6 +198,7 @@ impl NodePolicy {
                 && startup.max_send_buffer_size <= 16777216
                 && (16..=4096).contains(&startup.cache_capacity_mib)
                 && disk.is_valid()
+                && startup.ofc.is_valid()
                 && (1..=1024).contains(&settings.cache.cache_max_object_mib)
                 && settings.cache.cache_max_object_mib as u64 <= cache_capacity
                 && (1..=1024).contains(&settings.upstream.max_h2_streams)

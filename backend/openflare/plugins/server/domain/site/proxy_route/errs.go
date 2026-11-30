@@ -14,6 +14,11 @@ import (
 )
 
 const (
+	errProxyRouteComputeProjectRequired = "computeProjectRequired"
+	errProxyRouteComputeProjectNotFound = "computeProjectNotFound"
+)
+
+const (
 	errProxyRouteNotFound            = "proxy route not found"
 	errProxyRouteOperationFailed     = "Failed to process proxy route request"
 	errProxyRouteIdentityExists      = "proxy route identity already exists"
@@ -53,6 +58,7 @@ const (
 	errProxyRouteHeaderNewline       = "custom headers cannot contain newlines"
 	errProxyRouteTunnelIDReq         = "tunnel_id is required for tunnel upstream"
 	errProxyRouteTunnelMissing       = "tunnel does not exist"
+	errProxyRouteComputeTunnel       = "computeTunnelOnly"
 	errProxyRouteTunnelOptions       = "tunnel_options_json must be a valid JSON object"
 	errProxyRouteTunnelAddrReq       = "tunnel_target_addr is required for tunnel upstream"
 	errProxyRouteTunnelProtocol      = "tunnel_target_protocol must be http or https"

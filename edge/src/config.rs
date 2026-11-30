@@ -319,6 +319,9 @@ fn validate(config: &Config) -> Result<()> {
             http::header::HeaderName::from_bytes(header.key.as_bytes())?;
             http::header::HeaderValue::from_str(&header.value)?;
         }
+        if route.is_compute() && !route.compute_project_id.is_some_and(|id| id != 0) {
+            bail!("site {} has no compute project", route.display_name());
+        }
         if let Some(deployment) = &route.pages {
             crate::pages::validate(deployment)?;
         } else if !route.is_pages() && !route.is_tunnel() {
@@ -462,6 +465,10 @@ impl Route {
         self.upstream_type == "pages" && self.pages.is_some()
     }
 
+    pub fn is_compute(&self) -> bool {
+        self.upstream_type == "compute"
+    }
+
     pub fn is_tunnel(&self) -> bool {
         self.upstream_type == "tunnel" && self.tunnel_id.is_some()
     }
@@ -478,14 +485,7 @@ impl SnapshotStore {
                 let path = state_dir.join(name);
                 match std::fs::read_to_string(&path) {
                     Ok(data) => match restore_snapshot_from_str(&data) {
-                        Ok(snapshot) => snapshot.filter(|snapshot| {
-                            if crate::pages::resources_ready(snapshot, state_dir) {
-                                true
-                            } else {
-                                tracing::warn!(path = %path.display(), "saved snapshot references an unavailable Pages release");
-                                false
-                            }
-                        }),
+                        Ok(snapshot) => snapshot,
                         Err(error) => {
                             tracing::warn!(path = %path.display(), %error, "snapshot rejected");
                             None
@@ -656,6 +656,27 @@ mod tests {
         std::fs::write(state_dir.path().join("snapshot.json"), "broken").unwrap();
         let restored = SnapshotStore::open(state_dir.path()).current().unwrap();
         assert_eq!(restored.release_sequence, 7);
+    }
+
+    #[test]
+    fn restores_site_snapshot_before_pages_files_are_available() {
+        let mut body: serde_json::Value = serde_json::from_str(&payload(0)).unwrap();
+        let route = &mut body["snapshot"]["routes"][0];
+        route["upstream_type"] = serde_json::json!("pages");
+        route["pages_project_id"] = serde_json::json!(42);
+        route["pages_deployment"] =
+            serde_json::json!({"project_id": 42, "entry_file": "index.html"});
+        let body = body.to_string();
+        let digest = format!("{:x}", Sha256::digest(body.as_bytes()));
+        let decoded = decode("v1", "checksum", 1, &digest, &body).unwrap();
+        assert!(decoded.route_for_host("example.com").unwrap().is_pages());
+        let state = tempfile::tempdir().unwrap();
+        SnapshotStore::default()
+            .commit(state.path(), decoded)
+            .unwrap();
+        let restored = SnapshotStore::open(state.path()).current().unwrap();
+        assert!(restored.route_for_host("example.com").unwrap().is_pages());
+        assert!(restored.pages_releases.is_empty());
     }
 
     #[test]

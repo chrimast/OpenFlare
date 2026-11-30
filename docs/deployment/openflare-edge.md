@@ -97,3 +97,55 @@ curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/unin
 ```
 
 节点升级与回滚流程见 [升级与维护](./upgrade.md)。
+
+## 本地验证边缘函数执行器
+
+在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
+
+```bash
+cargo build --locked --release --manifest-path edge/Cargo.toml \
+  --features compute-executor --bin openflare-compute
+
+run_dir="$(mktemp -d)"
+edge/target/release/openflare-compute \
+  --package ./deployment.zip \
+  --sha256 "$PACKAGE_SHA256" \
+  --socket "$run_dir/function.sock"
+```
+
+从同一用户的另一终端向该 socket 发送请求，将 `run_dir` 设为上一条命令使用的目录。
+
+```bash
+curl --unix-socket "$run_dir/function.sock" http://localhost/hello
+```
+
+执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
+
+### 在同一执行进程准备多个版本
+
+使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
+
+```bash
+edge/target/release/openflare-compute \
+  --control-socket "$run_dir/control.sock" \
+  --socket "$run_dir/function.sock"
+```
+
+用管理 socket 为部署 ID `42` 加载指定部署包，然后用调用 socket 向该版本发起请求。
+
+```bash
+curl --fail-with-body --unix-socket "$run_dir/control.sock" \
+  -H "X-OpenFlare-Package-SHA256: $PACKAGE_SHA256" \
+  --upload-file deployment.zip http://localhost/v1/deployments/42
+
+curl --unix-socket "$run_dir/function.sock" \
+  -H 'X-OpenFlare-Compute-Deployment: 42' http://localhost/hello
+```
+
+管理 socket 的 `GET /v1/deployments` 返回已加载的部署 ID。`GET /v1/deployments/{id}` 返回该版本的摘要，`DELETE /v1/deployments/{id}` 停止接收该版本的新调用，已开始的请求可在原期限内完成。默认最多驻留四个版本，同一时刻准备一个。
+
+### 由 Edge Agent 自动准备版本
+
+指定计算节点上的 `openflare-edge run` 可以追加 `--compute-control-socket /绝对路径/control.sock`，与版本管理模式的执行器使用同一服务账户。主控登记准备意图后，Agent 领取任务并按授权下载部署包，执行器完成编译和实例化后由 Agent 上报就绪。Agent 定期查询已加载版本并续租，执行器重启后重新领取和加载。主控撤销分配后，Agent 回收相应版本。默认代理节点无需配置执行器。
+
+入口与执行器在同一节点时，另加 `--compute-invoke-socket /绝对路径/function.sock`，再将站点绑定到计算项目。两条路径分别对应执行器的 `--control-socket` 与 `--socket`。站点请求经 Pingora 校验后，使用本机调用 socket 访问处于现役且租约有效的部署。 [站点绑定与请求限制](../guide/automation.md#将站点绑定到计算项目)

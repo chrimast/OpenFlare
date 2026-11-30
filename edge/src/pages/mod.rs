@@ -1,7 +1,10 @@
+pub(crate) mod ofpd;
+mod releases;
 mod serving;
+pub use releases::PagesReleases;
 #[cfg(test)]
 pub use serving::pages_resolve;
-pub use serving::{pages_api_target, resources_ready, serve_pages, validate};
+pub use serving::{pages_api_target, serve_pages, validate};
 
 use crate::protocol::config::PagesDeployment;
 use anyhow::{bail, Context, Result};
@@ -11,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::time::{SystemTime, UNIX_EPOCH};
+use tokio::io::AsyncWriteExt;
 use zip::ZipArchive;
 
 const MAX_PACKAGE_BYTES: u64 = 2 * 1024 * 1024 * 1024;
@@ -34,8 +37,40 @@ pub struct PagesLatest {
     pub package_size: i64,
     pub file_count: i64,
     pub total_size: i64,
+    #[serde(default)]
+    pub release_sequence: i64,
+    #[serde(default)]
+    pub modified_unix: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ofpd: Option<ofpd::Descriptor>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ofpd_release: Option<ofpd::Release>,
 }
 
+impl PagesLatest {
+    pub(crate) fn delivery(&self) -> Result<Option<ofpd::Release>> {
+        if let Some(release) = &self.ofpd_release {
+            anyhow::ensure!(
+                release.project_id == self.project_id,
+                "OFPD release project mismatch"
+            );
+            release.validate()?;
+            return Ok(Some(release.clone()));
+        }
+        let Some(descriptor) = self.ofpd.clone() else {
+            return Ok(None);
+        };
+        let release = ofpd::Release {
+            project_id: self.project_id,
+            deployment_id: self.deployment_id,
+            release_sequence: self.release_sequence,
+            modified_unix: self.modified_unix,
+            descriptor,
+        };
+        release.validate()?;
+        Ok(Some(release))
+    }
+}
 pub struct PagesSyncer {
     base_url: String,
     token: String,
@@ -53,63 +88,67 @@ impl PagesSyncer {
         }
     }
 
-    pub async fn ensure_project(&self, deployment: &PagesDeployment) -> Result<String> {
-        let latest = self.fetch_latest(deployment.project_id).await?;
-        validate_latest(deployment.project_id, &latest)?;
+    pub async fn ensure_project(
+        &self,
+        deployment: &PagesDeployment,
+        latest: PagesLatest,
+    ) -> Result<String> {
         let hash = latest.hash.trim().to_owned();
         let release = self.release_dir(deployment.project_id, &hash);
-        if release_ready(&release, &latest)
-            && release.join(serving::entry_file(deployment)).is_file()
-        {
+        if release_ready(&release, &latest, serving::entry_file(deployment)).await {
             return Ok(hash);
         }
 
         let package = self
             .download_package(deployment.project_id, &latest)
             .await?;
-        let verify = self.fetch_latest(deployment.project_id).await?;
-        validate_latest(deployment.project_id, &verify)?;
-        if latest != verify {
-            let _ = fs::remove_file(&package);
-            bail!("Pages latest metadata changed during download");
-        }
-        let result = self.prepare_release(package.as_path(), &release, &latest, deployment);
-        let _ = fs::remove_file(&package);
-        result?;
+        let project_id = deployment.project_id;
+        let deployment = deployment.clone();
+        let latest = tokio::task::spawn_blocking(move || -> Result<PagesLatest> {
+            Self::prepare_release(&package, &release, &latest, &deployment)?;
+            Ok(latest)
+        })
+        .await??;
+        let verify = self.fetch_latest(project_id).await?;
+        anyhow::ensure!(
+            latest == verify,
+            "Pages latest metadata changed while preparing the release"
+        );
         Ok(hash)
     }
 
     fn prepare_release(
-        &self,
         package: &Path,
         release: &Path,
         latest: &PagesLatest,
         deployment: &PagesDeployment,
     ) -> Result<()> {
-        let staging = self.staging_dir(release)?;
-        let extraction = extract_package(package, &staging, latest);
-        if let Err(error) = extraction {
-            let _ = fs::remove_dir_all(&staging);
-            return Err(error);
-        }
-        if !staging.join(serving::entry_file(deployment)).is_file() {
-            let _ = fs::remove_dir_all(&staging);
+        let parent = release.parent().context("release has a parent")?;
+        let staging = tempfile::Builder::new()
+            .prefix(".release-")
+            .tempdir_in(parent)?;
+        extract_package(package, staging.path(), latest)?;
+        if !staging
+            .path()
+            .join(serving::entry_file(deployment))
+            .is_file()
+        {
             bail!("Pages package has no entry file {}", deployment.entry_file);
         }
-        write_marker(&staging, latest)?;
+        write_marker(staging.path(), latest)?;
         if release.exists() {
             let _ = fs::remove_dir_all(release);
         }
-        fs::rename(&staging, release).with_context(|| {
+        fs::rename(staging.path(), release).with_context(|| {
             format!(
                 "promote Pages release {} to {}",
-                staging.display(),
+                staging.path().display(),
                 release.display()
             )
         })
     }
 
-    async fn fetch_latest(&self, project_id: u64) -> Result<PagesLatest> {
+    pub(crate) async fn fetch_latest(&self, project_id: u64) -> Result<PagesLatest> {
         let response = self
             .client
             .get(format!(
@@ -119,10 +158,16 @@ impl PagesSyncer {
             .header("X-Agent-Token", &self.token)
             .send()
             .await?;
-        decode_json(response).await
+        let latest = decode_json(response).await?;
+        validate_latest(project_id, &latest)?;
+        Ok(latest)
     }
 
-    async fn download_package(&self, project_id: u64, latest: &PagesLatest) -> Result<PathBuf> {
+    async fn download_package(
+        &self,
+        project_id: u64,
+        latest: &PagesLatest,
+    ) -> Result<tempfile::TempPath> {
         let response = self
             .client
             .get(format!(
@@ -131,6 +176,11 @@ impl PagesSyncer {
             ))
             .timeout(std::time::Duration::from_secs(300))
             .header("X-Agent-Token", &self.token)
+            .header(reqwest::header::ACCEPT_ENCODING, "identity")
+            .header(
+                reqwest::header::IF_MATCH,
+                format!("\"{}\"", latest.hash.trim()),
+            )
             .send()
             .await?;
         let response = response.error_for_status()?;
@@ -139,13 +189,12 @@ impl PagesSyncer {
             .join("projects")
             .join(project_id.to_string())
             .join("releases");
-        fs::create_dir_all(&releases)?;
-        let package = releases.join(format!(".package-{}.tmp", unix_now()));
-        let result = stream_package(response, &package, latest).await;
-        if result.is_err() {
-            let _ = fs::remove_file(&package);
-        }
-        result?;
+        tokio::fs::create_dir_all(&releases).await?;
+        let package = tempfile::Builder::new()
+            .prefix(".package-")
+            .tempfile_in(&releases)?
+            .into_temp_path();
+        stream_package(response, &package, latest).await?;
         Ok(package)
     }
 
@@ -157,23 +206,47 @@ impl PagesSyncer {
             .join(hash)
     }
 
-    fn staging_dir(&self, release: &Path) -> Result<PathBuf> {
-        let parent = release.parent().context("release has a parent")?;
-        fs::create_dir_all(parent)?;
-        let prefix = format!(
-            ".{}-",
-            release
-                .file_name()
-                .and_then(|value| value.to_str())
-                .unwrap_or("release")
-        );
-        let staging = parent.join(format!("{prefix}{}.tmp", unix_now()));
-        if staging.exists() {
-            fs::remove_dir_all(&staging)?;
-        }
-        fs::create_dir_all(&staging)?;
-        Ok(staging)
+    pub(crate) async fn reclaim_legacy_release(&self, project: u64) -> Result<bool> {
+        let pages = self.pages_dir.clone();
+        tokio::task::spawn_blocking(move || reclaim_legacy_release(&pages, project)).await?
     }
+}
+
+fn reclaim_legacy_release(pages: &Path, project: u64) -> Result<bool> {
+    let mut directory = pages.to_path_buf();
+    for component in [
+        None,
+        Some("projects"),
+        Some(&project.to_string()),
+        Some("releases"),
+    ] {
+        if let Some(component) = component {
+            directory.push(component);
+        }
+        match fs::symlink_metadata(&directory) {
+            Ok(metadata) if metadata.is_dir() => (),
+            Ok(_) => bail!("Pages legacy cache directory is not a directory"),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else {
+            continue;
+        };
+        let kind = entry.file_type()?;
+        if kind.is_dir() && (releases::valid_hash(name) || name.starts_with(".release-")) {
+            fs::remove_dir_all(entry.path())?;
+            return Ok(true);
+        }
+        if kind.is_file() && name.starts_with(".package-") {
+            fs::remove_file(entry.path())?;
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 async fn decode_json<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
@@ -190,7 +263,7 @@ async fn decode_json<T: for<'de> Deserialize<'de>>(response: reqwest::Response) 
 fn validate_latest(project_id: u64, latest: &PagesLatest) -> Result<()> {
     if latest.project_id != project_id
         || latest.deployment_id == 0
-        || latest.hash.trim().is_empty()
+        || !releases::valid_hash(latest.hash.trim())
         || latest.package_size <= 0
         || latest.file_count <= 0
         || latest.total_size < 0
@@ -208,7 +281,7 @@ async fn stream_package(
     package: &Path,
     latest: &PagesLatest,
 ) -> Result<()> {
-    let mut file = File::create(package)?;
+    let mut file = tokio::fs::File::create(package).await?;
     let mut hasher = Sha256::new();
     let mut written = 0u64;
     let mut stream = response;
@@ -216,11 +289,11 @@ async fn stream_package(
         if chunk.len() as u64 > MAX_PACKAGE_BYTES.saturating_sub(written) {
             bail!("Pages package exceeds the 2 GiB limit");
         }
-        file.write_all(&chunk)?;
+        file.write_all(&chunk).await?;
         hasher.update(&chunk);
         written += chunk.len() as u64;
     }
-    file.flush()?;
+    file.flush().await?;
     if written != latest.package_size.unsigned_abs() {
         bail!("Pages package size does not match metadata");
     }
@@ -231,8 +304,8 @@ async fn stream_package(
     Ok(())
 }
 
-fn release_ready(release: &Path, latest: &PagesLatest) -> bool {
-    let Ok(marker) = fs::read_to_string(release.join(".openflare-pages.json")) else {
+async fn release_ready(release: &Path, latest: &PagesLatest, entry: &str) -> bool {
+    let Ok(marker) = tokio::fs::read_to_string(release.join(".openflare-pages.json")).await else {
         return false;
     };
     let Ok(marker) = serde_json::from_str::<PagesLatest>(&marker) else {
@@ -241,10 +314,9 @@ fn release_ready(release: &Path, latest: &PagesLatest) -> bool {
     marker.hash == latest.hash
         && marker.package_size == latest.package_size
         && marker.file_count == latest.file_count
-        && fs::read_dir(release).is_ok_and(|mut entries| {
-            entries
-                .any(|entry| entry.is_ok_and(|entry| entry.file_name() != ".openflare-pages.json"))
-        })
+        && tokio::fs::metadata(release.join(entry))
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
 }
 
 fn write_marker(release: &Path, latest: &PagesLatest) -> Result<()> {
@@ -557,16 +629,37 @@ fn safe_relative(value: &str) -> Result<&str> {
     Ok(value)
 }
 
-fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|value| value.as_nanos() as u64)
-        .unwrap_or_default()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reclaim_removes_only_materialized_pages_artifacts() {
+        let state = tempfile::tempdir().unwrap();
+        let pages = state.path().join("pages");
+        let releases = pages.join("projects/17/releases");
+        fs::create_dir_all(&releases).unwrap();
+        let old = releases.join("a".repeat(64));
+        fs::create_dir(&old).unwrap();
+        fs::write(old.join("index.html"), "old").unwrap();
+        let part = releases.join(".package-partial");
+        fs::write(&part, "partial").unwrap();
+        let staging = releases.join(".release-partial");
+        fs::create_dir(&staging).unwrap();
+        let other = releases.join("b".repeat(64));
+        let outside = state.path().join("preserved");
+        fs::create_dir(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &other).unwrap();
+        fs::write(pages.join("ofpd-releases.json"), b"{}").unwrap();
+
+        for _ in 0..3 {
+            assert!(reclaim_legacy_release(&pages, 17).unwrap());
+        }
+        assert!(!reclaim_legacy_release(&pages, 17).unwrap());
+        assert!(!old.exists() && !part.exists() && !staging.exists());
+        assert!(other.is_symlink() && outside.is_dir());
+        assert!(pages.join("ofpd-releases.json").is_file());
+    }
 
     #[test]
     fn safe_relative_rejects_traversal_and_absolute_paths() {
@@ -585,6 +678,10 @@ mod tests {
             package_size: 10,
             file_count: 1,
             total_size: 5,
+            release_sequence: 0,
+            modified_unix: 0,
+            ofpd: None,
+            ofpd_release: None,
         };
         assert!(validate_latest(7, &latest).is_ok());
         assert!(validate_latest(8, &latest).is_err());
@@ -618,6 +715,10 @@ mod tests {
             package_size: 0,
             file_count: 1,
             total_size: 4,
+            release_sequence: 0,
+            modified_unix: 0,
+            ofpd: None,
+            ofpd_release: None,
         };
         extract_zip(&package, &destination, &latest).unwrap();
         assert_eq!(fs::read(destination.join("index.html")).unwrap(), b"site");

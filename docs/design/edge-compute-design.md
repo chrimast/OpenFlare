@@ -56,7 +56,11 @@ flowchart LR
 
 复用当前 `edge-v*` 发布流水线，分别构建 amd64 和 arm64 执行器附件。默认安装、自动更新和基础 Docker 镜像仍选择代理制品。管理员在指定节点安装并启用执行器后，Agent 上报运行时版本和可用状态。Docker 部署可按同样边界提供可选执行器镜像。 [Edge 发布流程](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/.github/workflows/build-release-openflare-edge.yml) · [Edge 部署](../deployment/openflare-edge.md)
 
-现有 `edge/src/policy/service_worker.rs` 提供浏览器 `/sw.js` 安装分支。计算路由应在现有防护链中增加请求分派点。首期按站点、路径前缀和 HTTP 方法绑定，在站点认证、WAF、PoW、连接与请求限流、基础认证之后执行。函数路径统一应用这些防护，保留内置路径，拒绝与既有 Pages API 路由产生歧义的绑定。首期以有大小上限的 HTTP 请求和响应作为验收范围，确保 WAF 已读入的请求体能完整交给执行器。函数响应默认不进入共享边缘缓存。 [现有请求处理](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/proxy/request.rs) · [浏览器 Service Worker](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/policy/service_worker.rs) · [Pages 架构](./pages-design.md)
+计算路由在站点认证、WAF、PoW、限流和基础认证之后处理。首期按站点、路径前缀和 HTTP 方法绑定，保留内置路径并拒绝和 Pages API 冲突的绑定。有界 HTTP 请求与响应保持现有防护链已读取的请求体。 [现有请求处理](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/proxy/request.rs) · [Pages 架构](./pages-design.md)
+
+已实现的同机调用沿用 Pingora 的 TLS、WAF、访问认证和限流，使用 Unix socket 交付请求。入口在发送前固定部署 ID，清理外部提供的调用标头和站点认证凭据。函数的正常 HTTP 状态码原样转发。发送后发生错误时，该次请求不自动重试。 [Pingora Unix socket 上游](https://github.com/cloudflare/pingora/blob/0.9.1/pingora-core/src/upstreams/peer.rs) · [站点绑定](../guide/automation.md#将站点绑定到计算项目)
+
+共享缓存接入后，符合共享条件的计算路由可在公网 Edge 启用 Pingora HTTP 缓存。缓存查找在检查执行器是否就绪之前进行，键包含部署版本。命中时 Edge 直接响应，未命中或不可共享的请求才调用执行器。身份个性化的响应和有副作用的调用旁路共享缓存。执行器离线时，新鲜命中继续服务。路由允许故障时使用陈旧响应的，按其有效窗口处理。
 
 客户端只访问站点域名。Edge 使用独立的调用连接池，清理客户端提供的内部调用标头，再传入已固定的部署 ID、剩余期限及调用 ID。执行器校验调用方、部署和期限，调用凭据与注册和下载权限分开。入口、Relay、Connector 和执行器按实际读取的字节执行请求与响应上限，并限制并发缓冲总量。无可用执行器、未就绪或队列满返回 `503`，超时返回 `504`，宿主调用失败或函数异常返回 `502`。函数正常生成的状态码原样返回。
 
@@ -80,11 +84,15 @@ flowchart LR
 }
 ```
 
-构建在开发机或现有 CI 完成。Server 在接收阶段校验归档边界、唯一文件名、压缩与解压大小、摘要和运行时字段，使用文件平台 `upload.Ingest` 的 `PolicyDedupNewRecord` 持久化，创建保存 `upload_id` 的不可变候选部署。执行器在预加载阶段验证 Component 世界、导入和调用限制。Pages 的归档校验与授权下载是复用起点，函数有独立的包上限和部署记录。首期计算节点保存校验后的入口及必要元数据，及时清理上传 ZIP 的本地副本。 [Pages 摄取实现](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/pages/helpers.go) · [归档检查](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/pagesarchive/inspect.go)
+构建在开发机或现有 CI 完成。Server 校验归档边界、文件名、压缩及解压大小、摘要和运行时，再通过 `upload.Ingest` 的 `PolicyCreate` 创建私有产物和不可变部署记录。本机执行器按授权的 ZIP 摘要读取并校验部署包，编译 Component 并实例化成功后才开放调用 socket。计算节点自动取件后，将使用有界的临时空间暂存 ZIP，加载完成后回收。 [Pages 摄取实现](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/pages/helpers.go) · [归档检查](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/openflare/pagesarchive/inspect.go)
+
+现有 `openflare` CLI 提供离线打包和检查。输出 ZIP 根目录仅包含 `openflare.json` 和一个 `.wasm` 文件，整个 ZIP 与解压后的组件各限 `8 MiB`。CLI 复用函数包解析器验证清单、成员字节数、Component 格式头和 SHA-256。部署就绪由执行器实际加载并探测确认。 [CLI 打包命令](../guide/automation.md#5-生成边缘函数部署包)
 
 原始 Wasm 是主产物。指定执行节点在发布准备阶段限量编译和验证，调用时复用已编译 Component。若实测需要 AOT，平台受信构建端生成并签发 `.cwasm`，绑定原始 Wasm 摘要、AOT 文件摘要、目标架构与 CPU 特征、Wasmtime 版本及引擎配置。加载端在调用反序列化前检查来源和兼容性。内容摘要提供完整性，构建来源通过受信签名验证。用户上传物只走 Wasm 验证路径。AOT 的原生代码映射仍须在实际服务沙箱和目标 Linux 制品下验证。 [Wasmtime 预编译](https://docs.wasmtime.dev/examples-pre-compiling-wasm.html) · [Component 反序列化安全约束](https://docs.wasmtime.dev/api/wasmtime/component/struct.Component.html#method.deserialize)
 
 ## 配置同步与发布
+
+首版控制面提供项目、不可变部署和准备记录。管理员上传私有部署包并指定现有 Edge 节点。启用执行器的节点从 `compute.v1` 接收候选及现役分配。Agent 领取尝试编号后将有界的部署 ZIP 交给独立执行器，按部署 ID 和摘要检查已加载版本并上报就绪。候选版本准备期间继续为现役版本续租。主控检查当前准备意图及就绪租约后更新现役指针。站点快照仅绑定项目 ID，入口按最后应用的现役分配及有效租约选取本机版本。调用授权从就绪上报开始计时，最多保留 `25 秒`，低于主控 `30 秒` 的租约窗口。 [发布接口与操作顺序](../guide/automation.md#6-准备和激活边缘函数部署)
 
 `sites.v1` 继续下发共享站点快照。计算采用独立的 `compute.v1` 清单资源，通过现有 Agent 下发基于站点 ID 的绑定、节点对应的模式及部署版本。纯转发节点只收到路由和执行位置。指定执行节点额外收到已分配产物的摘要和授权下载引用，二进制文件走单独的流式接口。保留现有站点快照和配置应用状态，在节点遥测中增加计算代理能力、本机执行器能力和计算部署就绪状态。 [配置资源提供器](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/internal/apps/openflare/agent/config_sync.go) · [Edge 站点应用链路](https://github.com/Rain-kl/OpenFlare/blob/6fe3ad6edcabb7c49cab1239543a54bec745bae4/edge/src/control/site_sync.rs)
 
@@ -98,6 +106,8 @@ flowchart LR
 `compute.v1` 独立于站点快照，旧 Edge 也可能继续接收同一域名的请求。开通计算路由前，要核对所有能承接该域名的入口均支持计算协议，或先将旧节点移出入口。专用函数域名的默认上游配置为拒绝服务，同域名的计算子路径也要验证在旧节点或绑定未应用时不会落入能处理该路径的现有源站。这两项检查应成为激活条件，尤其是鉴权和写入类路径。
 
 ## 资源与隔离
+
+`openflare-compute` 可用 `compute-executor` 构建特性单独生成。在权限为 `0700` 的目录内开放 `0600` Unix socket。版本管理模式用独立 socket 准备、查询和回收版本，调用按明确的部署 ID 固定已加载组件。默认最多驻留四个版本，串行编译候选版，现役版可以同时处理请求。每次请求使用独立的 Wasmtime Store，最多分配一个 `32 MiB` 线性内存。请求和响应各限 `1 MiB`，由 fuel、epoch 和宿主异步超时共同限制执行。并发默认 `4`，容量用完时立即返回 `503`。默认 Edge 构建的依赖树不包含 Wasmtime。 [本地构建与试跑](../deployment/openflare-edge.md#本地验证边缘函数执行器)
 
 | 节点模式 | 磁盘与内存开销 | 部署条件 |
 | --- | --- | --- |
@@ -114,6 +124,22 @@ flowchart LR
 首期默认关闭函数出站、宿主文件系统映射和进程环境继承。出站接口采用显式拒绝的宿主实现，拒绝未经批准的导入，处理器只拿到业务需要的请求数据。若开放管理员授权的上游绑定，通过 Wasmtime 的 HTTP 宿主挂钩检查目标、重定向和连接地址。入口认证 Cookie、Agent token 与调用认证材料留在宿主侧。函数密钥明文只在获准的执行器注入，发布描述与快照保存引用，日志仅保留脱敏元数据。日志记录调用 ID、部署、执行位置、时间、退出原因和资源使用，沿用现有指标和运行日志通道。 [WASI HTTP 宿主挂钩](https://docs.wasmtime.dev/api/wasmtime_wasi_http/trait.WasiHttpHooks.html) · [OpenFlare Edge 安全模型](./pingora-edge-design.md) · [边缘可观测性](./observability-design.md) · [WASI HTTP 世界](https://github.com/WebAssembly/wasi-http/blob/main/proxy.md)
 
 ## 交付顺序与验收
+
+### Linux 运行时原型
+
+2026 年 11 月 29 日，在同一台 arm64 宿主上，使用 `1 vCPU / 512 MiB` 的 Linux 容器验证 Wasmtime `51.0.0` 和 workerd `1.20261129.1`。容器以非特权用户运行，根文件系统只读，网络限于容器内回环。样例返回请求路径和查询参数，由同一 HTTP 连接顺序发送 200 个请求。冷启动计时从启动进程到首次正确响应，热态延迟包含本机 TCP、HTTP 及样例执行。
+
+| 执行器 | 环境 | 二进制 | 首次响应 | 首次响应后 RSS | 200 次请求后的 RSS | 热态 p50 / p95 / p99 |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| Wasmtime | Linux arm64 容器 | 64.9 MiB | 78.2 ms | 29.4 MiB | 29.4 MiB | 0.050 / 0.070 / 0.142 ms |
+| Wasmtime | arm64 宿主上的 Linux amd64 容器 | 65.8 MiB | 612.1 ms | 52.0 MiB | 52.0 MiB | 0.131 / 0.180 / 0.338 ms |
+| workerd | Linux arm64 容器 | 151.4 MiB | 81.5 ms | 53.4 MiB | 55.4 MiB | 0.048 / 0.079 / 0.178 ms |
+
+Wasmtime 样例由 Rust `1.95.0` 编译至 `wasm32-wasip2`，使用 `wasip2` `1.0.4` 导出 `wasi:http/proxy`。样例携带 Rust 标准库所用的 `wasi:cli/environment` 导入，运行 `wasmtime serve` 时需显式开启 `-S cli=y`。本次关闭编译磁盘缓存、环境继承与网络继承，限制线性内存为 `16 MiB`，Wasm 执行超时为 `1` 秒。实际执行器须按导入清单提供最小权限，校验发布包时覆盖标准库所引入的接口。
+
+workerd 样例验证 `fetch`、`URL` 和 `Response`，兼容日期为 `2026-11-29`。表中两组原生 arm64 数据只用于选择原型方向，amd64 容器数据只验证二进制兼容。执行器发布仍需在原生 amd64 和代表性 Linux 节点测并发、HTTP 包体限制、实际隔离和 CoreMark 得分。生产迁移另用实际 Worker 核对服务绑定和 Node.js 依赖。 [Wasmtime 51.0.0 制品](https://github.com/bytecodealliance/wasmtime/releases/tag/v51.0.0) · [workerd ARM64 制品](https://www.npmjs.com/package/@cloudflare/workerd-linux-arm64/v/1.20261129.1)
+
+### 分阶段交付
 
 | 阶段 | 交付内容 | 验收依据 |
 | --- | --- | --- |

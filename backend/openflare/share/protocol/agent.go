@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"errors"
 	"strings"
+
+	"github.com/Rain-kl/Wavelet/internal/model"
 )
 
 // APIResponse is a generic API response wrapper.
@@ -238,28 +240,45 @@ const (
 // schema_version 2: host_metrics + edge_health + access_logs facts only (no business pre-aggregation).
 // Agents are destroy/rebuild upgraded; no wire-level compatibility aliases.
 type NodePayload struct {
-	SchemaVersion       int                           `json:"schema_version,omitempty"`
-	NodeID              string                        `json:"node_id"`
-	Name                string                        `json:"name"`
-	IP                  string                        `json:"ip"`
-	Version             string                        `json:"version"`
-	ExtVersion          string                        `json:"ext_version"`
-	CurrentVersion      string                        `json:"current_version"`
-	LatestConfigVersion string                        `json:"latest_config_version,omitempty"`
-	LastError           string                        `json:"last_error"`
-	OpenrestyStatus     string                        `json:"openresty_status"`
-	OpenrestyMessage    string                        `json:"openresty_message"`
-	Profile             *NodeSystemProfile            `json:"profile,omitempty"`
-	HostMetrics         *NodeMetricSnapshot           `json:"host_metrics,omitempty"`
-	EdgeHealth          *NodeEdgeHealth               `json:"edge_health,omitempty"`
-	AccessLogs          []NodeAccessLog               `json:"access_logs,omitempty"`
-	Buffered            []BufferedObservabilityRecord `json:"buffered,omitempty"`
-	HealthEvents        []NodeHealthEvent             `json:"health_events"`
-	Engine              string                        `json:"engine,omitempty"`
-	ContractVersion     int                           `json:"contract_version,omitempty"`
-	ConfigSyncVersion   int                           `json:"config_sync_version"`
-	EdgeUpdateSupported bool                          `json:"edge_update_supported,omitempty"`
-	EdgeUpdateReady     bool                          `json:"edge_update_ready,omitempty"`
+	SchemaVersion            int                           `json:"schema_version,omitempty"`
+	NodeID                   string                        `json:"node_id"`
+	Name                     string                        `json:"name"`
+	IP                       string                        `json:"ip"`
+	Version                  string                        `json:"version"`
+	ExtVersion               string                        `json:"ext_version"`
+	CurrentVersion           string                        `json:"current_version"`
+	LatestConfigVersion      string                        `json:"latest_config_version,omitempty"`
+	LastError                string                        `json:"last_error"`
+	OpenrestyStatus          string                        `json:"openresty_status"`
+	OpenrestyMessage         string                        `json:"openresty_message"`
+	Profile                  *NodeSystemProfile            `json:"profile,omitempty"`
+	HostMetrics              *NodeMetricSnapshot           `json:"host_metrics,omitempty"`
+	EdgeHealth               *NodeEdgeHealth               `json:"edge_health,omitempty"`
+	AccessLogs               []NodeAccessLog               `json:"access_logs,omitempty"`
+	Buffered                 []BufferedObservabilityRecord `json:"buffered,omitempty"`
+	HealthEvents             []NodeHealthEvent             `json:"health_events"`
+	Engine                   string                        `json:"engine,omitempty"`
+	ContractVersion          int                           `json:"contract_version,omitempty"`
+	ConfigSyncVersion        int                           `json:"config_sync_version"`
+	EdgeUpdateSupported      bool                          `json:"edge_update_supported,omitempty"`
+	ComputeExecutorSupported bool                          `json:"compute_executor_supported,omitempty"`
+	ComputeCapacity          *model.ComputeCapacity        `json:"compute_capacity,omitempty"`
+	ComputeRoutingSupported  bool                          `json:"compute_routing_supported,omitempty"`
+	EdgeUpdateReady          bool                          `json:"edge_update_ready,omitempty"`
+	OFCPeer                  *OFCPeerAdvertisement         `json:"ofc_peer,omitempty"`
+}
+
+// OFCPeerAdvertisement describes the node's local QUIC endpoint and public identity.
+type OFCPeerAdvertisement struct {
+	Port        uint16 `json:"port"`
+	Certificate string `json:"certificate"`
+}
+
+// OFCNeighbor identifies a node authorized for direct OFC reads.
+type OFCNeighbor struct {
+	NodeID      string `json:"node_id"`
+	Address     string `json:"address"`
+	Certificate string `json:"certificate"`
 }
 
 // NodeEdgeHealth is an instantaneous OpenResty health snapshot (L2).
@@ -436,12 +455,35 @@ type PagesDeploymentHashResponse struct {
 // PagesProjectLatestHashResponse is the hash of a project's currently active Pages deployment.
 // Agents poll this like a "latest" pointer without caring about historical deployment IDs.
 type PagesProjectLatestHashResponse struct {
-	ProjectID    uint   `json:"project_id"`
-	DeploymentID uint   `json:"deployment_id"`
-	Hash         string `json:"hash"`
-	PackageSize  int64  `json:"package_size"`
-	FileCount    int    `json:"file_count"`
-	TotalSize    int64  `json:"total_size"`
+	ProjectID       uint                 `json:"project_id"`
+	DeploymentID    uint                 `json:"deployment_id"`
+	Hash            string               `json:"hash"`
+	PackageSize     int64                `json:"package_size"`
+	FileCount       int                  `json:"file_count"`
+	TotalSize       int64                `json:"total_size"`
+	ReleaseSequence int64                `json:"release_sequence"`
+	ModifiedUnix    int64                `json:"modified_unix"`
+	OFPD            *PagesOFPDDescriptor `json:"ofpd,omitempty"`
+	OFPDRelease     *PagesOFPDRelease    `json:"ofpd_release,omitempty"`
+}
+
+// PagesOFPDRelease is the last release whose authoritative OFPD was verified.
+type PagesOFPDRelease struct {
+	ProjectID       uint                `json:"project_id"`
+	DeploymentID    uint                `json:"deployment_id"`
+	ReleaseSequence int64               `json:"release_sequence"`
+	ModifiedUnix    int64               `json:"modified_unix"`
+	Descriptor      PagesOFPDDescriptor `json:"descriptor"`
+}
+
+// PagesOFPDDescriptor authenticates the root lookup for a fixed Pages deployment.
+type PagesOFPDDescriptor struct {
+	Version    int    `json:"version"`
+	Hash       string `json:"sha256"`
+	Size       int64  `json:"size"`
+	RootOffset int64  `json:"root_offset"`
+	RootLength int    `json:"root_length"`
+	RootDigest string `json:"root_sha256"`
 }
 
 // EdgeConfigSyncVersion is the resource manifest wire protocol understood by the controller.

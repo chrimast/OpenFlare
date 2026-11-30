@@ -146,7 +146,9 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ExtVersion = strings.TrimSpace(payload.ExtVersion)
 	node.Engine = normalizeEngine(payload.Engine)
 	node.ContractVersion = payload.ContractVersion
-	updateEdgeCapability(ctx, node, payload.EdgeUpdateSupported)
+	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
+	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
+	applyOFCPeer(ctx, node, payload.OFCPeer)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
 	if payload.EdgeHealth != nil {
@@ -156,6 +158,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)
 	now := time.Now()
 	node.LastSeenAt = &now
+	applyComputeCapacity(ctx, node, payload)
 	node.LastError = truncateForDatabase(payload.LastError, maxDatabaseTextLength)
 	if !node.GeoManualOverride {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
@@ -221,8 +224,8 @@ func isPublicNodeIP(raw string) bool {
 	return iputil.IsPublicRoutableString(raw)
 }
 
-func updateEdgeCapability(ctx context.Context, node *model.OpenFlareNode, supported bool) {
-	if node.HasCapability(model.EdgeUpdateCapability) == supported {
+func updateNodeCapability(ctx context.Context, node *model.OpenFlareNode, capability string, supported bool) {
+	if node.HasCapability(capability) == supported {
 		return
 	}
 	var capabilities []string
@@ -233,9 +236,9 @@ func updateEdgeCapability(ctx context.Context, node *model.OpenFlareNode, suppor
 		}
 	}
 	if supported {
-		capabilities = append(capabilities, model.EdgeUpdateCapability)
+		capabilities = append(capabilities, capability)
 	} else {
-		capabilities = slices.DeleteFunc(capabilities, func(value string) bool { return value == model.EdgeUpdateCapability })
+		capabilities = slices.DeleteFunc(capabilities, func(value string) bool { return value == capability })
 	}
 	encoded, err := json.Marshal(capabilities)
 	if err != nil {
@@ -275,6 +278,8 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("engine", previous.Engine, current.Engine)
 	appendIfChanged("contract_version", previous.ContractVersion, current.ContractVersion)
 	appendIfChanged("capabilities_json", previous.CapabilitiesJSON, current.CapabilitiesJSON)
+	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
+	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
 	appendIfChanged("openresty_status", previous.OpenrestyStatus, current.OpenrestyStatus)
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)
@@ -293,6 +298,8 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	}
 	if !lastSeenAtEqual(previous.LastSeenAt, current.LastSeenAt) {
 		changes["last_seen_at"] = current.LastSeenAt
+		changes["compute_capacity_json"] = current.ComputeCapacityJSON
+		changes["compute_capacity_at"] = current.ComputeCapacityAt
 	}
 	return changes
 }
