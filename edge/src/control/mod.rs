@@ -1,6 +1,8 @@
-use crate::config::SnapshotStore;
-pub(crate) mod compute;
-pub(crate) mod compute_agent;
+use crate::{config::SnapshotStore, mesh::Mesh, ofc::peer::CachePeers};
+pub(crate) use compute::read_control_body;
+use compute::{decode_bounded_response, ApiResponse, RetryDelay};
+pub(crate) use openflare_compute_call::control as compute;
+pub(crate) mod compute_probe;
 pub(crate) mod compute_routing;
 pub(crate) mod config_sync;
 mod node_ip;
@@ -33,7 +35,7 @@ use serde_json::json;
 use std::path::{Path, PathBuf};
 use std::sync::{
     atomic::{AtomicBool, Ordering},
-    Arc,
+    Arc, OnceLock,
 };
 use std::time::Duration;
 use tokio::sync::{watch, Notify};
@@ -47,19 +49,45 @@ pub struct Runtime {
     state: SnapshotStore,
     pages_releases: PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
-    ofc_volume: crate::ofc::VolumeLedger,
+    mesh: Arc<OnceLock<Arc<Mesh>>>,
+    cache_peers: CachePeers,
+    block_cache: Arc<crate::ofc::Cache>,
+    http_cache: Option<&'static dyn crate::ofc::peer::http_cache::Source>,
     keys: CertificateKeyRing,
     client: Client,
     access_logs: AccessLogSpool,
     listeners: Listeners,
     geo_ip: crate::geoip::GeoIpStore,
     performance: LivePolicy,
+    initial_ofc_port: u16,
     tunnel_routing: LiveTunnelRouting,
     node_ip: node_ip::NodeIpResolver,
     ready: Arc<AtomicBool>,
     heartbeat_received: Arc<Notify>,
     compute_executor: Option<compute::Executor>,
+    compute_invoke_socket: Option<String>,
+    host_fingerprint: String,
     compute_routes: compute_routing::RemoteRoutes,
+    compute_probes: compute_probe::ProbeTargets,
+    compute_paths: crate::proxy::compute_paths::PathQuality,
+    compute_observations: compute_probe::ObservationRecorder,
+}
+
+struct PeerStreams {
+    cache: Arc<crate::ofc::peer::RegionalCache>,
+    pages: Arc<crate::pages::ofpd::Reader>,
+    compute: crate::compute::Ingress,
+}
+
+#[async_trait]
+impl crate::mesh::Handler for PeerStreams {
+    async fn handle(&self, mesh: &Mesh, stream: crate::mesh::Incoming) -> Result<()> {
+        if stream.prefix == crate::compute::STREAM_PREFIX {
+            self.compute.serve(mesh, stream).await
+        } else {
+            self.cache.serve(self.pages.clone(), stream).await
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -85,13 +113,21 @@ struct NodePayload<'a> {
     config_sync_version: u8,
     edge_update_supported: bool,
     edge_update_ready: bool,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    host_fingerprint: &'a str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    compute_invoke_socket: &'a str,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     compute_executor_supported: bool,
     compute_routing_supported: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     compute_capacity: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    compute_metrics: Vec<serde_json::Value>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    compute_path_observations: Vec<compute_probe::PathObservationReport>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    ofc_peer: Option<crate::ofc::peer::Advertisement>,
+    ofc_peer: Option<crate::mesh::Advertisement>,
     #[serde(skip_serializing_if = "Vec::is_empty", default)]
     access_logs: Vec<NodeAccessLog>,
     #[serde(skip_serializing_if = "str::is_empty")]
@@ -100,12 +136,6 @@ struct NodePayload<'a> {
     telemetry: Option<HostTelemetry>,
 }
 
-#[derive(Debug, Deserialize)]
-struct ApiResponse<T> {
-    #[serde(default)]
-    error_msg: String,
-    data: Option<T>,
-}
 
 #[derive(Debug, Deserialize)]
 struct Registration {
@@ -126,6 +156,8 @@ struct Heartbeat {
     #[serde(default)]
     agent_settings: Option<AgentSettings>,
     compute_routes: Option<Vec<compute_routing::RemoteRoute>>,
+    compute_releases: Option<Vec<compute_routing::ActiveRelease>>,
+    compute_probes: Option<Vec<compute_probe::ConnectivityTarget>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -186,13 +218,14 @@ impl Runtime {
             .map_or_else(crate::ofc::Settings::default, |settings| {
                 settings.startup.ofc
             });
-        let ofc_volume = crate::ofc::VolumeLedger::default();
+        let cache_peers = CachePeers::default();
+        let block_cache = Arc::new(crate::ofc::Cache::new(ofc, Default::default()));
         let pages_ofpd = crate::pages::ofpd::Reader::open(
             &state_dir,
             base_url.clone(),
             client.clone(),
-            ofc,
-            ofc_volume.clone(),
+            block_cache.clone(),
+            cache_peers.clone(),
         );
         Ok(Self {
             base_url,
@@ -203,18 +236,27 @@ impl Runtime {
             state,
             pages_releases,
             pages_ofpd,
-            ofc_volume,
+            mesh: Arc::default(),
+            cache_peers,
+            block_cache,
+            http_cache: None,
             keys: CertificateKeyRing::new(),
             client,
             access_logs,
             listeners,
             performance,
+            initial_ofc_port: 0,
             tunnel_routing,
             node_ip,
             ready: Arc::default(),
             heartbeat_received: Arc::default(),
             compute_executor: None,
+            compute_invoke_socket: None,
+            host_fingerprint: openflare_compute_call::host_fingerprint().unwrap_or_default(),
             compute_routes: Default::default(),
+            compute_probes: Default::default(),
+            compute_paths: Default::default(),
+            compute_observations: Default::default(),
         })
     }
 
@@ -223,11 +265,30 @@ impl Runtime {
         self
     }
 
+    pub(crate) fn with_initial_ofc_port(mut self, port: u16) -> Self {
+        self.initial_ofc_port = port;
+        self
+    }
+
+    pub fn with_host_fingerprint(mut self, fingerprint: Option<String>) -> Self {
+        if let Some(value) = fingerprint
+            .map(|v| v.trim().to_owned())
+            .filter(|v| !v.is_empty())
+        {
+            self.host_fingerprint = value;
+        }
+        self
+    }
+
     pub(crate) fn with_compute_executor(
         mut self,
         control_socket: Option<PathBuf>,
         invoke_socket: Option<PathBuf>,
     ) -> Result<Self> {
+        if let Some(path) = invoke_socket.as_ref() {
+            anyhow::ensure!(path.is_absolute(), "compute invoke socket must be absolute");
+            self.compute_invoke_socket = Some(path.to_string_lossy().into_owned());
+        }
         self.compute_executor = control_socket
             .map(|control_socket| compute::Executor::open(control_socket, invoke_socket))
             .transpose()?;
@@ -258,12 +319,35 @@ impl Runtime {
         self.pages_releases.clone()
     }
 
+    pub(crate) fn mesh(&self) -> Arc<OnceLock<Arc<Mesh>>> {
+        self.mesh.clone()
+    }
+
+    pub(crate) fn block_cache(&self) -> Arc<crate::ofc::Cache> {
+        self.block_cache.clone()
+    }
+
+    pub(crate) fn cache_peers(&self) -> CachePeers {
+        self.cache_peers.clone()
+    }
+
     pub(crate) fn pages_ofpd(&self) -> crate::pages::ofpd::Reader {
         self.pages_ofpd.clone()
     }
 
-    pub(crate) fn ofc_volume(&self) -> crate::ofc::VolumeLedger {
-        self.ofc_volume.clone()
+    pub(crate) fn attach_http_cache(
+        &mut self,
+        cache: &'static dyn crate::ofc::peer::http_cache::Source,
+    ) {
+        self.http_cache = Some(cache);
+    }
+
+    pub(crate) fn compute_paths(&self) -> crate::proxy::compute_paths::PathQuality {
+        self.compute_paths.clone()
+    }
+
+    pub(crate) fn compute_observations(&self) -> compute_probe::ObservationRecorder {
+        self.compute_observations.clone()
     }
 
     async fn run(&self) {
@@ -304,10 +388,41 @@ impl Runtime {
                 .policy
                 .settings
                 .as_ref()
-                .map_or(0, |settings| settings.startup.ofc.ofc_peer_port);
-            if let Err(error) = self.pages_ofpd.start_regional(&identity.node_id, peer_port) {
-                tracing::warn!(%error, "OFC regional endpoint unavailable");
-            }
+                .map_or(self.initial_ofc_port, |settings| {
+                    settings.startup.ofc.ofc_peer_port
+                });
+            let mesh = if peer_port == 0 {
+                None
+            } else {
+                match Mesh::bind(&identity.node_id, peer_port) {
+                    Ok(mesh) => {
+                        let peers = Arc::new(crate::ofc::peer::RegionalCache::new(
+                            mesh.clone(),
+                            self.http_cache,
+                        ));
+                        assert!(
+                            self.cache_peers.set(peers.clone()).is_ok(),
+                            "OFC peers already initialized"
+                        );
+                        assert!(
+                            self.mesh.set(mesh.clone()).is_ok(),
+                            "Edge mesh already initialized"
+                        );
+                        Some((
+                            mesh,
+                            Arc::new(PeerStreams {
+                                cache: peers,
+                                pages: Arc::new(self.pages_ofpd.clone()),
+                                compute: crate::compute::Ingress::new(self.compute_routes.clone()),
+                            }),
+                        ))
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, "Edge mesh endpoint unavailable");
+                        None
+                    }
+                }
+            };
             if let Some(current) = self.state.current() {
                 if let Err(error) = authenticated.fetch_missing_keys(&current).await {
                     tracing::warn!(%error, "initial TLS private key hydration failed");
@@ -326,20 +441,33 @@ impl Runtime {
                     &authenticated.client,
                     &wake,
                     &authenticated.keys,
-                    authenticated.pages_ofpd.regional(),
+                    authenticated.mesh.get().map(Arc::as_ref),
                 ),
-                authenticated.pages_ofpd.run_regional(),
+                async {
+                    if let Some((mesh, streams)) = mesh {
+                        mesh.run(streams).await;
+                    }
+                },
+                compute_probe::run(
+                    &authenticated.compute_routes,
+                    &authenticated.compute_probes,
+                    &authenticated.compute_paths,
+                    &authenticated.compute_observations,
+                ),
                 async {
                     if let Some(executor) = &authenticated.compute_executor {
                         executor
-                            .run(&compute::Controller::from(&authenticated))
+                            .run(&compute::Controller::new(
+                                authenticated.base_url.clone(), authenticated.client.clone(),
+                                authenticated.token.clone(), false,
+                            ))
                             .await;
                     }
                 },
                 update::run(&self.state_dir, updates, update_errors),
             );
         };
-        tokio::join!(control_loop, node_ip_refresher.refresh_loop_if_needed());
+        tokio::join!(control_loop, node_ip_refresher.refresh_loop());
     }
 
     async fn run_heartbeats(
@@ -364,10 +492,7 @@ impl Runtime {
                 ("", Some(update_error)) => update_error,
                 (config_error, _) => config_error.to_owned(),
             };
-            let ofc_epoch = self
-                .pages_ofpd
-                .regional()
-                .map(|peer| peer.directory_epoch());
+            let mesh_epoch = self.mesh.get().map(|mesh| mesh.directory_epoch());
             let response = self
                 .heartbeat(
                     node_id,
@@ -417,8 +542,11 @@ impl Runtime {
                 retry.wait().await;
                 continue;
             }
-            if let Some(routes) = response.compute_routes {
-                self.compute_routes.replace(routes);
+            if let Some(releases) = response.compute_releases {
+                self.compute_routes.replace(releases, response.compute_routes);
+            }
+            if let Some(probes) = response.compute_probes {
+                self.compute_probes.replace(probes);
             }
             let performance_policy = match manifest.resources.get(PERFORMANCE_KEY) {
                 Some(resource) => match resource.read(self, PERFORMANCE_KEY).await {
@@ -436,18 +564,29 @@ impl Runtime {
             if let Some(resource) = manifest.resources.get(TUNNEL_ROUTING_KEY) {
                 self.reconcile_tunnel_routing(resource).await;
             }
-            if let Some(epoch) = ofc_epoch {
-                self.reconcile_ofc_neighbors(epoch, &manifest).await;
+            if let Some(epoch) = mesh_epoch {
+                self.reconcile_mesh(epoch, &manifest).await;
             }
-            if let Some(executor) = &self.compute_executor {
-                executor.offer(&manifest);
+            if let (Some(executor), Some(resource)) = (
+                &self.compute_executor,
+                manifest.resources.get(compute::ASSIGNMENTS_KEY),
+            ) {
+                executor.offer(&resource.sha256, &resource.inline_json);
             }
             site.reconcile(self, node_id, &manifest, wake).await;
+            if let Some(cache) = self.http_cache {
+                let snapshot = self.state.current();
+                cache.set_http_snapshot(
+                    snapshot
+                        .as_ref()
+                        .map(|snapshot| snapshot.payload_checksum.as_str()),
+                );
+            }
             pages_wake.notify_one();
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
-            let sleep = if ofc_epoch.is_some() {
+            let sleep = if mesh_epoch.is_some() {
                 interval.min(Duration::from_secs(10))
             } else {
                 interval
@@ -459,19 +598,102 @@ impl Runtime {
         }
     }
 
-    async fn reconcile_ofc_neighbors(&self, epoch: u64, manifest: &Manifest) {
+    async fn reconcile_mesh(&self, epoch: u64, manifest: &Manifest) {
         const KEY: &str = "ofc-neighbors.v1";
-        let Some(regional) = self.pages_ofpd.regional() else {
+        const BACKBONE_KEY: &str = "ofc-backbone.v1";
+        const TOPOLOGY_KEY: &str = "ofc-topology.v1";
+        const PROBE_KEY: &str = "ofc-probe.v1";
+        const GRAPH_KEY: &str = "ofc-graph.v1";
+        const OWNERS_KEY: &str = "ofc-fill-owners.v1";
+        const HTTP_KEY: &str = "ofc-http.v1";
+        let Some(mesh) = self.mesh.get() else {
             return;
         };
-        let result = match manifest.resources.get(KEY) {
-            Some(resource) => resource.read(self, KEY).await,
-            None => Ok(Vec::new()),
+        let probe = match manifest.resources.get(PROBE_KEY) {
+            Some(resource) => match resource.read(self, PROBE_KEY).await {
+                Ok(probe) => Some(probe),
+                Err(error) => {
+                    tracing::warn!(%error, "could not apply OFC probe assignment");
+                    None
+                }
+            },
+            None => None,
+        };
+        let backbone = match manifest.resources.get(BACKBONE_KEY) {
+            Some(resource) => match resource.read_bounded(self, BACKBONE_KEY, 4096).await {
+                Ok(peer) => Some(peer),
+                Err(error) => {
+                    tracing::warn!(%error, "could not apply OFC backbone authorization");
+                    None
+                }
+            },
+            None => None,
+        };
+        let result = match (
+            manifest.resources.get(TOPOLOGY_KEY),
+            manifest.resources.get(KEY),
+        ) {
+            (Some(resource), _) => resource.read(self, TOPOLOGY_KEY).await,
+            (None, Some(resource)) => resource.read::<Vec<_>>(self, KEY).await.map(Into::into),
+            (None, None) => Ok(crate::mesh::TopologyDirectory::default()),
         }
-        .and_then(|neighbors| regional.reconcile(epoch, neighbors));
+        .and_then(|directory| mesh.reconcile(epoch, directory, probe, backbone));
         if let Err(error) = result {
             tracing::warn!(%error, "could not apply OFC neighbor directory");
+            return;
         }
+        if let Some(cache) = self.http_cache {
+            let directory = match manifest.resources.get(HTTP_KEY) {
+                Some(resource) => match resource.read_bounded(self, HTTP_KEY, 4096).await {
+                    Ok(directory) => Some(directory),
+                    Err(error) => {
+                        tracing::warn!(%error, "could not apply OFC HTTP cache directory");
+                        None
+                    }
+                },
+                None => None,
+            };
+            cache.set_http_directory(directory);
+        }
+        use crate::mesh::graph::{BackboneGraph, Graph, MAX_GRAPH_BYTES};
+        let result = match manifest.resources.get(GRAPH_KEY) {
+            Some(resource) if resource.revision == "backbone.v1" => resource
+                .read_bounded::<BackboneGraph>(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .await
+                .and_then(|resource| {
+                    resource.validate_sources()?;
+                    Graph::new(resource.edges, "backbone.v1", mesh.node_id())
+                        .map(|graph| (graph, resource.sources))
+                }),
+            Some(resource) => resource
+                .read_bounded(self, GRAPH_KEY, MAX_GRAPH_BYTES)
+                .await
+                .and_then(|edges| Graph::new(edges, &resource.revision, mesh.node_id()))
+                .map(|graph| (graph, Vec::new())),
+            None => Ok((Graph::default(), Vec::new())),
+        };
+        let (graph, backbone_sources) = result.unwrap_or_else(|error| {
+            tracing::warn!(%error, "could not apply OFC graph");
+            (Graph::default(), Vec::new())
+        });
+        mesh.reconcile_graph(epoch, graph);
+        let owners = match manifest.resources.get(OWNERS_KEY) {
+            Some(resource) => resource.read(self, OWNERS_KEY).await.and_then(|members| {
+                crate::ofc::peer::fill::Owners::new(members, resource.sha256.clone()).map(Some)
+            }),
+            None => Ok(None),
+        };
+        let Some(cache) = self.cache_peers.get() else {
+            return;
+        };
+        cache.reconcile_directory(
+            epoch,
+            owners.unwrap_or_else(|error| {
+                tracing::warn!(%error, "could not apply OFC fill owner directory");
+                None
+            }),
+            backbone_sources,
+        );
     }
 
     async fn reconcile_tunnel_routing(&self, resource: &config_sync::Resource) {
@@ -591,9 +813,13 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: false,
+            host_fingerprint: &self.host_fingerprint,
+            compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: false,
             compute_capacity: None,
+            compute_metrics: Vec::new(),
+            compute_path_observations: Vec::new(),
             ofc_peer: None,
             access_logs: Vec::new(),
             last_error: "",
@@ -647,10 +873,11 @@ impl Runtime {
             ("unknown", "Waiting for configuration")
         };
         let node_ip = self.node_ip.current();
-        let compute_capacity = match &self.compute_executor {
-            Some(executor) => executor.capacity().await,
-            None => None,
+        let (compute_capacity, compute_metrics) = match &self.compute_executor {
+            Some(executor) => tokio::join!(executor.capacity(), executor.take_metrics()),
+            None => (None, Vec::new()),
         };
+        let pending_observations = self.compute_observations.take_batch();
         let payload = NodePayload {
             schema_version: 2,
             node_id,
@@ -667,26 +894,45 @@ impl Runtime {
             config_sync_version: config_sync::VERSION,
             edge_update_supported: update::supported(),
             edge_update_ready: self.ready.load(Ordering::Acquire),
+            host_fingerprint: &self.host_fingerprint,
+            compute_invoke_socket: self.compute_invoke_socket.as_deref().unwrap_or(""),
             compute_executor_supported: self.compute_executor.is_some(),
             compute_routing_supported: true,
             compute_capacity,
-            ofc_peer: self
-                .pages_ofpd
-                .regional()
-                .and_then(crate::ofc::peer::Regional::advertisement),
+            compute_metrics,
+            compute_path_observations: pending_observations.clone(),
+            ofc_peer: self.mesh.get().and_then(|mesh| mesh.advertisement()).map(|mut report| {
+                report.compute_supported = true;
+                report
+            }),
             access_logs,
             last_error,
             telemetry: Some(collector.sample(status, message, last_error, &node_ip)),
         };
-        let response = self
+        let response = match self
             .client
             .post(format!("{}/api/v1/agent/nodes/heartbeat", self.base_url))
             .header("X-Agent-Token", &self.token)
             .json(&payload)
             .send()
-            .await?;
+            .await
+        {
+            Ok(response) => response,
+            Err(error) => {
+                self.compute_observations
+                    .restore_batch(pending_observations);
+                return Err(error.into());
+            }
+        };
         self.clear_keys_if_revoked(&response);
-        let decoded = decode_response(response).await?;
+        let decoded = match decode_response(response).await {
+            Ok(decoded) => decoded,
+            Err(error) => {
+                self.compute_observations
+                    .restore_batch(pending_observations);
+                return Err(error);
+            }
+        };
         if !acknowledged.is_empty() {
             let spool = self.access_logs.clone();
             if let Err(error) = tokio::task::spawn_blocking(move || spool.commit(acknowledged))
@@ -747,9 +993,12 @@ impl Runtime {
                 "control plane revoked node credentials; wiping in-memory TLS keys"
             );
             self.keys.clear();
-            self.compute_routes.replace(Vec::new());
-            if let Some(regional) = self.pages_ofpd.regional() {
-                regional.revoke();
+            self.compute_routes.replace(Vec::new(), None);
+            if let Some(cache) = self.http_cache {
+                cache.set_http_directory(None);
+            }
+            if let Some(mesh) = self.mesh.get() {
+                mesh.revoke();
             }
             if let Some(executor) = &self.compute_executor {
                 executor.revoke();
@@ -884,63 +1133,11 @@ impl Runtime {
 }
 
 fn controller_client(server_url: &str) -> Result<(String, Client)> {
-    let url = url::Url::parse(server_url).context("invalid control plane URL")?;
-    let loopback = matches!(url.host_str(), Some("localhost" | "127.0.0.1" | "[::1]"));
-    anyhow::ensure!(
-        url.scheme() == "https" || (loopback && url.scheme() == "http"),
-        "control plane URL requires HTTPS"
-    );
-    anyhow::ensure!(
-        url.username().is_empty()
-            && url.password().is_none()
-            && url.query().is_none()
-            && url.fragment().is_none()
-            && url.host().is_some(),
-        "invalid control plane URL components"
-    );
-    let base_url = url.as_str().trim_end_matches('/').to_owned();
-    let client = Client::builder()
-        .timeout(Duration::from_secs(15))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent(edge_user_agent())
-        .build()?;
-    Ok((base_url, client))
-}
-
-async fn read_control_body(mut response: reqwest::Response, limit: usize) -> Result<Vec<u8>> {
-    if response
-        .content_length()
-        .is_some_and(|length| length > limit as u64)
-    {
-        anyhow::bail!("controller response exceeds the size limit");
-    }
-    let mut body = Vec::new();
-    while let Some(chunk) = response.chunk().await? {
-        anyhow::ensure!(
-            body.len().saturating_add(chunk.len()) <= limit,
-            "controller response exceeds the size limit"
-        );
-        body.extend_from_slice(&chunk);
-    }
-    Ok(body)
+    compute::controller_client(server_url, &edge_user_agent())
 }
 
 async fn decode_response<T: for<'de> Deserialize<'de>>(response: reqwest::Response) -> Result<T> {
     decode_bounded_response(response, 128 * 1024 * 1024).await
-}
-
-async fn decode_bounded_response<T: for<'de> Deserialize<'de>>(
-    response: reqwest::Response,
-    limit: usize,
-) -> Result<T> {
-    let body = read_control_body(response.error_for_status()?, limit).await?;
-    let decoded: ApiResponse<T> = serde_json::from_slice(&body)?;
-    if !decoded.error_msg.is_empty() {
-        anyhow::bail!("server returned error: {}", decoded.error_msg);
-    }
-    decoded
-        .data
-        .ok_or_else(|| anyhow::anyhow!("server response has no data"))
 }
 
 #[async_trait]
@@ -965,19 +1162,6 @@ impl BackgroundService for Runtime {
     }
 }
 
-#[derive(Default)]
-struct RetryDelay {
-    attempts: u32,
-}
-
-impl RetryDelay {
-    async fn wait(&mut self) {
-        let seconds = 1_u64 << self.attempts.min(6);
-        let millis = rand::random::<u64>() % (seconds * 500);
-        self.attempts = self.attempts.saturating_add(1);
-        tokio::time::sleep(Duration::from_millis(seconds * 500 + millis)).await;
-    }
-}
 
 fn identity_path(state_dir: &Path) -> PathBuf {
     state_dir.join("identity.json")

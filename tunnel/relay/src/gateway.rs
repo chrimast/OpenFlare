@@ -19,7 +19,7 @@ use std::sync::Arc;
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{broadcast, RwLock, Semaphore};
 
-pub type RespBody = BoxBody<Bytes, hyper::Error>;
+pub type RespBody = BoxBody<Bytes, compute::BodyError>;
 
 pub struct ConnectorEntry {
     pub connector_id: String,
@@ -67,13 +67,20 @@ impl ConnectorEntry {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ConnectorKey {
+    Tunnel(u64),
+    Compute(u64),
+}
+
 pub struct RelayGatewayState {
     pub relay_id: String,
     gateway_secret: RwLock<String>,
     draining: AtomicBool,
     rr_cursor: AtomicUsize,
-    connectors: RwLock<HashMap<u64, Vec<Arc<ConnectorEntry>>>>,
+    connectors: RwLock<HashMap<ConnectorKey, Vec<Arc<ConnectorEntry>>>>,
     compute_slots: Arc<Semaphore>,
+    compute_probes: Arc<Semaphore>,
 }
 
 impl RelayGatewayState {
@@ -84,7 +91,8 @@ impl RelayGatewayState {
             draining: AtomicBool::new(false),
             rr_cursor: AtomicUsize::new(0),
             connectors: RwLock::new(HashMap::new()),
-            compute_slots: Arc::new(Semaphore::new(compute::MAX_BUFFERED_CALLS)),
+            compute_slots: Arc::new(Semaphore::new(compute::MAX_CALLS)),
+            compute_probes: Arc::new(Semaphore::new(compute::MAX_PROBES)),
         }
     }
 
@@ -100,20 +108,20 @@ impl RelayGatewayState {
         self.draining.load(Ordering::Acquire)
     }
 
-    pub async fn replace_connectors(&self, next: HashMap<u64, Vec<Arc<ConnectorEntry>>>) {
+    pub async fn replace_connectors(&self, next: HashMap<ConnectorKey, Vec<Arc<ConnectorEntry>>>) {
         let mut guard = self.connectors.write().await;
         // Preserve probe status across service reloads where service_name is unchanged.
-        let mut prev_by_name: HashMap<(u64, String), Arc<ConnectorEntry>> = HashMap::new();
-        for (tid, entries) in guard.iter() {
+        let mut prev_by_name: HashMap<(ConnectorKey, String), Arc<ConnectorEntry>> = HashMap::new();
+        for (key, entries) in guard.iter() {
             for e in entries {
-                prev_by_name.insert((*tid, e.service_name.clone()), e.clone());
+                prev_by_name.insert((*key, e.service_name.clone()), e.clone());
             }
         }
         let mut merged = HashMap::with_capacity(next.len());
-        for (tid, entries) in next {
+        for (key, entries) in next {
             let mut updated = Vec::with_capacity(entries.len());
             for entry in entries {
-                if let Some(old) = prev_by_name.get(&(tid, entry.service_name.clone())) {
+                if let Some(old) = prev_by_name.get(&(key, entry.service_name.clone())) {
                     if old.candidate_addrs == entry.candidate_addrs && old.compute == entry.compute
                     {
                         updated.push(old.clone());
@@ -122,7 +130,7 @@ impl RelayGatewayState {
                 }
                 updated.push(entry);
             }
-            merged.insert(tid, updated);
+            merged.insert(key, updated);
         }
         *guard = merged;
     }
@@ -156,17 +164,26 @@ impl RelayGatewayState {
     }
 
     pub async fn select_connectors(&self, tunnel_id: u64) -> Vec<Arc<ConnectorEntry>> {
-        self.select_authorized(tunnel_id, |entry| entry.compute.is_none())
-            .await
+        self.select_by_key(ConnectorKey::Tunnel(tunnel_id), |entry| {
+            entry.compute.is_none()
+        })
+        .await
     }
 
-    async fn select_authorized(
+    pub async fn select_compute_connectors(&self, compute_node_id: u64) -> Vec<Arc<ConnectorEntry>> {
+        self.select_by_key(ConnectorKey::Compute(compute_node_id), |entry| {
+            entry.compute.is_some()
+        })
+        .await
+    }
+
+    async fn select_by_key(
         &self,
-        tunnel_id: u64,
+        key: ConnectorKey,
         authorized: impl Fn(&ConnectorEntry) -> bool,
     ) -> Vec<Arc<ConnectorEntry>> {
         let guard = self.connectors.read().await;
-        let Some(list) = guard.get(&tunnel_id) else {
+        let Some(list) = guard.get(&key) else {
             return Vec::new();
         };
         let (mut healthy, mut fallback): (Vec<_>, Vec<_>) = list
@@ -273,6 +290,21 @@ pub async fn handle_request(
         return text_response(StatusCode::FORBIDDEN, "invalid relay auth");
     }
 
+    // Strip internal gateway auth secret before forwarding toward connector/compute.
+    req.headers_mut().remove(HEADER_OPENFLARE_RELAY_AUTH);
+    if req.headers().contains_key(compute::NODE_HEADER) || compute::has_call_headers(req.headers()) {
+        let Some(compute_node_id) = req
+            .headers()
+            .get(compute::NODE_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|s| s.parse::<u64>().ok())
+            .filter(|id| *id > 0)
+        else {
+            return compute::reject(StatusCode::BAD_REQUEST);
+        };
+        return forward_compute(&state, compute_node_id, req).await;
+    }
+
     let Some(tunnel_id) = req
         .headers()
         .get(HEADER_OPENFLARE_TUNNEL_ID)
@@ -282,15 +314,12 @@ pub async fn handle_request(
         return text_response(StatusCode::BAD_REQUEST, "missing or invalid tunnel id");
     };
 
-    // Strip internal gateway auth secret before forwarding toward connector.
-    req.headers_mut().remove(HEADER_OPENFLARE_RELAY_AUTH);
-    if compute::has_call_headers(req.headers()) {
-        return forward_compute(&state, tunnel_id, req).await;
-    }
-
     let candidates = state.select_connectors(tunnel_id).await;
     if candidates.is_empty() {
-        return text_response(StatusCode::SERVICE_UNAVAILABLE, "no active tunnel connectors");
+        return text_response(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "no active tunnel connectors",
+        );
     }
 
     let is_upgrade = req
@@ -316,7 +345,7 @@ pub async fn handle_request(
     for entry in candidates {
         let addrs = entry.preferred_addrs().await;
         for addr in addrs {
-            let _guard = StreamCounterGuard::new(&entry);
+            let _guard = StreamCounterGuard::new(entry.clone());
             match forward_single(addr, &parts, collected.clone()).await {
                 Ok(resp) => {
                     entry.healthy.store(true, Ordering::Release);
@@ -334,7 +363,7 @@ pub async fn handle_request(
 
 async fn forward_compute(
     state: &RelayGatewayState,
-    tunnel_id: u64,
+    compute_node_id: u64,
     request: Request<Incoming>,
 ) -> Response<RespBody> {
     if !compute::accepts(&request)
@@ -344,24 +373,43 @@ async fn forward_compute(
     {
         return compute::reject(StatusCode::BAD_REQUEST);
     }
-    let candidates = state
-        .select_authorized(tunnel_id, |entry| {
+    let connected = state.select_compute_connectors(compute_node_id).await;
+    if connected.is_empty() {
+        return compute::reject_with_relay_error(
+            StatusCode::BAD_GATEWAY,
+            compute::RELAY_ERR_UPSTREAM_CONNECT,
+        );
+    }
+    let candidates: Vec<_> = connected
+        .into_iter()
+        .filter(|entry| {
             entry
                 .compute
                 .as_ref()
-                .is_some_and(|verifier| verifier.authorize(request.headers()).is_some())
+                .is_some_and(|verifier| verifier.authorize_request(&request).is_some())
         })
-        .await;
+        .collect();
     if candidates.is_empty() {
         return compute::reject(StatusCode::FORBIDDEN);
     }
     if state.is_draining() {
-        return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
+        return compute::reject_with_relay_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            compute::RELAY_ERR_UPSTREAM_CONNECT,
+        );
     }
-    let Ok(permit) = state.compute_slots.clone().try_acquire_owned() else {
-        return compute::reject(StatusCode::SERVICE_UNAVAILABLE);
+    let slots = if compute::is_probe(&request) {
+        &state.compute_probes
+    } else {
+        &state.compute_slots
     };
-    let request = match compute::read_request(request).await {
+    let Ok(permit) = slots.clone().try_acquire_owned() else {
+        return compute::reject_with_relay_error(
+            StatusCode::SERVICE_UNAVAILABLE,
+            compute::RELAY_ERR_UPSTREAM_CONNECT,
+        );
+    };
+    let request = match compute::prepare_request(request) {
         Ok(request) => request,
         Err(status) => return compute::reject(status),
     };
@@ -374,9 +422,14 @@ async fn forward_compute(
                 if let Err(error) = stream.set_nodelay(true) {
                     tracing::debug!(%error, "could not configure compute attachment");
                 }
-                let _guard = StreamCounterGuard::new(entry);
-                return compute::forward_once(stream, request, compute::RELAY_TIMEOUT, permit)
-                    .await;
+                let guard = StreamCounterGuard::new(entry.clone());
+                return compute::forward_once(
+                    stream,
+                    request,
+                    compute::RELAY_TIMEOUT,
+                    (permit, guard),
+                )
+                .await;
             }
             Ok(Err(error)) => {
                 tracing::debug!(%error, %addr, "could not connect compute attachment")
@@ -384,7 +437,10 @@ async fn forward_compute(
             Err(_) => tracing::debug!(%addr, "compute attachment connect timed out"),
         }
     }
-    compute::reject(StatusCode::SERVICE_UNAVAILABLE)
+    compute::reject_with_relay_error(
+        StatusCode::BAD_GATEWAY,
+        compute::RELAY_ERR_UPSTREAM_CONNECT,
+    )
 }
 
 async fn forward_with_upgrade(
@@ -409,7 +465,10 @@ async fn forward_with_upgrade(
     }
 
     let Some((entry, stream)) = selected_stream else {
-        return text_response(StatusCode::BAD_GATEWAY, "no tunnel connector available for upgrade");
+        return text_response(
+            StatusCode::BAD_GATEWAY,
+            "no tunnel connector available for upgrade",
+        );
     };
 
     entry.active_streams.fetch_add(1, Ordering::Relaxed);
@@ -464,14 +523,17 @@ async fn forward_with_upgrade(
             }
             entry_clone.active_streams.fetch_sub(1, Ordering::Relaxed);
         });
-        let mut resp = Response::builder().status(status).body(empty_body()).unwrap();
+        let mut resp = Response::builder()
+            .status(status)
+            .body(empty_body())
+            .unwrap();
         *resp.headers_mut() = headers;
         return resp;
     }
 
     entry_clone.active_streams.fetch_sub(1, Ordering::Relaxed);
     let (parts, body) = upstream_resp.into_parts();
-    Response::from_parts(parts, body.boxed())
+    Response::from_parts(parts, body.map_err(Into::into).boxed())
 }
 
 async fn forward_single(
@@ -479,8 +541,8 @@ async fn forward_single(
     parts: &http::request::Parts,
     body_bytes: Bytes,
 ) -> anyhow::Result<Response<RespBody>> {
-    let stream = tokio::time::timeout(std::time::Duration::from_secs(3), TcpStream::connect(addr))
-        .await??;
+    let stream =
+        tokio::time::timeout(std::time::Duration::from_secs(3), TcpStream::connect(addr)).await??;
     let _ = stream.set_nodelay(true);
     let io = TokioIo::new(stream);
     let (mut sender, conn) = hyper::client::conn::http1::handshake(io).await?;
@@ -498,14 +560,24 @@ async fn forward_single(
     let req = builder.body(full_body(body_bytes.to_vec()))?;
     let resp = sender.send_request(req).await?;
     let (resp_parts, resp_body) = resp.into_parts();
-    Ok(Response::from_parts(resp_parts, resp_body.boxed()))
+    Ok(Response::from_parts(
+        resp_parts,
+        resp_body.map_err(Into::into).boxed(),
+    ))
 }
 
 fn copy_request_headers(src: &HeaderMap, dst: &mut HeaderMap) {
     for (name, val) in src {
         if matches!(
             name.as_str(),
-            "connection" | "keep-alive" | "proxy-authenticate" | "proxy-authorization" | "te" | "trailer" | "transfer-encoding" | "upgrade"
+            "connection"
+                | "keep-alive"
+                | "proxy-authenticate"
+                | "proxy-authorization"
+                | "te"
+                | "trailer"
+                | "transfer-encoding"
+                | "upgrade"
         ) {
             continue;
         }
@@ -515,18 +587,18 @@ fn copy_request_headers(src: &HeaderMap, dst: &mut HeaderMap) {
     }
 }
 
-struct StreamCounterGuard<'a> {
-    entry: &'a ConnectorEntry,
+struct StreamCounterGuard {
+    entry: Arc<ConnectorEntry>,
 }
 
-impl<'a> StreamCounterGuard<'a> {
-    fn new(entry: &'a ConnectorEntry) -> Self {
+impl StreamCounterGuard {
+    fn new(entry: Arc<ConnectorEntry>) -> Self {
         entry.active_streams.fetch_add(1, Ordering::Relaxed);
         Self { entry }
     }
 }
 
-impl Drop for StreamCounterGuard<'_> {
+impl Drop for StreamCounterGuard {
     fn drop(&mut self) {
         self.entry.active_streams.fetch_sub(1, Ordering::Relaxed);
     }
@@ -591,7 +663,7 @@ mod tests {
         ));
         let mut map = HashMap::new();
         map.insert(
-            42u64,
+            ConnectorKey::Tunnel(42u64),
             vec![
                 Arc::new(ConnectorEntry::new(
                     "conn-dead".into(),
@@ -617,15 +689,18 @@ mod tests {
                     let st = state.clone();
                     tokio::spawn(async move {
                         let io = TokioIo::new(stream);
-                        let _ = ServerBuilder::new(TokioExecutor::new())
-                            .serve_connection_with_upgrades(
-                                io,
-                                service_fn(move |req| {
-                                    let st = st.clone();
-                                    async move { Ok::<_, hyper::Error>(handle_request(st, req).await) }
-                                }),
-                            )
-                            .await;
+                        let _ =
+                            ServerBuilder::new(TokioExecutor::new())
+                                .serve_connection_with_upgrades(
+                                    io,
+                                    service_fn(move |req| {
+                                        let st = st.clone();
+                                        async move {
+                                            Ok::<_, hyper::Error>(handle_request(st, req).await)
+                                        }
+                                    }),
+                                )
+                                .await;
                     });
                 }
             }

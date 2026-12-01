@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package model
 
@@ -42,6 +42,8 @@ const (
 	ConfigKeyLoginSessionTTLHours             = "login_session_ttl_hours"             // 登录会话过期时间 (小时，0表示浏览器关闭后自动退出登录，-1表示永不过期)
 	ConfigKeyUpdateUpstreamRepository         = "update_upstream_repository"          // GitHub Actions Release 上游仓库
 	ConfigKeyStorageConfig                    = "storage_config"                      // 文件存储配置 (JSON)
+
+	ConfigKeyOFCPolicy = "ofc_policy"
 
 	// 隧道与中继配置
 	ConfigKeyRelayDiscoveryToken     = "relay_discovery_token"     //nolint:gosec // false positive: config key name. 中继节点自动发现注册令牌
@@ -97,6 +99,7 @@ const (
 	ConfigKeySWOfflineDomains = "sw_offline_domains" // 离线兜底生效域名列表（JSON 数组，空则仅总开关无效）
 
 	// 网络情报库与网络质量探测配置
+	ConfigKeyNetworkQualityEnabled    = "network_quality_enabled"      // 是否启用网络质量矩阵、情报数据集与 SmartDNS 延迟质量分析
 	ConfigKeyNetIntelDataDir          = "netintel_data_dir"            // 网络情报数据库本地存储目录
 	ConfigKeyNetIntelGeoIPSource      = "netintel_geoip_source"        // GeoIP/ASN 数据库下载源（fyralabs 或 sapics）
 	ConfigKeyNetIntelBGPToolsUA       = "netintel_bgptools_user_agent" // 请求 bgp.tools 公开数据接口的 User-Agent

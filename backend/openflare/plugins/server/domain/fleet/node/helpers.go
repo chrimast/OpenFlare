@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package node
 
@@ -211,6 +211,11 @@ func computeNodeStatusAt(node *model.OpenFlareNode, now time.Time) string {
 	return nodeStatusOnline
 }
 
+// StatusAt reports whether the node is registered, online, offline, or quarantined.
+func StatusAt(node *model.OpenFlareNode, now time.Time) string {
+	return computeNodeStatusAt(node, now)
+}
+
 func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
 	if node == nil {
 		return time.Time{}
@@ -224,51 +229,91 @@ func nodeViewLastSeenAt(node *model.OpenFlareNode) any {
 	return *node.LastSeenAt
 }
 
+func setOFCPeerListenPort(node *model.OpenFlareNode, port *uint16) error {
+	if port == nil {
+		return nil
+	}
+	if node.NodeType != nodeTypeEdgeNode || *port == 0 {
+		return newValidationError(errOFCPeerListenPort)
+	}
+	node.OFCPeerListenPort = *port
+	return nil
+}
+
+type routingSettings struct {
+	computeMode model.ComputeConnectionMode
+	relayPoolID uint
+	directURL   string
+	peerPort    uint16
+	peerIP      string
+	peerGroup   string
+}
+
+func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
+	settings := routingSettings{
+		computeMode: node.ComputeConnectionMode,
+		relayPoolID: node.ComputeRelayPoolID,
+		directURL:   node.ComputeDirectURL,
+	}
+	if node.NodeType == nodeTypeEdgeNode {
+		settings.peerPort = node.OFCPeerListenPort
+		settings.peerIP = strings.TrimSpace(node.IP)
+		settings.peerGroup = node.NetworkGroup
+	}
+	return settings
+}
+
 func buildNodeView(node *model.OpenFlareNode) *View {
 	if node == nil {
 		return nil
 	}
 	status := computeNodeStatus(node)
 	view := &View{
-		ID:                        node.ID,
-		NodeID:                    node.NodeID,
-		Name:                      node.Name,
-		IP:                        node.IP,
-		IPManualOverride:          node.IPManualOverride,
-		ASN:                       node.ASN,
-		ASNOrg:                    strings.TrimSpace(node.ASNOrg),
-		GeoName:                   strings.TrimSpace(node.GeoName),
-		GeoLatitude:               node.GeoLatitude,
-		GeoLongitude:              node.GeoLongitude,
-		GeoManualOverride:         node.GeoManualOverride,
-		GeoSource:                 strings.TrimSpace(node.GeoSource),
-		NetworkGroup:              strings.TrimSpace(node.NetworkGroup),
-		CapacityBandwidthMbps:     node.CapacityBandwidthMbps,
-		CapacityConnections:       node.CapacityConnections,
-		CapacityWeight:            normalizeNodeCapacityWeight(node.CapacityWeight),
-		Tags:                      []model.NodeTagSummary{},
-		AccessToken:               node.AccessToken,
-		UpdateChannel:             strings.TrimSpace(node.UpdateChannel),
-		UpdateTag:                 strings.TrimSpace(node.UpdateTag),
-		RestartOpenrestyRequested: node.RestartOpenrestyRequested,
-		Version:                   node.Version,
-		ExtVersion:                node.ExtVersion,
-		OpenrestyStatus:           normalizeOpenrestyStatus(node.OpenrestyStatus),
-		OpenrestyMessage:          strings.TrimSpace(node.OpenrestyMessage),
-		Status:                    status,
-		CurrentVersion:            node.CurrentVersion,
-		LastSeenAt:                nodeViewLastSeenAt(node),
-		LastHeartbeatAt:           node.LastSeenAt,
-		LastError:                 node.LastError,
-		CreatedAt:                 node.CreatedAt,
-		UpdatedAt:                 node.UpdatedAt,
-		AutoUpdateEnabled:         node.AutoUpdateEnabled,
-		EdgeUpdateSupported:       node.HasCapability(model.EdgeUpdateCapability),
-		UpdateRequested:           node.UpdateRequested,
-		NodeType:                  node.NodeType,
-		QuarantinedAt:             node.QuarantinedAt,
-		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
-		IsQuarantined:             node.IsQuarantined(),
+		ID:                         node.ID,
+		NodeID:                     node.NodeID,
+		Name:                       node.Name,
+		IP:                         node.IP,
+		IPManualOverride:           node.IPManualOverride,
+		ASN:                        node.ASN,
+		ASNOrg:                     strings.TrimSpace(node.ASNOrg),
+		GeoName:                    strings.TrimSpace(node.GeoName),
+		GeoLatitude:                node.GeoLatitude,
+		GeoLongitude:               node.GeoLongitude,
+		GeoManualOverride:          node.GeoManualOverride,
+		GeoSource:                  strings.TrimSpace(node.GeoSource),
+		NetworkGroup:               strings.TrimSpace(node.NetworkGroup),
+		CapacityBandwidthMbps:      node.CapacityBandwidthMbps,
+		CapacityConnections:        node.CapacityConnections,
+		CapacityWeight:             normalizeNodeCapacityWeight(node.CapacityWeight),
+		Tags:                       []model.NodeTagSummary{},
+		AccessToken:                node.AccessToken,
+		UpdateChannel:              strings.TrimSpace(node.UpdateChannel),
+		UpdateTag:                  strings.TrimSpace(node.UpdateTag),
+		RestartOpenrestyRequested:  node.RestartOpenrestyRequested,
+		Version:                    node.Version,
+		ExtVersion:                 node.ExtVersion,
+		OpenrestyStatus:            normalizeOpenrestyStatus(node.OpenrestyStatus),
+		OpenrestyMessage:           strings.TrimSpace(node.OpenrestyMessage),
+		Status:                     status,
+		CurrentVersion:             node.CurrentVersion,
+		LastSeenAt:                 nodeViewLastSeenAt(node),
+		LastHeartbeatAt:            node.LastSeenAt,
+		LastError:                  node.LastError,
+		CreatedAt:                  node.CreatedAt,
+		UpdatedAt:                  node.UpdatedAt,
+		AutoUpdateEnabled:          node.AutoUpdateEnabled,
+		EdgeUpdateSupported:        node.HasCapability(model.EdgeUpdateCapability),
+		UpdateRequested:            node.UpdateRequested,
+		NodeType:                   node.NodeType,
+		ComputeConnectionMode:      string(node.ComputeConnectionMode),
+		ComputeRelayPoolID:         node.ComputeRelayPoolID,
+		ComputeDirectURL:           node.ComputeDirectURL,
+		ComputeAdvertisedDirectURL: node.ComputeAdvertisedDirectURL,
+		ComputeInvokeSocket:        node.ComputeInvokeSocket,
+		HostFingerprint:            node.HostFingerprint,
+		QuarantinedAt:              node.QuarantinedAt,
+		QuarantineReason:           strings.TrimSpace(node.QuarantineReason),
+		IsQuarantined:              node.IsQuarantined(),
 	}
 	if capacity := node.CurrentComputeCapacity(time.Now()); capacity != nil {
 		view.ComputeCapacity = capacity
@@ -282,6 +327,9 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 	}
 	if view.NodeType == "" {
 		view.NodeType = nodeTypeEdgeNode
+	}
+	if node.NodeType == nodeTypeEdgeNode {
+		view.OFCPeerListenPort = node.OFCPeerListenPort
 	}
 	return view
 }

@@ -1,53 +1,38 @@
 pub(crate) mod archive;
-mod identity;
+pub(crate) mod fill;
+pub(crate) mod http_cache;
+mod route;
 
+use crate::mesh::{route::Path, Incoming, Mesh, Topology, DIRECTORY_LEASE};
 use anyhow::{ensure, Context, Result};
 use async_trait::async_trait;
-use base64::{engine::general_purpose::STANDARD, Engine};
 use bytes::Bytes;
-use identity::{Identity, SERVER_NAME};
 use lru::LruCache;
-use quinn::{Connection, Endpoint};
-use rustls::pki_types::CertificateDer;
+use quinn::Connection;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
-    net::{Ipv4Addr, Ipv6Addr, SocketAddr},
     num::NonZeroUsize,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, OnceLock},
     time::{Duration, Instant},
 };
 use tokio::{
     sync::{mpsc, Semaphore},
-    time::timeout,
+    time::{timeout, timeout_at},
 };
 
-const MAX_NEIGHBORS: usize = 4;
-const MAX_CERTIFICATE_BYTES: usize = 768;
 const MAX_PARTS: usize = 4;
-const MAX_REQUEST: usize = 4096;
+const MAX_REQUEST: usize = 8192;
 const PEER_BUDGET: Duration = Duration::from_millis(75);
 const MIN_FIRST_RESPONSE_BUDGET: Duration = Duration::from_millis(20);
 const FIRST_RESPONSE_MARGIN: Duration = Duration::from_millis(12);
+const THREE_HOP_ATTEMPT_BUDGET: Duration = Duration::from_millis(60);
+const BACKBONE_ATTEMPT_BUDGET: Duration = Duration::from_millis(70);
+const BACKBONE_MAX_RTT: Duration = Duration::from_millis(55);
 const SERVER_BUDGET: Duration = Duration::from_millis(300);
-const DIRECTORY_LEASE: Duration = Duration::from_secs(30);
-const CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
 const MISS_LIFETIME: Duration = Duration::from_secs(2);
 const HIT_LIFETIME: Duration = Duration::from_secs(30);
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-pub(crate) struct Neighbor {
-    node_id: String,
-    address: SocketAddr,
-    certificate: String,
-}
-
-#[derive(Serialize)]
-pub(crate) struct Advertisement {
-    port: u16,
-    certificate: String,
-}
+pub(crate) const ORIGIN_JOIN_BUDGET: Duration = Duration::from_millis(25);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -75,12 +60,44 @@ pub(crate) struct Part {
 struct Request {
     object: Object,
     parts: Vec<Part>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    join_origin: bool,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum SourcePriority {
+    Located,
+    Nearby,
+    Backbone,
+    Unlocated,
+}
+
+struct Candidate {
+    node: String,
+    connection: Connection,
+    key: PathKey,
+    route: Option<Path>,
+    owners: Option<String>,
+    source_priority: SourcePriority,
+    unknown: bool,
+    cost: Duration,
+    first_response_budget: Duration,
+    backbone: bool,
+}
+
+impl Candidate {
+    fn is_three_hop(&self) -> bool {
+        self.route.as_ref().is_some_and(Path::is_three_hop)
+    }
 }
 
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Message {
+    HttpCache(http_cache::Request),
+    Routed(route::Envelope),
     BatchRead(Request),
+    Fill(fill::FillRequest<Request>),
     Archive(archive::Request),
 }
 
@@ -102,7 +119,8 @@ impl Request {
                 && self
                     .parts
                     .iter()
-                    .all(|part| (1..=max_size as u32).contains(&part.length))
+                    .all(|part| (1..=max_size as u32).contains(&part.length)
+                        && part.position < u64::MAX)
                 && self
                     .parts
                     .windows(2)
@@ -115,34 +133,108 @@ impl Request {
 
 #[async_trait]
 pub(crate) trait Source: Send + Sync + 'static {
-    async fn read_local(&self, object: Object, parts: &[Part], output: mpsc::Sender<Option<Bytes>>);
+    async fn read_local(
+        &self,
+        object: Object,
+        parts: &[Part],
+        join_origin: bool,
+        output: mpsc::Sender<Option<Bytes>>,
+    );
+    async fn fill_missing(
+        &self,
+        object: Object,
+        parts: &[Part],
+        output: mpsc::Sender<Option<Bytes>>,
+    );
     fn receive_archive_offer(&self, archive: archive::Archive, connection: Connection);
     fn allow_archive_transfer(&self, archive: archive::Archive) -> bool;
     fn open_cached_archive(&self, archive: archive::Archive) -> Option<super::ArchiveReader>;
 }
 
-pub(crate) struct Regional {
-    node_id: String,
-    identity: Identity,
-    endpoint: Endpoint,
+pub(crate) type CachePeers = Arc<OnceLock<Arc<RegionalCache>>>;
+
+pub(crate) struct RegionalCache {
+    mesh: Arc<Mesh>,
     state: Mutex<State>,
-    requests: Arc<Semaphore>,
     archive_uploads: Arc<Semaphore>,
+    forwards: Semaphore,
+    origin_joins: Semaphore,
+    http_source: Option<&'static dyn http_cache::Source>,
+    http_exports: Semaphore,
 }
 
 struct State {
-    neighbors: Vec<Neighbor>,
-    connections: HashMap<String, PeerConnection>,
-    expires: Option<Instant>,
+    owners: Option<fill::Owners>,
+    backbone_sources: Vec<String>,
     epoch: u64,
-    hints: LruCache<(usize, Object, Part), Hint>,
+    hints: LruCache<(PathKey, Object, Part), Hint>,
+    reads: LruCache<PathKey, ReadQuality>,
 }
 
-struct PeerConnection {
-    connection: Connection,
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct PathKey {
+    first: usize,
+    downstream: Vec<String>,
+    fill: bool,
+}
+
+impl PathKey {
+    fn direct(first: usize) -> Self {
+        Self {
+            first,
+            downstream: Vec::new(),
+            fill: false,
+        }
+    }
+}
+
+#[derive(Default)]
+struct ReadQuality {
     first_response: Option<Duration>,
     first_byte: Option<Duration>,
+    tail: Option<TailTiming>,
     retry_after: Option<Instant>,
+}
+
+struct TailTiming {
+    per_block: Duration,
+    observed_at: Instant,
+}
+
+impl TailTiming {
+    fn current(&self, now: Instant) -> bool {
+        now.duration_since(self.observed_at) < HIT_LIFETIME
+    }
+}
+
+impl ReadQuality {
+    fn expected_read(&self, rtt: Duration, tail_bytes: u32, now: Instant) -> Duration {
+        let first = self.first_byte.unwrap_or(rtt);
+        let per_block = self
+            .tail
+            .as_ref()
+            .filter(|sample| sample.current(now))
+            .map_or(Duration::ZERO, |sample| sample.per_block);
+        let tail = per_block.saturating_mul(tail_bytes) / super::BLOCK_SIZE as u32;
+        first.saturating_add(tail)
+    }
+
+    fn observe_tail(&mut self, observation: &FetchObservation, now: Instant) {
+        if observation.tail_bytes == 0 {
+            return;
+        }
+        let Some((first, last)) = observation.first_byte.zip(observation.last_byte) else {
+            return;
+        };
+        let duration = last.saturating_sub(first);
+        let sample = duration.saturating_mul(super::BLOCK_SIZE as u32) / observation.tail_bytes;
+        let previous = self.tail.as_ref().filter(|sample| sample.current(now));
+        let per_block = previous.map_or(sample, |previous| previous.per_block * 3 / 4 + sample / 4);
+        self.tail = Some(TailTiming {
+            per_block,
+            observed_at: now,
+        });
+    }
 }
 
 fn first_response_budget(rtt: Duration, observed: Option<Duration>) -> Duration {
@@ -157,7 +249,21 @@ struct FetchObservation {
     hits: [bool; MAX_PARTS],
     first_response: Option<Duration>,
     first_byte: Option<Duration>,
+    last_byte: Option<Duration>,
+    tail_bytes: u32,
     complete: bool,
+}
+
+impl FetchObservation {
+    fn record_part(&mut self, index: usize, length: u32, elapsed: Duration) {
+        if self.first_byte.is_some() {
+            self.tail_bytes += length;
+            self.last_byte = Some(elapsed);
+        } else {
+            self.first_byte = Some(elapsed);
+        }
+        self.hits[index] = true;
+    }
 }
 
 struct Hint {
@@ -168,281 +274,85 @@ struct Hint {
 impl Default for State {
     fn default() -> Self {
         Self {
-            neighbors: Vec::new(),
-            connections: HashMap::new(),
-            expires: None,
+            owners: None,
+            backbone_sources: Vec::new(),
             epoch: 0,
             hints: LruCache::new(NonZeroUsize::new(1024).expect("positive OFC hint capacity")),
+            reads: LruCache::new(NonZeroUsize::new(32).expect("positive OFC route capacity")),
         }
     }
 }
 
-impl Regional {
-    pub(crate) fn bind(node_id: &str, port: u16) -> Result<Arc<Self>> {
-        let identity = Identity::new(node_id)?;
-        let endpoint = Endpoint::client(SocketAddr::from((Ipv6Addr::UNSPECIFIED, port)))
-            .or_else(|_| Endpoint::client(SocketAddr::from((Ipv4Addr::UNSPECIFIED, port))))?;
-        Ok(Arc::new(Self {
-            node_id: node_id.to_owned(),
-            identity,
-            endpoint,
+impl RegionalCache {
+    pub(crate) fn new(
+        mesh: Arc<Mesh>,
+        http_source: Option<&'static dyn http_cache::Source>,
+    ) -> Self {
+        Self {
+            mesh,
             state: Mutex::default(),
-            requests: Arc::new(Semaphore::new(16)),
             archive_uploads: Arc::new(Semaphore::new(1)),
-        }))
-    }
-
-    pub(crate) fn advertisement(&self) -> Option<Advertisement> {
-        Some(Advertisement {
-            port: self.endpoint.local_addr().ok()?.port(),
-            certificate: STANDARD.encode(self.identity.certificate.as_ref()),
-        })
-    }
-
-    pub(crate) fn directory_epoch(&self) -> u64 {
-        self.state
-            .lock()
-            .expect("OFC regional state lock poisoned")
-            .epoch
-    }
-
-    pub(crate) fn reconcile(&self, epoch: u64, neighbors: Vec<Neighbor>) -> Result<()> {
-        ensure!(neighbors.len() <= MAX_NEIGHBORS, "too many OFC neighbors");
-        for (index, neighbor) in neighbors.iter().enumerate() {
-            ensure!(
-                neighbor.node_id != self.node_id
-                    && neighbor.address.port() != 0
-                    && !neighbor.address.ip().is_unspecified()
-                    && !neighbor.address.ip().is_multicast()
-                    && neighbors[..index].iter().all(|previous| {
-                        previous.node_id != neighbor.node_id
-                            && previous.certificate != neighbor.certificate
-                    }),
-                "invalid OFC neighbor"
-            );
+            forwards: Semaphore::new(2),
+            origin_joins: Semaphore::new(4),
+            http_source,
+            http_exports: Semaphore::new(4),
         }
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
+    }
+
+    fn state_at(&self, epoch: u64) -> std::sync::MutexGuard<'_, State> {
+        let mut state = self.state.lock().expect("OFC cache peer lock poisoned");
         if state.epoch != epoch {
-            return Ok(());
-        }
-        if state.neighbors != neighbors {
-            let config = if neighbors.is_empty() {
-                None
-            } else {
-                let certificates = neighbors
-                    .iter()
-                    .map(Neighbor::certificate)
-                    .collect::<Result<Vec<_>>>()?;
-                Some(self.identity.server(certificates.into_iter())?)
+            *state = State {
+                epoch,
+                ..State::default()
             };
-            self.endpoint.set_server_config(config);
-            let previous = std::mem::replace(&mut state.neighbors, neighbors);
-            let State {
-                connections,
-                neighbors,
-                ..
-            } = &mut *state;
-            connections.retain(|id, peer| {
-                let retained = neighbors
-                    .iter()
-                    .find(|peer| &peer.node_id == id)
-                    .is_some_and(|peer| previous.contains(peer));
-                if !retained {
-                    peer.connection
-                        .close(0u32.into(), b"OFC membership changed");
-                }
-                retained
-            });
         }
-        state.expires = Some(Instant::now() + DIRECTORY_LEASE);
-        Ok(())
+        state
     }
 
-    pub(crate) fn revoke(&self) {
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        self.endpoint.set_server_config(None);
-        state.neighbors.clear();
-        state.expires = None;
-        state.epoch += 1;
-        for (_, peer) in state.connections.drain() {
-            peer.connection
-                .close(0u32.into(), b"OFC membership revoked");
-        }
-        state.hints.clear();
-    }
-
-    pub(crate) async fn run(self: Arc<Self>, source: Arc<dyn Source>) {
-        let dialing = self.dial_loop(source.clone());
-        let accepting = self.accept_loop(source);
-        tokio::join!(dialing, accepting);
-    }
-
-    async fn accept_loop(self: &Arc<Self>, source: Arc<dyn Source>) {
-        let handshakes = Arc::new(Semaphore::new(MAX_NEIGHBORS + 1));
-        while let Some(incoming) = self.endpoint.accept().await {
-            if !incoming.remote_address_validated() {
-                if let Err(error) = incoming.retry() {
-                    tracing::debug!(%error, "could not validate OFC address");
-                }
-                continue;
-            }
-            let Ok(permit) = handshakes.clone().try_acquire_owned() else {
-                incoming.refuse();
-                continue;
-            };
-            let regional = self.clone();
-            let source = source.clone();
-            tokio::spawn(async move {
-                if let Ok(Ok(connection)) = timeout(CONNECT_TIMEOUT, incoming).await {
-                    regional.establish(connection, None, source);
-                }
-                drop(permit);
-            });
-        }
-    }
-
-    async fn dial_loop(self: &Arc<Self>, source: Arc<dyn Source>) {
-        loop {
-            let pending = {
-                let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-                if !state.active() && !state.neighbors.is_empty() {
-                    self.endpoint.set_server_config(None);
-                    state.neighbors.clear();
-                    for (_, peer) in state.connections.drain() {
-                        peer.connection
-                            .close(0u32.into(), b"OFC membership expired");
-                    }
-                }
-                state
-                    .connections
-                    .retain(|_, peer| peer.connection.close_reason().is_none());
-                state
-                    .neighbors
-                    .iter()
-                    .filter(|peer| {
-                        self.node_id < peer.node_id
-                            && !state.connections.contains_key(&peer.node_id)
-                    })
-                    .cloned()
-                    .collect::<Vec<_>>()
-            };
-            futures_util::future::join_all(pending.into_iter().map(|peer| {
-                let source = source.clone();
-                async move {
-                    let result = async {
-                        let config = self.identity.client(peer.certificate()?)?;
-                        let handshake = self.endpoint.connect_with(config, peer.address, SERVER_NAME)?;
-                        let connection = timeout(CONNECT_TIMEOUT, handshake).await??;
-                        self.establish(connection, Some(&peer.node_id), source);
-                        Ok::<_, anyhow::Error>(())
-                    }.await;
-                    if let Err(error) = result {
-                        tracing::debug!(node_id = %peer.node_id, %error, "OFC peer connection failed");
-                    }
-                }
-            })).await;
-            tokio::time::sleep(Duration::from_secs(2)).await;
-        }
-    }
-
-    fn establish(
-        self: &Arc<Self>,
-        connection: Connection,
-        target: Option<&str>,
-        source: Arc<dyn Source>,
+    pub(crate) fn reconcile_directory(
+        &self,
+        epoch: u64,
+        owners: Option<fill::Owners>,
+        backbone_sources: Vec<String>,
     ) {
-        let certificate = connection
-            .peer_identity()
-            .and_then(|identity| identity.downcast::<Vec<CertificateDer<'static>>>().ok())
-            .and_then(|certificates| certificates.first().cloned());
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        let peer = certificate
-            .and_then(|certificate| {
-                let certificate = STANDARD.encode(certificate.as_ref());
-                state
-                    .neighbors
-                    .iter()
-                    .find(|peer| peer.certificate == certificate)
-            })
-            .filter(|peer| {
-                state.active()
-                    && match target {
-                        Some(target) => target == peer.node_id && self.node_id < peer.node_id,
-                        None => peer.node_id < self.node_id,
-                    }
-            });
-        let Some(peer) = peer else {
-            connection.close(0u32.into(), b"OFC peer not authorized");
-            return;
-        };
-        let id = peer.node_id.clone();
-        if state
-            .connections
-            .get(&id)
-            .is_some_and(|previous| previous.connection.close_reason().is_none())
-        {
-            connection.close(0u32.into(), b"OFC duplicate connection");
-            return;
-        }
-        tracing::debug!(node_id = %id, "OFC peer connected");
-        state.connections.insert(
-            id,
-            PeerConnection {
-                connection: connection.clone(),
-                first_byte: None,
-                first_response: None,
-                retry_after: None,
-            },
-        );
-        drop(state);
-        let regional = self.clone();
-        tokio::spawn(async move {
-            regional.serve(connection, source).await;
+        self.mesh.topology(|topology| {
+            if topology.epoch != epoch {
+                return;
+            }
+            let mut state = self.state_at(epoch);
+            if state.owners.as_ref().map(fill::Owners::revision)
+                != owners.as_ref().map(fill::Owners::revision)
+            {
+                tracing::debug!(
+                    enabled = owners.is_some(),
+                    "OFC fill owner directory updated"
+                );
+            }
+            state.owners = owners;
+            state.backbone_sources = backbone_sources;
         });
     }
 
-    async fn serve(self: Arc<Self>, connection: Connection, source: Arc<dyn Source>) {
-        while let Ok((send, receive)) = connection.accept_bi().await {
-            if !self
-                .state
-                .lock()
-                .expect("OFC regional state lock poisoned")
-                .active()
-            {
-                connection.close(0u32.into(), b"OFC membership expired");
-                break;
-            }
-            let Ok(permit) = self.requests.clone().try_acquire_owned() else {
-                drop((send, receive));
-                continue;
-            };
-            let source = source.clone();
-            let connection = connection.clone();
-            let archive_uploads = self.archive_uploads.clone();
-            tokio::spawn(async move {
-                let _permit = permit;
-                if let Err(error) =
-                    serve_request(source, connection, archive_uploads, send, receive).await
-                {
-                    tracing::debug!(%error, "OFC peer request failed");
-                }
-            });
-        }
-    }
-
     pub(crate) async fn offer_archive(&self, archive: archive::Archive) {
-        let connection = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            if !state.active() {
-                return;
-            }
-            state
-                .connections
-                .values()
-                .filter(|peer| peer.connection.close_reason().is_none())
-                .min_by_key(|peer| peer.first_byte.unwrap_or_else(|| peer.connection.rtt()))
-                .map(|peer| peer.connection.clone())
-        };
+        let connection = self
+            .mesh
+            .topology(|topology| {
+                let state = self.state_at(topology.epoch);
+                topology
+                    .peers()
+                    .map(|(_, peer)| peer)
+                    .filter(|peer| !peer.backbone)
+                    .min_by_key(|peer| {
+                        state
+                            .reads
+                            .peek(&PathKey::direct(peer.connection.stable_id()))
+                            .and_then(|quality| quality.first_byte)
+                            .unwrap_or_else(|| peer.connection.rtt())
+                    })
+                    .map(|peer| peer.connection.clone())
+            })
+            .flatten();
         if let Some(connection) = connection {
             archive::offer(&connection, archive).await;
         }
@@ -452,61 +362,61 @@ impl Regional {
         &self,
         object: Object,
         parts: &[Part],
+        required: usize,
         mut publish: impl FnMut(usize, Bytes) + Send,
     ) {
         let now = Instant::now();
-        let mut connections = {
-            let state = self.state.lock().expect("OFC regional state lock poisoned");
-            if !state.active() {
-                return;
-            }
-            state
-                .connections
-                .iter()
-                .filter(|(_, peer)| {
-                    peer.connection.close_reason().is_none()
-                        && peer.retry_after.is_none_or(|until| until <= now)
-                })
-                .filter_map(|(id, peer)| {
-                    let connection = &peer.connection;
-                    let hint = |part| {
-                        state
-                            .hints
-                            .peek(&(connection.stable_id(), object, part))
-                            .filter(|hint| hint.expires > now)
-                    };
-                    let useful = parts
-                        .iter()
-                        .filter(|part| hint(**part).is_none_or(|hint| hint.hit))
-                        .count();
-                    let known = parts
-                        .first()
-                        .is_some_and(|part| hint(*part).is_some_and(|hint| hint.hit));
-                    (useful != 0).then(|| {
-                        (
-                            id.clone(),
-                            connection.clone(),
-                            !known,
-                            peer.first_byte.unwrap_or_else(|| connection.rtt()),
-                            first_response_budget(connection.rtt(), peer.first_response),
-                        )
-                    })
-                })
-                .collect::<Vec<_>>()
+        let Some(mut connections) = self.mesh.topology(|topology| {
+            let state = self.state_at(topology.epoch);
+            let node = self.mesh.node_id();
+            let demand = &parts[..required.max(1).min(parts.len())];
+            let mut candidates = state.candidates(topology, node, object, demand, now);
+            candidates.extend(state.fill_candidate(topology, node, object, now));
+            candidates
+        }) else {
+            return;
         };
-        connections.sort_by_key(|(_, _, unknown, cost, _)| (*unknown, *cost));
+        connections.sort_by_key(|path| {
+            (
+                path.unknown,
+                path.owners.is_none(),
+                path.source_priority,
+                path.cost,
+                path.route.is_some(),
+            )
+        });
         let two_candidates = connections.len() > 1;
+        if let Some((first, rest)) = connections.split_first_mut() {
+            if first.unknown && !first.backbone && first.owners.is_none() {
+                if let Some(index) = rest.iter().position(|path| {
+                    path.backbone
+                        && (!path.unknown || path.source_priority == SourcePriority::Backbone)
+                }) {
+                    rest[..=index].rotate_right(1);
+                }
+            }
+        }
+        let has_backbone_fallback = connections.get(1).is_some_and(|path| path.backbone);
         let mut needed = parts.iter().copied().enumerate().collect::<Vec<_>>();
         let budget = Instant::now() + PEER_BUDGET;
-        for (attempt, (node, connection, _, _, first_response_budget)) in
-            connections.into_iter().take(2).enumerate()
-        {
-            let deadline = if attempt == 0 && two_candidates {
-                budget
-                    .saturating_duration_since(Instant::now())
-                    .min(PEER_BUDGET / 2)
+        let mut unresponsive = None;
+        for (attempt, path) in connections.into_iter().take(2).enumerate() {
+            if unresponsive == Some(path.key.first) {
+                continue;
+            }
+            let remaining = budget.saturating_duration_since(Instant::now());
+            let deadline = if path.owners.is_some() {
+                remaining.min(fill::FILL_ATTEMPT_BUDGET)
+            } else if path.backbone {
+                remaining.min(BACKBONE_ATTEMPT_BUDGET)
+            } else if path.is_three_hop() && path.source_priority == SourcePriority::Located {
+                remaining.min(THREE_HOP_ATTEMPT_BUDGET)
+            } else if attempt == 0 && has_backbone_fallback && path.unknown {
+                remaining.min(MIN_FIRST_RESPONSE_BUDGET)
+            } else if attempt == 0 && two_candidates {
+                remaining.min(PEER_BUDGET / 2)
             } else {
-                budget.saturating_duration_since(Instant::now())
+                remaining
             };
             if needed.is_empty() || deadline.is_zero() {
                 break;
@@ -514,31 +424,70 @@ impl Regional {
             let request = Request {
                 object,
                 parts: needed.iter().map(|(_, part)| *part).collect(),
+                join_origin: path.route.is_none()
+                    && path.owners.is_none()
+                    && !path.backbone
+                    && object.kind == Kind::Data,
+            };
+            let message = match path.route.as_ref() {
+                Some(path) => route::encode(&self.mesh, path, &request, deadline),
+                None => match path.owners.as_ref() {
+                    Some(owners) => serde_json::to_vec(&fill::FillRequest {
+                        fill: &request,
+                        owners: owners.clone(),
+                    }),
+                    None => serde_json::to_vec(&request),
+                }
+                .map_err(Into::into),
+            };
+            let message = match message {
+                Ok(message) => message,
+                Err(error) => {
+                    tracing::debug!(%error, "could not encode OFC request");
+                    continue;
+                }
             };
             let started = Instant::now();
             let mut observation = FetchObservation::default();
+            let mut first_response = None;
+            let first_response_budget = if request.join_origin {
+                path.first_response_budget
+                    .max(ORIGIN_JOIN_BUDGET + FIRST_RESPONSE_MARGIN)
+            } else if path.backbone {
+                path.first_response_budget.max(BACKBONE_ATTEMPT_BUDGET)
+            } else if path.is_three_hop() {
+                path.first_response_budget.max(THREE_HOP_ATTEMPT_BUDGET)
+            } else {
+                path.first_response_budget
+            };
             let result = timeout(
                 deadline,
                 read_request(
-                    &connection,
+                    &path.connection,
                     &request,
+                    &message,
                     first_response_budget,
-                    || observation.first_response = Some(started.elapsed()),
+                    || first_response = Some(started.elapsed()),
                     |position, bytes| {
-                        observation
-                            .first_byte
-                            .get_or_insert_with(|| started.elapsed());
-                        observation.hits[position] = true;
+                        observation.record_part(position, bytes.len() as u32, started.elapsed());
                         publish(needed[position].0, bytes);
                     },
                 ),
             )
             .await;
+            observation.first_response = first_response;
             if let Ok(Err(error)) = &result {
-                tracing::debug!(%error, "OFC peer read failed");
+                tracing::debug!(node = %path.node, owner_fill = path.owners.is_some(), %error, "OFC peer read failed");
             }
             observation.complete = matches!(result, Ok(Ok(())));
-            self.record(&node, &connection, &request, &observation);
+            if path.route.is_none()
+                && path.owners.is_none()
+                && observation.first_response.is_none()
+                && (!has_backbone_fallback || deadline >= first_response_budget)
+            {
+                unresponsive = Some(path.key.first);
+            }
+            self.record(&path, &request, &observation);
             let mut index = 0;
             needed.retain(|_| {
                 let missed = !observation.hits[index];
@@ -548,39 +497,41 @@ impl Regional {
         }
     }
 
-    fn record(
-        &self,
-        node: &str,
-        connection: &Connection,
-        request: &Request,
-        observation: &FetchObservation,
-    ) {
+    fn record(&self, path: &Candidate, request: &Request, observation: &FetchObservation) {
         let now = Instant::now();
-        let mut state = self.state.lock().expect("OFC regional state lock poisoned");
-        let Some(peer) = state
-            .connections
-            .get_mut(node)
-            .filter(|peer| peer.connection.stable_id() == connection.stable_id())
-        else {
-            return;
-        };
-        update_latency(&mut peer.first_response, observation.first_response);
-        update_latency(&mut peer.first_byte, observation.first_byte);
-        if !observation.complete && observation.first_byte.is_none() {
-            peer.retry_after = Some(now + Duration::from_millis(500));
-        }
-        for (part, hit) in request.parts.iter().zip(&observation.hits) {
-            if observation.complete || *hit {
-                let lifetime = if *hit { HIT_LIFETIME } else { MISS_LIFETIME };
-                state.hints.put(
-                    (connection.stable_id(), request.object, *part),
-                    Hint {
-                        hit: *hit,
-                        expires: now + lifetime,
-                    },
-                );
+        self.mesh.topology(|topology| {
+            if !topology
+                .connection(&path.node)
+                .is_some_and(|peer| peer.connection.stable_id() == path.key.first)
+            {
+                return;
             }
-        }
+            let mut state = self.state_at(topology.epoch);
+            let quality = state
+                .reads
+                .get_or_insert_mut(path.key.clone(), ReadQuality::default);
+            update_latency(&mut quality.first_response, observation.first_response);
+            update_latency(&mut quality.first_byte, observation.first_byte);
+            if request.object.kind == Kind::Data {
+                quality.observe_tail(observation, now);
+            }
+            if (!observation.complete || path.owners.is_some()) && observation.first_byte.is_none()
+            {
+                quality.retry_after = Some(now + Duration::from_millis(500));
+            }
+            for (part, hit) in request.parts.iter().zip(&observation.hits) {
+                if observation.complete || *hit {
+                    let lifetime = if *hit { HIT_LIFETIME } else { MISS_LIFETIME };
+                    state.hints.put(
+                        (path.key.clone(), request.object, *part),
+                        Hint {
+                            hit: *hit,
+                            expires: now + lifetime,
+                        },
+                    );
+                }
+            }
+        });
     }
 }
 
@@ -590,42 +541,263 @@ fn update_latency(latency: &mut Option<Duration>, sample: Option<Duration>) {
     }
 }
 
-impl Drop for Regional {
-    fn drop(&mut self) {
-        self.endpoint.close(0u32.into(), b"OFC endpoint closed");
-    }
-}
-
-impl Neighbor {
-    fn certificate(&self) -> Result<CertificateDer<'static>> {
-        ensure!(
-            self.certificate.len() <= MAX_CERTIFICATE_BYTES.div_ceil(3) * 4,
-            "oversized OFC certificate"
-        );
-        Ok(STANDARD.decode(&self.certificate)?.into())
-    }
-}
-
 impl State {
-    fn active(&self) -> bool {
-        self.expires.is_some_and(|until| Instant::now() < until)
+    fn candidates(
+        &self,
+        topology: &Topology,
+        origin: &str,
+        object: Object,
+        parts: &[Part],
+        now: Instant,
+    ) -> Vec<Candidate> {
+        let mut candidates = Vec::new();
+        let owner = self
+            .owners
+            .as_ref()
+            .and_then(|owners| owners.owner(object, now));
+        for (node, peer) in topology.peers() {
+            let first = peer.connection.stable_id();
+            let rtt = peer.connection.rtt();
+            let edge = topology.graph.edge(origin, node, &peer.connection_id);
+            let cost = edge.map_or(rtt, |edge| edge.cost().max(rtt));
+            let mut add = |key: PathKey,
+                           route: Option<Path>,
+                           rtt,
+                           backbone,
+                           quality: Option<&ReadQuality>| {
+                let hints = |part| {
+                    self.hints
+                        .peek(&(key.clone(), object, part))
+                        .filter(|hint| hint.expires > now)
+                };
+                if quality
+                    .and_then(|quality| quality.retry_after)
+                    .is_some_and(|until| until > now)
+                {
+                    return;
+                }
+                let mut expected = parts.iter().enumerate().filter_map(|(index, part)| {
+                    let hit = hints(*part).map(|hint| hint.hit);
+                    (hit != Some(false)).then_some((index, hit, part.length))
+                });
+                let Some((index, hit, _)) = expected.next() else {
+                    return;
+                };
+                let (available, tail_bytes) = expected
+                    .fold((1, 0u32), |(count, bytes), (_, _, length)| {
+                        (count + 1, bytes + length)
+                    });
+                let fallback = if available < parts.len() {
+                    MIN_FIRST_RESPONSE_BUDGET
+                } else {
+                    Duration::ZERO
+                };
+                let destination = route
+                    .as_ref()
+                    .and_then(|path| path.nodes.last())
+                    .unwrap_or(node);
+                let source_priority = if backbone || route.as_ref().is_some_and(Path::is_three_hop)
+                {
+                    if backbone
+                        && self
+                            .backbone_sources
+                            .binary_search_by(|id| id.as_str().cmp(destination))
+                            .is_ok()
+                    {
+                        SourcePriority::Backbone
+                    } else if owner == Some(destination.as_str()) {
+                        SourcePriority::Located
+                    } else {
+                        SourcePriority::Unlocated
+                    }
+                } else {
+                    SourcePriority::Nearby
+                };
+                candidates.push(Candidate {
+                    node: node.clone(),
+                    connection: peer.connection.clone(),
+                    key,
+                    route,
+                    owners: None,
+                    source_priority,
+                    unknown: index != 0 || hit != Some(true),
+                    cost: quality
+                        .map_or(rtt, |quality| quality.expected_read(rtt, tail_bytes, now))
+                        .saturating_add(fallback),
+                    first_response_budget: first_response_budget(
+                        rtt,
+                        quality.and_then(|quality| quality.first_response),
+                    ),
+                    backbone,
+                });
+            };
+            if !peer.backbone
+                || (object.kind == Kind::Data
+                    && cost < BACKBONE_MAX_RTT
+                    && edge.is_some_and(|edge| edge.backbone))
+            {
+                let key = PathKey::direct(first);
+                add(
+                    key.clone(),
+                    None,
+                    cost,
+                    peer.backbone,
+                    self.reads.peek(&key),
+                );
+            }
+            if !topology.graph.two_hop || object.kind != Kind::Data {
+                continue;
+            }
+            let Some(edge) = edge.filter(|edge| edge.backbone == peer.backbone) else {
+                continue;
+            };
+            for (target, downstream) in topology.graph.adjacent(node) {
+                if target == origin
+                    || !edge.can_route_with(downstream)
+                    || (edge.backbone && downstream.backbone)
+                {
+                    continue;
+                }
+                let cost = cost + downstream.cost();
+                let backbone = edge.backbone || downstream.backbone;
+                if cost
+                    >= if backbone {
+                        BACKBONE_MAX_RTT
+                    } else {
+                        PEER_BUDGET / 2
+                    }
+                {
+                    continue;
+                }
+                let key = PathKey {
+                    first,
+                    downstream: vec![downstream.connection_id.clone()],
+                    fill: false,
+                };
+                let path = Path::new(
+                    origin,
+                    node,
+                    target,
+                    &edge.connection_id,
+                    &downstream.connection_id,
+                );
+                add(
+                    key.clone(),
+                    Some(path),
+                    cost,
+                    backbone,
+                    self.reads.peek(&key),
+                );
+            }
+            for path in topology
+                .graph
+                .extended
+                .iter()
+                .filter(|path| path.links[0] == peer.connection_id)
+            {
+                let Ok(edges) = topology.graph.authorized_path(path) else {
+                    continue;
+                };
+                let estimate = cost + edges[1].cost() + edges[2].cost();
+                let backbone = edges.iter().any(|edge| edge.backbone);
+                if estimate
+                    >= if backbone {
+                        BACKBONE_MAX_RTT
+                    } else {
+                        PEER_BUDGET / 2
+                    }
+                {
+                    continue;
+                }
+                let key = PathKey {
+                    first,
+                    downstream: path.links[1..].to_vec(),
+                    fill: false,
+                };
+                add(
+                    key.clone(),
+                    Some(path.clone()),
+                    estimate,
+                    backbone,
+                    self.reads.peek(&key),
+                );
+            }
+        }
+        candidates
     }
 }
 
-async fn serve_request(
-    source: Arc<dyn Source>,
-    connection: Connection,
-    archive_uploads: Arc<Semaphore>,
-    send: quinn::SendStream,
-    mut receive: quinn::RecvStream,
-) -> Result<()> {
-    let message = timeout(SERVER_BUDGET, receive.read_to_end(MAX_REQUEST)).await??;
-    match serde_json::from_slice(&message)? {
-        Message::BatchRead(request) => {
-            timeout(SERVER_BUDGET, serve_batch(source, send, request)).await?
-        }
-        Message::Archive(request) => {
-            archive::serve(request, source, connection, send, archive_uploads).await
+impl RegionalCache {
+    pub(crate) async fn serve(&self, source: Arc<dyn Source>, incoming: Incoming) -> Result<()> {
+        let Incoming {
+            peer,
+            connection,
+            send,
+            mut receive,
+            prefix,
+            deadline,
+        } = incoming;
+        let mut message = timeout_at(deadline, receive.read_to_end(MAX_REQUEST - 1)).await??;
+        message.insert(0, prefix);
+        let backbone = self.mesh.session_backbone(&peer, &connection)?;
+        match serde_json::from_slice(&message)? {
+            Message::HttpCache(request) => {
+                ensure!(!backbone, "OFC HTTP cache is scoped to its network group");
+                let permit = self.http_exports.try_acquire().ok();
+                let source = permit.as_ref().and(self.http_source);
+                http_cache::serve(request, source, send).await
+            }
+            Message::Routed(envelope) => {
+                self.serve_route(&peer, &connection, source, send, &message, envelope)
+                    .await
+            }
+            Message::BatchRead(mut request) => {
+                ensure!(
+                    !backbone || (request.object.kind == Kind::Data && !request.join_origin),
+                    "OFC backbone only serves cached body blocks"
+                );
+                let joining = request
+                    .join_origin
+                    .then(|| self.origin_joins.try_acquire().ok())
+                    .flatten();
+                request.join_origin = joining.is_some();
+                timeout(SERVER_BUDGET, serve_batch(source, send, request, false)).await?
+            }
+            Message::Fill(fill) => {
+                ensure!(!backbone, "OFC backbone cannot fill origin blocks");
+                let authorized = self
+                    .mesh
+                    .topology(|topology| {
+                        topology.connection(&peer).is_some_and(|known| {
+                            known.connection.stable_id() == connection.stable_id()
+                        }) && self
+                            .state_at(topology.epoch)
+                            .owners
+                            .as_ref()
+                            .is_some_and(|owners| owners.authorizes(self.mesh.node_id(), &fill))
+                    })
+                    .unwrap_or_default();
+                ensure!(
+                    authorized && !fill.fill.join_origin,
+                    "OFC fill owner authorization does not match"
+                );
+                timeout(
+                    fill::FILL_SERVER_BUDGET,
+                    serve_batch(source, send, fill.fill, true),
+                )
+                .await?
+            }
+            Message::Archive(request) => {
+                ensure!(!backbone, "OFC backbone cannot transfer archives");
+                archive::serve(
+                    request,
+                    source,
+                    connection,
+                    send,
+                    self.archive_uploads.clone(),
+                )
+                .await
+            }
         }
     }
 }
@@ -634,80 +806,145 @@ async fn serve_batch(
     source: Arc<dyn Source>,
     mut send: quinn::SendStream,
     request: Request,
+    fill: bool,
 ) -> Result<()> {
     request.validate()?;
     let (output, mut blocks) = mpsc::channel(1);
+    let canceled = send.stopped();
     let read = async {
-        source
-            .read_local(request.object, &request.parts, output)
-            .await;
+        if fill {
+            source
+                .fill_missing(request.object, &request.parts, output)
+                .await;
+        } else {
+            source
+                .read_local(request.object, &request.parts, request.join_origin, output)
+                .await;
+        }
         Ok(())
     };
     let transmit = async {
         for part in &request.parts {
-            match blocks
+            let bytes = blocks
                 .recv()
                 .await
                 .flatten()
-                .filter(|data| data.len() == part.length as usize)
-            {
-                Some(data) => {
-                    send.write_all(&[1]).await?;
-                    send.write_chunk(data).await?;
-                }
-                None => send.write_all(&[0]).await?,
-            }
+                .filter(|data| data.len() == part.length as usize);
+            write_part(&mut send, bytes).await?;
         }
         send.finish()?;
         Ok::<_, anyhow::Error>(())
     };
-    tokio::try_join!(read, transmit)?;
+    tokio::select! {
+        result = async { tokio::try_join!(read, transmit) } => { result?; }
+        _ = canceled => (),
+    }
     Ok(())
 }
 
 async fn read_request(
     connection: &Connection,
     request: &Request,
+    message: &[u8],
     first_response_budget: Duration,
     first_response: impl FnOnce(),
     mut publish: impl FnMut(usize, Bytes),
 ) -> Result<()> {
     request.validate()?;
     let (mut receive, first_marker) = timeout(first_response_budget, async {
-        let (mut send, mut receive) = connection.open_bi().await?;
-        send.write_all(&serde_json::to_vec(request)?).await?;
-        send.finish()?;
-        let mut marker = [0];
-        receive.read_exact(&mut marker).await?;
+        let mut receive = open_request(connection, message).await?;
+        let marker = read_marker(&mut receive).await?;
         Ok::<_, anyhow::Error>((receive, marker))
     })
     .await
     .context("OFC peer did not start a response within its budget")??;
-    ensure!(first_marker[0] <= 1, "invalid OFC response");
     first_response();
     for (index, part) in request.parts.iter().enumerate() {
         let marker = if index == 0 {
             first_marker
         } else {
-            let mut marker = [0];
-            receive.read_exact(&mut marker).await?;
-            marker
+            read_marker(&mut receive).await?
         };
-        match marker[0] {
-            0 => (),
-            1 => {
-                let mut data = vec![0; part.length as usize];
-                receive.read_exact(&mut data).await?;
-                let digest: [u8; 32] = Sha256::digest(&data).into();
-                ensure!(digest == part.digest, "OFC peer digest mismatch");
-                publish(index, Bytes::from(data));
-            }
-            _ => anyhow::bail!("invalid OFC response"),
+        if let Some(data) = read_part(&mut receive, part, marker).await? {
+            publish(index, data);
         }
     }
+    check_end(&mut receive).await
+}
+
+async fn open_request(connection: &Connection, message: &[u8]) -> Result<quinn::RecvStream> {
+    let (mut send, receive) = connection.open_bi().await?;
+    send.write_all(message).await?;
+    send.finish()?;
+    Ok(receive)
+}
+
+async fn read_marker(receive: &mut quinn::RecvStream) -> Result<bool> {
+    let mut marker = [0];
+    receive.read_exact(&mut marker).await?;
+    ensure!(marker[0] <= 1, "invalid OFC response");
+    Ok(marker[0] == 1)
+}
+
+async fn read_part(
+    receive: &mut quinn::RecvStream,
+    part: &Part,
+    present: bool,
+) -> Result<Option<Bytes>> {
+    if !present {
+        return Ok(None);
+    }
+    let mut data = vec![0; part.length as usize];
+    receive.read_exact(&mut data).await?;
+    let digest: [u8; 32] = Sha256::digest(&data).into();
+    ensure!(digest == part.digest, "OFC peer digest mismatch");
+    Ok(Some(Bytes::from(data)))
+}
+
+async fn write_part(send: &mut quinn::SendStream, bytes: Option<Bytes>) -> Result<()> {
+    send.write_all(&[u8::from(bytes.is_some())]).await?;
+    if let Some(bytes) = bytes {
+        send.write_chunk(bytes).await?;
+    }
+    Ok(())
+}
+
+async fn check_end(receive: &mut quinn::RecvStream) -> Result<()> {
     ensure!(
         receive.read(&mut [0]).await?.is_none(),
         "OFC peer response has trailing data"
     );
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn prefers_a_faster_first_block_for_small_reads_and_throughput_for_batches() {
+        let now = Instant::now();
+        let block = super::super::BLOCK_SIZE as u32;
+        let measured = |first_ms, second_ms| {
+            let mut observation = FetchObservation::default();
+            observation.record_part(0, block, Duration::from_millis(first_ms));
+            observation.record_part(1, block, Duration::from_millis(second_ms));
+            let mut quality = ReadQuality {
+                first_byte: observation.first_byte,
+                ..Default::default()
+            };
+            quality.observe_tail(&observation, now);
+            quality
+        };
+        let low_latency = measured(4, 22);
+        let high_throughput = measured(9, 11);
+        let cost =
+            |path: &ReadQuality, tail, instant| path.expected_read(Duration::ZERO, tail, instant);
+        assert!(cost(&low_latency, 0, now) < cost(&high_throughput, 0, now));
+        assert!(cost(&high_throughput, 3 * block, now) < cost(&low_latency, 3 * block, now));
+        let expired = now + HIT_LIFETIME;
+        assert!(
+            cost(&low_latency, 3 * block, expired) < cost(&high_throughput, 3 * block, expired)
+        );
+    }
 }

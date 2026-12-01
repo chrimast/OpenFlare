@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package netquality
 
@@ -168,6 +168,9 @@ type probeScheduleCandidate struct {
 func RunAutoProbe(ctx context.Context) (*AutoProbeSummary, error) {
 	if !repository.Available(ctx) {
 		return nil, fmt.Errorf("database not initialized")
+	}
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		return &AutoProbeSummary{Enabled: false}, nil
 	}
 	cfg, cfgErr := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelAutoProbeEnabled)
 	if cfgErr == nil && strings.EqualFold(strings.TrimSpace(cfg.Value), "false") {
@@ -488,7 +491,7 @@ func buildAutoProbeDispatch(probeID string, target *model.OpenFlareProbeTarget) 
 		intervalMs := autoProbePingIntervalMs
 		return protocol.NetProbeTaskDispatch{
 			ProbeID: probeID,
-			Kind:    "ping_batch",
+			Kind:    probeKindPingBatch,
 			Ping: &protocol.PingBatchRequest{
 				Protocol:   proto,
 				Target:     target.IP,
@@ -506,7 +509,7 @@ func buildAutoProbeDispatch(probeID string, target *model.OpenFlareProbeTarget) 
 	}
 	return protocol.NetProbeTaskDispatch{
 		ProbeID: probeID,
-		Kind:    "traceroute",
+		Kind:    probeKindTraceroute,
 		Traceroute: &protocol.TracerouteRequest{
 			Target:       target.IP,
 			Protocol:     traceProto,

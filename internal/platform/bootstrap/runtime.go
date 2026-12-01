@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package bootstrap
 
@@ -52,7 +52,9 @@ func initAPISubsystems(ctx context.Context) {
 	lifecycle.OnBeginShutdown(websocket.StopRuntimeLogStreams)
 	lifecycle.OnShutdown("live edge snapshot", config_version.StartRefreshLoop(ctx))
 	logwriter.Init(ctx)
-	netquality.StartPassiveCollector(ctx)
+	if repository.IsNetworkQualityEnabled(ctx) {
+		netquality.StartPassiveCollector(ctx)
+	}
 	smartdns.StartSnapshotLoop(ctx)
 	smartdns.StartEmbeddedRunner(ctx)
 	admin_status.RegisterBatchWriterStatsProvider(logwriter.WriterStats)

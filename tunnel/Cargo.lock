@@ -1399,8 +1399,24 @@ name = "openflare-compute-call"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bytes",
  "http 1.5.0",
+ "http-body",
+ "http-body-util",
  "ring",
+ "tokio",
+]
+
+[[package]]
+name = "openflare-rathole-client"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "rathole",
+ "serde",
+ "tokio",
+ "toml 0.8.23",
+ "tracing",
 ]
 
 [[package]]
@@ -1454,6 +1470,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "tokio-tungstenite 0.24.0",
+ "tokio-util",
  "tracing",
  "url",
  "uuid",
@@ -1471,9 +1488,9 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "openflare-rathole-client",
  "openflare-relay",
  "openflare-tunnel-common",
- "rathole",
  "reqwest",
  "ring",
  "rustls 0.23.46",
@@ -2597,6 +2614,7 @@ dependencies = [
  "bytes",
  "futures-core",
  "futures-sink",
+ "futures-util",
  "libc",
  "pin-project-lite",
  "tokio",

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package nettools
 
@@ -230,13 +230,13 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 		if n.IsQuarantined() {
 			continue
 		}
-		if n.NodeType != "" && n.NodeType != "edge_node" {
+		if n.NodeType != "" && n.NodeType != edgeNodeType {
 			continue
 		}
 		if len(cleanIDs) == 0 && n.Status != "online" && (n.LastSeenAt == nil || now.Sub(*n.LastSeenAt) > onlineNodeWindow) {
 			continue
 		}
-		if n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
+		if repository.IsNetworkQualityEnabled(ctx) && n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
 			netintel.EnrichNodeASN(&n)
 		}
 		selected = append(selected, n)

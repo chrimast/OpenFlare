@@ -3,9 +3,11 @@ use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use tracing_subscriber::{filter::dynamic_filter_fn, prelude::*};
 
+mod compute;
 mod config;
 mod control;
 mod geoip;
+mod mesh;
 mod ofc;
 mod pages;
 mod policy;
@@ -43,17 +45,6 @@ enum Command {
         #[arg(long, default_value_t = 300)]
         idle_timeout_secs: u64,
     },
-    /// Reconcile deployments on a private compute node without starting the proxy.
-    ComputeAgent {
-        #[arg(long)]
-        server_url: String,
-        #[arg(long)]
-        token_file: PathBuf,
-        #[arg(long)]
-        state_dir: PathBuf,
-        #[arg(long)]
-        compute_control_socket: PathBuf,
-    },
     Run {
         #[arg(long)]
         upgrade: bool,
@@ -70,12 +61,18 @@ enum Command {
         http_listen: String,
         #[arg(long)]
         tls_listen: Option<String>,
+        /// Initial Edge mesh UDP port before the controller sends the node policy.
+        #[arg(long, default_value_t = 19943)]
+        ofc_peer_port: u16,
         /// Local compute executor control socket. Unset on proxy-only nodes.
         #[arg(long)]
         compute_control_socket: Option<PathBuf>,
         /// Local compute executor invocation socket for compute site traffic.
-        #[arg(long, requires = "compute_control_socket")]
+        #[arg(long)]
         compute_invoke_socket: Option<PathBuf>,
+        /// Optional host fingerprint override matching a local Compute daemon on this machine.
+        #[arg(long)]
+        host_fingerprint: Option<String>,
     },
 }
 
@@ -127,11 +124,6 @@ fn main() -> Result<()> {
             println!("{}", control::update::VERSION);
             Ok(())
         }
-        Command::ComputeAgent { server_url, token_file, state_dir, compute_control_socket } => {
-            #[cfg(target_os = "linux")]
-            harden_process();
-            control::compute_agent::run(server_url, token_file, state_dir, compute_control_socket)
-        }
         Command::AttackRuleCatalog => {
             println!(
                 "{}",
@@ -147,8 +139,10 @@ fn main() -> Result<()> {
             state_dir,
             http_listen,
             tls_listen,
+            ofc_peer_port,
             compute_control_socket,
             compute_invoke_socket,
+            host_fingerprint,
         } => {
             #[cfg(target_os = "linux")]
             harden_process();
@@ -171,6 +165,8 @@ fn main() -> Result<()> {
                 listeners.clone(),
             )?
             .with_key_ring(keys.clone())
+            .with_initial_ofc_port(ofc_peer_port)
+            .with_host_fingerprint(host_fingerprint)
             .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(

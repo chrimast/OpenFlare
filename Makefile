@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-relay build-flared build-dns test-tunnel test-dns build-all
+.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-compute package-compute build-relay build-flared build-dns test-tunnel test-dns build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -63,6 +63,14 @@ build-agent:
 		-o ../bin/openflare-agent \
 		cmd/agent/main.go
 
+build-compute:
+	OPENFLARE_COMPUTE_VERSION="$(patsubst compute-v%,%,$(VERSION))" CARGO_PROFILE_RELEASE_STRIP=symbols \
+		cargo build --manifest-path compute/Cargo.toml --release --locked
+	install -D -m 0755 "$${CARGO_TARGET_DIR:-compute/target}/release/openflare-compute" bin/openflare-compute
+
+package-compute: build-compute
+	bash scripts/package-openflare-compute.sh "$(VERSION)"
+
 build-relay:
 	@echo "==> Building relay version=$(VERSION)..."
 	cd backend && go build \
@@ -85,7 +93,7 @@ build-dns:
 test-dns:
 	cargo test --manifest-path dns/Cargo.toml --locked
 
-build-all: build-backend build-edge build-relay build-flared build-dns
+build-all: build-backend build-edge build-compute build-relay build-flared build-dns
 
 build-frontend:
 	@echo "==> Building frontend version=$(VERSION) build_date=$(BUILD_DATE)..."

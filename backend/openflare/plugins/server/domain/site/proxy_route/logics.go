@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package proxy_route
 
@@ -395,9 +395,13 @@ func buildProxyRouteView(ctx context.Context, route *model.ProxyRoute) (*View, e
 }
 
 func proxyRouteViewWithDomains(route *model.ProxyRoute, domains []model.ZoneDomain) (*View, error) {
-	upstreams, err := decodeStoredUpstreams(route.Upstreams, route.OriginURL)
-	if err != nil {
-		return nil, err
+	upstreams := []string{}
+	if route.UpstreamType != edgeconfig.UpstreamTypeCompute {
+		var err error
+		upstreams, err = decodeStoredUpstreams(route.Upstreams, route.OriginURL)
+		if err != nil {
+			return nil, err
+		}
 	}
 	cacheRules, err := decodeStoredCacheRules(route.CacheRules)
 	if err != nil {

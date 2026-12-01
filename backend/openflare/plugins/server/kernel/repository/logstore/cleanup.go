@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package logstore
 
@@ -137,6 +137,11 @@ func CleanupExpired(ctx context.Context) (*CleanupSummary, error) {
 	}
 	if err := cleanupTable("dns_metric_snapshots", func() (int64, error) {
 		return s.Observability.DeleteDNSMetricSnapshotsBefore(ctx, metricCutoff)
+	}, summary); err != nil {
+		return nil, err
+	}
+	if err := cleanupTable("compute_metric_snapshots", func() (int64, error) {
+		return s.Observability.DeleteComputeMetricSnapshotsBefore(ctx, metricCutoff)
 	}, summary); err != nil {
 		return nil, err
 	}

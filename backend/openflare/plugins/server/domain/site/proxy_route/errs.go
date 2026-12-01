@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package proxy_route
 
@@ -58,7 +58,6 @@ const (
 	errProxyRouteHeaderNewline       = "custom headers cannot contain newlines"
 	errProxyRouteTunnelIDReq         = "tunnel_id is required for tunnel upstream"
 	errProxyRouteTunnelMissing       = "tunnel does not exist"
-	errProxyRouteComputeTunnel       = "computeTunnelOnly"
 	errProxyRouteTunnelOptions       = "tunnel_options_json must be a valid JSON object"
 	errProxyRouteTunnelAddrReq       = "tunnel_target_addr is required for tunnel upstream"
 	errProxyRouteTunnelProtocol      = "tunnel_target_protocol must be http or https"

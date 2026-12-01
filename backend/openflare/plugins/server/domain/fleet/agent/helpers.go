@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package agent
 
@@ -148,7 +148,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ContractVersion = payload.ContractVersion
 	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
-	applyOFCPeer(ctx, node, payload.OFCPeer)
+	applyOFCPeerAndCapabilities(ctx, node, payload.OFCPeer)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
 	if payload.EdgeHealth != nil {
@@ -158,12 +158,35 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)
 	now := time.Now()
 	node.LastSeenAt = &now
+	applyComputeHostOnboarding(node, payload, preserveName)
 	applyComputeCapacity(ctx, node, payload)
 	node.LastError = truncateForDatabase(payload.LastError, maxDatabaseTextLength)
 	if !node.GeoManualOverride {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	netintel.EnrichNodeASN(node)
+	if repository.IsNetworkQualityEnabled(ctx) {
+		netintel.EnrichNodeASN(node)
+	}
+}
+
+func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode, peer *protocol.OFCPeerAdvertisement) {
+	applyOFCPeer(ctx, node, peer)
+	hasPeer := node.OFCPeerPort != 0 && peer != nil
+	updateNodeCapability(ctx, node, ofcProbeCapability, hasPeer && peer.ProbeSupported)
+	updateNodeCapability(ctx, node, ofcTopologyCapability, hasPeer && peer.TopologySupported)
+	updateNodeCapability(ctx, node, ofcTopologyGraphCapability, hasPeer && peer.TopologyGraphSupported)
+	updateNodeCapability(ctx, node, ofcThreeHopRevision, hasPeer && peer.ThreeHopSupported)
+	updateNodeCapability(ctx, node, ofcBackboneCapability, hasPeer && peer.BackboneSupported)
+	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
+}
+
+func applyComputeHostOnboarding(node *model.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
+	if fp := strings.TrimSpace(payload.HostFingerprint); fp != "" {
+		node.HostFingerprint = fp
+	}
+	if sock := strings.TrimSpace(payload.ComputeInvokeSocket); sock != "" || preserveName {
+		node.ComputeInvokeSocket = sock
+	}
 }
 
 func truncateForDatabase(value string, maxVal int) string {
@@ -278,8 +301,16 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("engine", previous.Engine, current.Engine)
 	appendIfChanged("contract_version", previous.ContractVersion, current.ContractVersion)
 	appendIfChanged("capabilities_json", previous.CapabilitiesJSON, current.CapabilitiesJSON)
+	appendIfChanged("host_fingerprint", previous.HostFingerprint, current.HostFingerprint)
+	appendIfChanged("compute_invoke_socket", previous.ComputeInvokeSocket, current.ComputeInvokeSocket)
+	appendIfChanged("compute_direct_listen", previous.ComputeDirectListen, current.ComputeDirectListen)
+	appendIfChanged("compute_advertised_direct_url", previous.ComputeAdvertisedDirectURL, current.ComputeAdvertisedDirectURL)
 	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
 	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
+	appendIfChanged("ofc_peer_links_json", previous.OFCPeerLinksJSON, current.OFCPeerLinksJSON)
+	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {
+		changes["ofc_peer_links_at"] = current.OFCPeerLinksAt
+	}
 	appendIfChanged("openresty_status", previous.OpenrestyStatus, current.OpenrestyStatus)
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package logwriter queues OpenFlare ClickHouse writes and flushes them through
 // internal/infra/persistence/batchwriter with per-table writer instances.
@@ -40,11 +40,12 @@ const (
 var (
 	initOnce sync.Once
 
-	metricSnapshotWriter       *batchwriter.Writer[analyticsmodel.NodeMetricSnapshot]
-	pingRecordWriter           *batchwriter.Writer[analyticsmodel.NodePingRecord]
-	networkQualitySampleWriter *batchwriter.Writer[analyticsmodel.NetworkQualitySample]
-	dnsMetricSnapshotWriter    *batchwriter.Writer[analyticsmodel.DNSMetricSnapshot]
-	nodeAccessLogWriter        *batchwriter.Writer[analyticsmodel.NodeAccessLog]
+	metricSnapshotWriter        *batchwriter.Writer[analyticsmodel.NodeMetricSnapshot]
+	pingRecordWriter            *batchwriter.Writer[analyticsmodel.NodePingRecord]
+	networkQualitySampleWriter  *batchwriter.Writer[analyticsmodel.NetworkQualitySample]
+	computeMetricSnapshotWriter *batchwriter.Writer[analyticsmodel.ComputeMetricSnapshot]
+	dnsMetricSnapshotWriter     *batchwriter.Writer[analyticsmodel.DNSMetricSnapshot]
+	nodeAccessLogWriter         *batchwriter.Writer[analyticsmodel.NodeAccessLog]
 
 	metricSnapshotDedup *dedupSet
 )
@@ -88,12 +89,21 @@ func Init(ctx context.Context) {
 			nil,
 			nil,
 		)
+		computeMetricSnapshotWriter = mustNewObservabilityWriter(
+			"compute_metric_snapshots",
+			newActiveStoreFlusher(func(s *logstore.Store, ctx context.Context, rows []analyticsmodel.ComputeMetricSnapshot) error {
+				return s.Observability.BatchInsertComputeMetricSnapshots(ctx, rows)
+			}),
+			nil,
+			nil,
+		)
 		nodeAccessLogWriter = mustNewNodeAccessLogWriter()
 
 		metricSnapshotWriter.Start(ctx)
 		pingRecordWriter.Start(ctx)
 		networkQualitySampleWriter.Start(ctx)
 		dnsMetricSnapshotWriter.Start(ctx)
+		computeMetricSnapshotWriter.Start(ctx)
 		nodeAccessLogWriter.Start(ctx)
 
 		wireModelInsertHooks()
@@ -112,6 +122,7 @@ func Stop(ctx context.Context) error {
 		pingRecordWriter,
 		networkQualitySampleWriter,
 		dnsMetricSnapshotWriter,
+		computeMetricSnapshotWriter,
 		nodeAccessLogWriter,
 	} {
 		if writer == nil {
@@ -176,6 +187,7 @@ func WriterStats() []batchwriter.Stats {
 		pingRecordWriter,
 		networkQualitySampleWriter,
 		dnsMetricSnapshotWriter,
+		computeMetricSnapshotWriter,
 		nodeAccessLogWriter,
 	}
 	out := make([]batchwriter.Stats, 0, len(writers))
@@ -334,6 +346,9 @@ func wireModelInsertHooks() {
 		QueuePingRecord:           QueuePingRecord,
 		QueueNetworkQualitySample: QueueNetworkQualitySample,
 		QueueDNSMetricSnapshot:    QueueDNSMetricSnapshot,
+		QueueComputeMetricSnapshot: func(row analyticsmodel.ComputeMetricSnapshot) {
+			tryEnqueue(computeMetricSnapshotWriter, row)
+		},
 	})
 	logstore.SetAccessLogHooks(logstore.AccessLogHooks{
 		QueueNodeAccessLogs: QueueNodeAccessLogs,

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package integration
 
@@ -34,6 +34,7 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.OpenFlareNode{},
+		&model.OpenFlarePerformancePolicy{},
 		&model.SystemConfig{},
 		&model.OpenFlareApplyLog{},
 		&model.OpenFlareNodeSystemProfile{},
@@ -44,6 +45,7 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 		&model.Tunnel{},
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},
+		&model.ComputeRelayAttachment{},
 		&model.TunnelService{},
 		&model.Zone{},
 		&model.ZoneDomain{},

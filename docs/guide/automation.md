@@ -102,17 +102,28 @@ openflare-compute benchmark --component ./coremark.wasm
 | --- | --- | --- |
 | 新建项目 | `POST /` | JSON `name` |
 | 查询项目 | `GET /` | 可选 `limit`、`before`，按 ID 降序 |
-| 上传部署 | `POST /{id}/deployments` | multipart `file`，另选 `executor_node_id` 或 `placement` |
+| 查看项目 | `GET /{id}` | 返回现役与待发布版本 |
+| 导入部署 | `POST /{id}/deployments` | multipart 来源字段，另选 `executor_node_id` 或 `placement` |
 | 查询历史与租约 | `GET /{id}/deployments` | 可选 `limit`、`before`，按部署 ID 降序 |
+| 查看执行指标 | `GET /{id}/metrics` | 可选 `hours`、`deployment_id`、`node_id` |
+| 查看版本与副本 | `GET /{id}/deployments/{deployment_id}` | 返回产物来源及节点准备状态 |
 | 准备版本或回滚目标 | `POST /{id}/prepare` | JSON `deployment_id` 和当前 `intent_revision` |
 | 激活已就绪版本 | `POST /{id}/activate` | JSON `deployment_id` 和准备操作返回的 `intent_revision` |
 | 撤销项目部署 | `POST /{id}/revoke` | JSON `intent_revision`，同时清除候选和现役部署 |
 
-上传只创建历史记录。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
+| `source` | 来源字段 |
+| --- | --- |
+| `upload`（默认） | `file` 为 WASI HTTP Component 或 OpenFlare 部署 ZIP。 |
+| `url` | `url` 为可直接获取产物的公网 HTTPS 地址。部署历史只保存来源协议和主机。 |
+| `github_release` | `repository` 为公开仓库的 `owner/repo`，`asset` 为完整资产名。`tag` 留空时选择最新发布。 |
+
+导入只创建历史记录。三个入口都保存同一种部署包，后续准备和回滚使用已保存的字节。项目的初始 `intent_revision` 为 `0`。准备指定版本后，获准的节点从 Agent 配置清单读取任务，按项目、部署及 `revision` 下载部署包。执行进程先领取 `attempt`，校验、加载并探测成功后上报 `ready` 和递增的 `sequence`。主控为最新就绪报告续租 30 秒。激活时若准备意图已更新或租约已过期，接口返回 `409`。重新准备历史部署后沿同一流程完成回滚。
 
 可为 [指定节点配置自动准备](../deployment/openflare-edge.md#由-edge-agent-自动准备版本)。`GET /{id}/deployments` 的 `preparation.ready_until` 表示当前租约截止时间。
 
 ### 按资源条件选择计算节点
+
+控制台中的「分组」对应 `network_group`。设置后只从指定分组选择实例。留空时可从所有分组中筛选，自动部署多个副本时优先选择不同分组的实例。
 
 上传时把 JSON 写入 multipart 的 `placement` 字段。以下条件从 `compute_node` 中选一台，要求有效 CPU 至少 `1000` 毫核，可用内存至少 `256 MiB`，CoreMark 至少 `12000` 次迭代每秒。
 
@@ -125,32 +136,57 @@ openflare-compute benchmark --component ./coremark.wasm
 }
 ```
 
-`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。内网候选须绑定已启用的计算 Tunnel。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。已有准备和现役部署占用其版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图不推进，可用同一修订号重试。部署历史的 `executor_node_id` 在选定后更新，激活仍需指定节点回报有效就绪租约。
+`node_type` 可为 `compute_node` 或 `edge_node`。还可设置 `network_group`、`min_affinity_cores`、`min_temporary_free_bytes` 和 `min_temporary_free_inodes`。资源下限省略时为 `0`。独立计算候选须有已启用的计算 Tunnel，或配置直连地址并已上报监听状态。`prepare` 从容量样本有效且有空余版本槽的候选中优先选择可用内存较多的节点。现役部署和有效的准备预留共同占用版本槽。暂时没有合格容量时返回 `409 computeCapacityUnavailable`，发布意图保持原修订号，可直接重试。
+
+两类节点均可设置 `replicas`（`1` 至 `4`），并用 `min_ready` 指定激活所需的就绪副本数。多个 Edge 副本须各自提供已启用的 Compute HTTPS 入口。省略 `min_ready` 时须等全部副本就绪。可用 `executor_node_ids` 指定有序名单。指定名单时，副本数默认为名单长度，显式填写 `replicas` 时须与名单长度一致。`prepare` 必须一次为全部副本预留成功。预留有效期为 `2` 分钟，过期后再次 `prepare` 会生成新的准备修订。部署历史通过 `replicas` 显示各节点的修订、准备尝试及租约，`executor_node_id` 和 `preparation` 继续显示首选节点及其状态。
 
 ### 让内网计算节点准备部署
 
-用管理接口 `POST /api/v1/d/nodes` 创建节点，请求包含 `name` 与 `node_type: "compute_node"`。将响应中的节点令牌写入权限为 `0600` 的文件。上传部署时，`executor_node_id` 使用该节点的数字 `id`。在内网节点启动 `openflare-compute` 和只出站的 Agent，两者使用同一私有控制 socket：
+用管理接口 `POST /api/v1/d/nodes` 创建节点，请求包含 `name` 与 `node_type: "compute_node"`。将响应中的节点令牌写入权限为 `0600` 的文件。上传部署时，`executor_node_id` 使用该节点的数字 `id`。在内网节点启动 `openflare-compute`。先创建仅允许执行器账户访问的 socket 目录。
 
 ```bash
-openflare-edge compute-agent \
+openflare-compute \
   --server-url https://control.example.com \
   --token-file /etc/openflare/compute-node.token \
-  --state-dir /var/lib/openflare-compute \
-  --compute-control-socket /run/openflare-compute/control.sock
+  --control-socket /run/openflare-compute/control.sock \
+  --socket /run/openflare-compute/function.sock
 ```
 
-Agent 上报主机资源、领取和校验部署包、续租就绪状态。它无需监听公网端口。
+Compute 内置 Agent 上报主机资源、领取和校验部署包、续租就绪状态。主控连接由 Compute 主动建立。
 
 在 Linux cgroup v2 下，`GET /api/v1/d/nodes/{id}` 的 `compute_capacity` 和 `compute_capacity_at` 返回执行器的容量与主控收报时间。`effective_cpu_millis: 500` 表示半个逻辑 CPU 的有效配额。`memory_available_bytes` 取主机可用内存和各级 cgroup 内存余量的最小值。调用与版本槽位分别统计，磁盘空间取执行器临时卷。样本在 `30` 秒后过期，缺少报告的心跳立即清除旧值。带本地执行器的公网 Edge 同样上报这些字段。
 
+### 接入可直连或同机调用的计算节点
+
+`openflare-compute` 启动后会主动自检可用路径，并按 **本机 Unix Socket（优先级最高）→ 直连 HTTP(S) → 中继内网穿透（兜底）** 的顺序接入：
+
+1. **同机 Unix Socket（优先级最高）**：当 Compute 与 Edge 处于同一主机（主机指纹 `host_fingerprint` 一致，可通过 `--host-fingerprint` 覆盖）且 Compute 通过 `--socket`（或 `--invoke-socket`）提供调用 socket 时，Compute 自检通过后上报主控。主控向同机 Edge 下发 `local_unix` 签名路径。
+2. **直连 HTTP(S)（次优先级）**：在「边缘计算 → 实例管理」的新增或编辑表单中填写 `compute_direct_url`（支持 HTTP 或 HTTPS），或在启动 `openflare-compute` 时传入 `--direct-listen` 与 `--direct-url`。若使用 HTTPS，可同时配置 `--tls-cert` 与 `--tls-key`（证书须覆盖节点地址并受 Edge 信任）；若使用明文 HTTP，控制台会提示传输加密风险，是否采用由部署环境决定。
+
+```bash
+openflare-compute \
+  --server-url https://control.example.com \
+  --token-file /etc/openflare/compute-node.token \
+  --control-socket /run/openflare-compute/control.sock \
+  --socket /run/openflare-compute/function.sock \
+  --direct-listen 0.0.0.0:9443 \
+  --direct-url https://compute-us.example.com:9443 \
+  --tls-cert /etc/openflare/compute-fullchain.pem \
+  --tls-key /etc/openflare/compute-key.pem
+```
+
+以上命令用于独立计算节点。由同机 Edge Agent 管理时，省略 `--server-url`，使用该 Edge 的节点专属令牌，并在 Edge 上指定同一个控制 socket。Compute 上报自检结果并准备版本后，调用方 Edge 收到短期调用授权。控制 socket 仅留在本机。更新节点时将 `compute_direct_url` 设为空字符串并停止 `--direct-listen` 可撤下直连入口。
+
 ### 将内网计算节点接入公网 Edge
 
-1. 在 Relay 主机上为已有 Gateway 配置 HTTPS 反向代理。Relay 可用 `--gateway-bind-ip 127.0.0.1` 监听本机，HTTPS 前置按原路径转发，关闭请求重试。通过 `POST /api/v1/d/tunnel-relays` 或 `/api/v1/d/tunnel-relays/{id}/update` 设置 `compute_gateway_url`，例如 `https://relay.example.com:443`。该字段是对外通告地址，本机 Gateway 端口仍由 Relay 的 `--gateway-port` 指定。
-2. 在 `POST /api/v1/d/tunnels` 创建隧道时传入 `name` 和 `compute_node_id`。每个内网节点可绑定一条隧道。记录响应中的 `tunnel.id`、`compute_call_key` 和 `bootstrap_token`。
-3. 在内网节点上运行 `openflare-compute`，配置其控制与调用 Unix socket，并传入 `--tunnel-id` 与 `--tunnel-call-key`。用独立令牌文件启动 `openflare-edge compute-agent`，让它使用控制 socket。用隧道令牌启动 `openflared --token-file … --compute-invoke-socket …`，指向调用 socket。
-4. 准备并激活分配到该内网节点的部署，再将公网 Edge 的站点绑定到计算项目。控制面收到 Connector 配置确认、Relay 的 Noise 会话验证和执行器就绪租约后，下发固定版本的调用路径。
+内网实例可选「中继转发」，通过现有 Relay 与公网 Edge 通信。Compute 直接建立 Noise 会话，实例主机无需安装 `openflared`。
 
-普通站点代理和 TCP/UDP 服务使用常规隧道。计算隧道只签发 Noise Attachment。Edge 验证 Relay 的 HTTPS 证书，连接失败时可尝试另一个获准 Relay。提交请求后，超时或断链直接返回给调用方。已获准路径最多保留到执行租约或 Attachment 租约到期，单次授权最长 25 秒。
+1. 创建或更新 Compute 实例时，将 `compute_connection_mode` 设为 `relay`，并将 `compute_relay_pool_id` 设为目标 Tunnel 中继组 ID。Edge 通过组内 Relay 的 Tunnel 网关转发，网关地址留空时使用 Relay 当前的公网地址。
+2. 启动内网节点上的 `openflare-compute`，配置 `--control-socket`、`--server-url` 和 `--token-file`（同机需要 Unix socket 时可加 `--socket`）。
+3. 主控在心跳中下发组内支持 `compute-ingress-v1` 的候选 Relay。Compute 并发探测各 Relay 的 Noise 端口和网关健康端点，再调用 `POST /api/v1/agent/compute/relays/negotiate` 协商租约，并建立 Rathole Noise 会话。
+4. 准备并激活分配到该内网实例的部署，将站点绑定到计算项目。控制面收到 Relay 对该 Noise 会话的存活确认及执行器就绪租约后，向 Edge 下发所选组内可用的中继路径。
+
+普通站点代理和 TCP/UDP 服务继续使用常规 `openflared` 隧道。Compute 的每条路径均签发最长 25 秒的独立 Ed25519 调用授权与探测授权，Edge 按健康观测与优先级自动选择路径。
 
 ### 将站点绑定到计算项目
 
@@ -167,4 +203,6 @@ Agent 上报主机资源、领取和校验部署包、续租就绪状态。它�
 }
 ```
 
-将该域名的流量送往同时运行 Edge 和执行器的指定节点。Edge 从 Agent 的分配与就绪状态确定现役部署版本。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。函数请求与响应各限 `1 MiB`，站点配置的更小请求上限仍然生效。当前调用路径适用于同机执行器，共享 HTTP 缓存和内网远程执行需要后续接入。
+将该域名的流量送往公网 Edge。Edge 根据活跃部署的就绪状态和实例配置的连接方式调用执行器。待发布版本完成准备后，使用前面的激活接口切换。部署不可用时入口返回 `503`。请求体和响应体使用流式转发，各限 `1 MiB`。站点可配置更小的请求上限。声明长度超过上限时返回 `413`，传输中发现超限时中断该流。
+
+可为计算站点启用现有的 HTTP 缓存策略。应用返回 `Cache-Control: public, s-maxage=60` 等明确的公开缓存指令后，无身份凭据的匹配请求可命中新鲜响应。OFC 后端和公开响应组共享沿用站点授权。发布或回滚会切换缓存代次。

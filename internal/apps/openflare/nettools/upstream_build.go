@@ -1,11 +1,12 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package nettools
 
 import (
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 	"sort"
+
+	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
 
 	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
 )

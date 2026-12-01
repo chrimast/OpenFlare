@@ -1,8 +1,10 @@
 import type { XYPosition } from '@xyflow/react';
+import type { ComputeCapacity } from './compute/types';
 
 export type ReleaseChannel = 'stable' | 'preview';
 
-export type NodeType = 'edge_node';
+export type NodeType = 'edge_node' | 'compute_node';
+export type ComputeConnectionMode = 'local_unix' | 'direct' | 'relay';
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'quarantined';
 
@@ -20,6 +22,7 @@ export interface NodeItem {
   asn?: number;
   asn_org?: string;
   network_group?: string;
+  ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
   capacity_weight?: number;
@@ -56,6 +59,14 @@ export interface NodeItem {
   created_at: string;
   updated_at: string;
   monitoring?: NodeMonitoring;
+  compute_connection_mode?: ComputeConnectionMode;
+  compute_relay_pool_id?: number;
+  compute_direct_url?: string;
+  compute_advertised_direct_url?: string;
+  compute_invoke_socket?: string;
+  host_fingerprint?: string;
+  compute_capacity?: ComputeCapacity;
+  compute_capacity_at?: string;
 }
 
 export interface NodeMonitoring {
@@ -134,11 +145,15 @@ export interface NodeBootstrapToken {
 
 export interface NodeMutationPayload {
   node_type: NodeType;
+  compute_connection_mode?: ComputeConnectionMode;
+  compute_relay_pool_id?: number;
+  compute_direct_url?: string;
   name: string;
   ip: string;
   ip_manual_override: boolean;
   auto_update_enabled: boolean;
   network_group?: string;
+  ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
   capacity_weight?: number;
@@ -438,12 +453,13 @@ export interface ProxyRouteItem {
   site_auth_ttl_hours?: number;
   basic_auth_username: string;
   basic_auth_password: string;
-  upstream_type: 'direct' | 'tunnel' | 'pages';
+  upstream_type: 'direct' | 'tunnel' | 'pages' | 'compute';
   tunnel_id?: number | null;
   tunnel_target_addr?: string;
   tunnel_target_protocol?: string;
   tunnel_options_json?: string;
   pages_project_id?: number | null;
+  compute_project_id?: number | null;
   created_at: string;
   updated_at: string;
 }
@@ -475,12 +491,13 @@ export interface ProxyRouteMutationPayload {
   site_auth_ttl_hours?: number;
   basic_auth_username?: string;
   basic_auth_password?: string;
-  upstream_type?: 'direct' | 'tunnel' | 'pages';
+  upstream_type?: 'direct' | 'tunnel' | 'pages' | 'compute';
   tunnel_id?: number | null;
   tunnel_target_addr?: string;
   tunnel_target_protocol?: string;
   tunnel_options_json?: string;
   pages_project_id?: number | null;
+  compute_project_id?: number | null;
 }
 
 export interface ApplyLogItem {
@@ -2133,13 +2150,77 @@ export interface NetToolsProbeNodeResult {
   ping?: NetToolsPingBatchResult;
   traceroute?: NetToolsTracerouteResult;
   dns?: NetToolsEdgeDNSResult;
+  compute?: ComputeConnectivitySample[];
   error?: string;
   finished_at?: string;
 }
 
+export type TopologyNodeKind =
+  | 'controller'
+  | 'edge'
+  | 'compute'
+  | 'relay'
+  | 'connector';
+
+export type TopologyComputeAccess =
+  | 'verified_unix'
+  | 'verified_direct'
+  | 'verified_relay'
+  | 'candidate'
+  | 'no_candidate_paths'
+  | 'connection_failed'
+  | 'auth_failed'
+  | 'executor_not_ready';
+
+export interface TopologyNode {
+  id: string;
+  ref_id: number;
+  node_id?: string;
+  kind: TopologyNodeKind;
+  name: string;
+  region?: string;
+  group?: string;
+  status: string;
+  last_seen_at?: string;
+  address?: string;
+  port?: number;
+  access?: TopologyComputeAccess | string;
+  diagnostic_code?: string;
+}
+
+export interface TopologyLink {
+  id: string;
+  source: string;
+  target: string;
+  protocol: string;
+  status: 'connected' | 'candidate' | 'stale' | 'failed';
+  rtt_ms?: number;
+  observed_at?: string;
+  tunnel_id?: number;
+  via?: string;
+  diagnostic_code?: string;
+  detail?: string;
+}
+
+export interface NetworkTopologySnapshot {
+  captured_at: string;
+  nodes: TopologyNode[];
+  links: TopologyLink[];
+}
+
+export interface ComputeConnectivitySample {
+  path_kind?: 'local_unix' | 'direct' | 'relay' | string;
+  relay_id?: number;
+  outcome: string;
+  diagnostic_code?: string;
+  detail?: string;
+  rtt_ms?: number;
+  http_code?: number;
+}
+
 export interface NetToolsProbeTaskState {
   task_id: string;
-  kind: 'ping_batch' | 'traceroute' | 'dns_query';
+  kind: 'ping_batch' | 'traceroute' | 'dns_query' | 'compute_connectivity';
   target: string;
   created_at: string;
   expires_at: string;

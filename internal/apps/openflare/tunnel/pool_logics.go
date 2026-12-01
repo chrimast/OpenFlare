@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package tunnel
 
@@ -177,6 +177,13 @@ func DeletePool(ctx context.Context, id uint) error {
 	}
 	if relayCount > 0 || tunnelCount > 0 {
 		return newConflictError(errPoolHasRelaysOrTunnels)
+	}
+	computeCount, err := repository.CountComputeInstancesInRelayPool(ctx, id)
+	if err != nil {
+		return err
+	}
+	if computeCount > 0 {
+		return newConflictError(errPoolHasComputeInstances)
 	}
 	return repository.DeleteTunnelRelayPool(ctx, id)
 }

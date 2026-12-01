@@ -11,7 +11,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::HashMap,
     path::Path,
-    sync::{Arc, Mutex, OnceLock, Weak},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, OnceLock, Weak,
+    },
     time::Duration,
 };
 use tokio::sync::watch;
@@ -26,7 +29,7 @@ const MAX_PENDING: usize = 512;
 pub(crate) struct Settings {
     #[serde(default)]
     pub(crate) ofc_memory_capacity_mib: usize,
-    #[serde(default)]
+    #[serde(default = "default_disk_capacity")]
     pub(crate) ofc_disk_capacity_mib: usize,
     #[serde(default)]
     pub(crate) ofc_archive_capacity_mib: usize,
@@ -34,6 +37,10 @@ pub(crate) struct Settings {
     pub(crate) ofc_disk_reserve_mib: u64,
     #[serde(default)]
     pub(crate) ofc_peer_port: u16,
+}
+
+const fn default_disk_capacity() -> usize {
+    500
 }
 
 const fn default_disk_reserve() -> u64 {
@@ -44,7 +51,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             ofc_memory_capacity_mib: 0,
-            ofc_disk_capacity_mib: 0,
+            ofc_disk_capacity_mib: default_disk_capacity(),
             ofc_archive_capacity_mib: 0,
             ofc_disk_reserve_mib: default_disk_reserve(),
             ofc_peer_port: 0,
@@ -72,9 +79,8 @@ pub(crate) struct Cache {
     memory: Option<Memory>,
     disk: OnceLock<Arc<Disk>>,
     settings: Settings,
-    disk_limits: (usize, usize),
     volume: VolumeLedger,
-    pending: Mutex<HashMap<BlockKey, Weak<Receiver>>>,
+    pending: Mutex<HashMap<BlockKey, Weak<Flight>>>,
 }
 
 pub(crate) struct BlockRef {
@@ -110,46 +116,43 @@ impl BlockRef {
 }
 
 type FlightResult = Option<Result<Bytes, Arc<str>>>;
-type Receiver = watch::Receiver<FlightResult>;
+
+pub(crate) struct Flight {
+    receiver: watch::Receiver<FlightResult>,
+    reading_origin: AtomicBool,
+}
 
 pub(crate) enum Read {
     Ready(Bytes),
-    Pending(Arc<Receiver>),
+    Pending(Arc<Flight>),
 }
 
 pub(crate) struct Fill {
     key: BlockKey,
     result: watch::Sender<FlightResult>,
     // The pending lookup must stay joinable even if the first client disconnects.
-    _receiver: Arc<Receiver>,
+    flight: Arc<Flight>,
 }
 
 impl Cache {
     pub(crate) fn new(settings: Settings, volume: VolumeLedger) -> Self {
-        Self::with_disk_limits(settings, 8, 4, volume)
-    }
-
-    pub(crate) fn with_disk_limits(
-        settings: Settings,
-        reads: usize,
-        writes: usize,
-        volume: VolumeLedger,
-    ) -> Self {
         Self {
             memory: Memory::new(settings.ofc_memory_capacity_mib << 20),
             disk: OnceLock::new(),
             settings,
-            disk_limits: (reads, writes),
             volume,
             pending: Mutex::new(HashMap::new()),
         }
+    }
+
+    pub(crate) fn settings(&self) -> Settings {
+        self.settings
     }
 
     pub(crate) async fn initialize_disk(&self, state_dir: &Path) {
         let capacity = self.settings.ofc_disk_capacity_mib << 20;
         let archive_capacity = self.settings.ofc_archive_capacity_mib << 20;
         let reserve = self.settings.ofc_disk_reserve_mib << 20;
-        let limits = self.disk_limits;
         for attempt in 0..16 {
             let state_dir = state_dir.to_owned();
             let volume = self.volume.clone();
@@ -159,7 +162,7 @@ impl Cache {
                     capacity,
                     archive_capacity,
                     reserve,
-                    limits,
+                    (8, 4),
                     &volume,
                 )
             })
@@ -251,6 +254,19 @@ impl Cache {
         self.disk.get()?.read(key).await
     }
 
+    pub(crate) fn join_origin(&self, key: BlockKey) -> Option<Read> {
+        let flight = self
+            .pending
+            .lock()
+            .expect("OFC pending lock poisoned")
+            .get(&key)?
+            .upgrade()?;
+        flight
+            .reading_origin
+            .load(Ordering::Acquire)
+            .then_some(Read::Pending(flight))
+    }
+
     pub(crate) fn wants_archive(&self, digest: &[u8; 32], size: usize) -> bool {
         self.settings.ofc_archive_capacity_mib > 0
             && self
@@ -259,7 +275,11 @@ impl Cache {
                 .is_some_and(|disk| disk.wants_archive(digest, size))
     }
 
-    pub(crate) async fn begin_archive(&self, digest: [u8; 32], size: usize) -> Result<Option<ArchiveWriter>> {
+    pub(crate) async fn begin_archive(
+        &self,
+        digest: [u8; 32],
+        size: usize,
+    ) -> Result<Option<ArchiveWriter>> {
         match self.disk.get() {
             Some(disk) => disk.begin_archive(digest, size).await,
             None => Ok(None),
@@ -298,14 +318,17 @@ impl Cache {
             "OFC block read capacity exhausted"
         );
         let (result, receiver) = watch::channel(None);
-        let receiver = Arc::new(receiver);
-        pending.insert(key, Arc::downgrade(&receiver));
+        let flight = Arc::new(Flight {
+            receiver,
+            reading_origin: AtomicBool::new(false),
+        });
+        pending.insert(key, Arc::downgrade(&flight));
         let fill = Fill {
             key,
             result,
-            _receiver: receiver.clone(),
+            flight: flight.clone(),
         };
-        Ok((Read::Pending(receiver), Some(fill)))
+        Ok((Read::Pending(flight), Some(fill)))
     }
 }
 
@@ -313,8 +336,8 @@ impl Read {
     pub(crate) async fn bytes(self) -> Result<Bytes> {
         match self {
             Self::Ready(bytes) => Ok(bytes),
-            Self::Pending(receiver) => {
-                let mut receiver = (*receiver).clone();
+            Self::Pending(flight) => {
+                let mut receiver = flight.receiver.clone();
                 let result = receiver
                     .wait_for(Option::is_some)
                     .await
@@ -329,6 +352,10 @@ impl Read {
 }
 
 impl Fill {
+    pub(crate) fn mark_origin(&self) {
+        self.flight.reading_origin.store(true, Ordering::Release);
+    }
+
     pub(crate) async fn read_disk(&self, cache: &Cache) -> Option<Bytes> {
         cache.disk.get()?.read(self.key).await
     }

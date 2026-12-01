@@ -351,6 +351,8 @@ definitions:
         items:
           $ref: '#/definitions/Wavelet_openflare_share_protocol.NodeHealthEvent'
         type: array
+      host_fingerprint:
+        type: string
       host_metrics:
         $ref: '#/definitions/Wavelet_openflare_share_protocol.NodeMetricSnapshot'
       ip:
@@ -526,6 +528,8 @@ definitions:
     properties:
       compute_call_key:
         type: string
+      compute_node_id:
+        type: integer
       connector_id:
         type: string
       listen_port:
@@ -1868,6 +1872,10 @@ definitions:
         type: integer
       runtime:
         type: string
+      source:
+        type: string
+      source_ref:
+        type: string
     type: object
   model.ComputeBenchmark:
     properties:
@@ -1902,6 +1910,8 @@ definitions:
         $ref: '#/definitions/model.ComputeBenchmark'
       deployment_slots:
         type: integer
+      direct_ingress:
+        type: boolean
       effective_cpu_millis:
         type: integer
       free_deployment_slots:
@@ -1939,6 +1949,10 @@ definitions:
         type: integer
       runtime:
         type: string
+      source:
+        type: string
+      source_ref:
+        type: string
     type: object
   model.ComputeDeploymentView:
     properties:
@@ -1958,11 +1972,25 @@ definitions:
         $ref: '#/definitions/model.ComputePreparation'
       project_id:
         type: integer
+      replicas:
+        items:
+          $ref: '#/definitions/model.ComputePreparation'
+        type: array
       runtime:
+        type: string
+      source:
+        type: string
+      source_ref:
         type: string
     type: object
   model.ComputePlacement:
     properties:
+      executor_node_ids:
+        items:
+          type: integer
+        maxItems: 4
+        type: array
+        uniqueItems: true
       min_affinity_cores:
         type: integer
       min_coremark_score:
@@ -1972,6 +2000,10 @@ definitions:
       min_effective_cpu_millis:
         type: integer
       min_memory_available_bytes:
+        type: integer
+      min_ready:
+        maximum: 4
+        minimum: 1
         type: integer
       min_temporary_free_bytes:
         type: integer
@@ -1985,6 +2017,10 @@ definitions:
         - edge_node
         - compute_node
         type: string
+      replicas:
+        maximum: 4
+        minimum: 1
+        type: integer
     required:
     - node_type
     type: object
@@ -1994,7 +2030,11 @@ definitions:
         type: integer
       deployment_id:
         type: integer
+      executor_node_id:
+        type: integer
       ready_until:
+        type: string
+      reserved_until:
         type: string
       revision:
         type: integer
@@ -2017,6 +2057,15 @@ definitions:
         type: integer
       updated_at:
         type: string
+    type: object
+  model.ComputeRelease:
+    properties:
+      deployment_id:
+        type: integer
+      project_id:
+        type: integer
+      release_sequence:
+        type: integer
     type: object
   model.DNSAccount:
     properties:
@@ -2270,6 +2319,18 @@ definitions:
         type: integer
       capacity_weight:
         type: integer
+      compute_advertised_direct_url:
+        type: string
+      compute_connection_mode:
+        type: string
+      compute_direct_listen:
+        type: string
+      compute_direct_url:
+        type: string
+      compute_invoke_socket:
+        type: string
+      compute_relay_pool_id:
+        type: integer
       contract_version:
         type: integer
       created_at:
@@ -2290,6 +2351,8 @@ definitions:
         type: string
       geo_source:
         type: string
+      host_fingerprint:
+        type: string
       id:
         type: integer
       ip:
@@ -2308,6 +2371,8 @@ definitions:
         type: string
       node_type:
         type: string
+      ofc_peer_listen_port:
+        type: integer
       openresty_connections:
         type: integer
       openresty_message:
@@ -7198,7 +7263,7 @@ paths:
       consumes:
       - application/json
       parameters:
-      - description: Agent 版本、节点资源指标与可选执行器容量
+      - description: Agent 版本、节点资源、执行器容量与直连监听状态
         in: body
         name: body
         required: true
@@ -7242,7 +7307,7 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
       security:
       - AgentTokenAuth: []
-      summary: 内网计算节点心跳
+      summary: 独立计算节点心跳
       tags:
       - openflare-agent
   /api/v1/agent/compute/projects/{project_id}/deployments/{deployment_id}/claim:
@@ -7412,6 +7477,54 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 上报边缘计算部署就绪状态
+      tags:
+      - openflare-agent
+  /api/v1/agent/compute/relays/negotiate:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 计算节点探测到的可用 Relay 列表
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayNegotiateRequest'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_openflare_protocol.ComputeRelayNegotiateResponse'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: Forbidden
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 协商计算节点到 Relay 的穿透会话
       tags:
       - openflare-agent
   /api/v1/agent/config/pull:
@@ -7691,6 +7804,65 @@ paths:
       security:
       - AgentTokenAuth: []
       summary: 下载 Pages 部署包
+      tags:
+      - openflare-agent
+  /api/v1/agent/pages/projects/{project_id}/deployments/{deployment_id}/ofpd/seed-lease:
+    post:
+      parameters:
+      - description: Pages 项目 ID
+        in: path
+        name: project_id
+        required: true
+        type: integer
+      - description: 当前部署 ID
+        in: path
+        name: deployment_id
+        required: true
+        type: integer
+      - description: OFPD 文件 SHA-256 强 ETag
+        in: header
+        name: If-Match
+        required: true
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: 是否获得整包预热租约
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_agent.archiveSeedResponse'
+              type: object
+        "400":
+          description: 参数错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Token 无效
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 节点或项目不在授权范围
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: 部署产物不可用
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "412":
+          description: 版本校验失败
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: 内部错误
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - AgentTokenAuth: []
+      summary: 申请 Pages 整包区域预热租约
       tags:
       - openflare-agent
   /api/v1/agent/pages/projects/{project_id}/latest/hash:
@@ -9495,6 +9667,48 @@ paths:
       summary: 创建边缘计算项目
       tags:
       - openflare-compute
+  /api/v1/d/compute/{id}:
+    get:
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ComputeProject'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      - AccessTokenAuth: []
+      summary: 查看边缘计算项目
+      tags:
+      - openflare-compute
   /api/v1/d/compute/{id}/activate:
     post:
       consumes:
@@ -9618,11 +9832,30 @@ paths:
         in: formData
         name: placement
         type: string
-      - description: OpenFlare 函数部署包，最多 8 MiB
+      - description: 部署来源，可选 upload、url 或 github_release，默认 upload
+        in: formData
+        name: source
+        type: string
+      - description: upload 来源的 WASI HTTP 组件或部署包，最多 8 MiB
         in: formData
         name: file
-        required: true
         type: file
+      - description: url 来源的公网 HTTPS 下载地址
+        in: formData
+        name: url
+        type: string
+      - description: github_release 来源的 owner/repo
+        in: formData
+        name: repository
+        type: string
+      - description: GitHub Release 标签，留空时选择最新发布
+        in: formData
+        name: tag
+        type: string
+      - description: GitHub Release 中的精确资产名
+        in: formData
+        name: asset
+        type: string
       produces:
       - application/json
       responses:
@@ -9658,7 +9891,110 @@ paths:
       security:
       - SessionCookie: []
       - AccessTokenAuth: []
-      summary: 上传边缘计算部署包
+      summary: 导入边缘计算部署
+      tags:
+      - openflare-compute
+  /api/v1/d/compute/{id}/deployments/{deployment_id}:
+    get:
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 部署 ID
+        in: path
+        name: deployment_id
+        required: true
+        type: integer
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/model.ComputeDeploymentView'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      - AccessTokenAuth: []
+      summary: 查看边缘计算部署版本
+      tags:
+      - openflare-compute
+  /api/v1/d/compute/{id}/metrics:
+    get:
+      parameters:
+      - description: 项目 ID
+        in: path
+        name: id
+        required: true
+        type: integer
+      - description: 查询小时数，支持 1、24、168，默认 24
+        in: query
+        name: hours
+        type: integer
+      - description: 部署版本 ID
+        in: query
+        name: deployment_id
+        type: integer
+      - description: 执行节点标识
+        in: query
+        name: node_id
+        type: string
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  items:
+                    $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_model_analytics.ComputeMetricBucket'
+                  type: array
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      - AccessTokenAuth: []
+      summary: 查询计算应用的执行指标
       tags:
       - openflare-compute
   /api/v1/d/compute/{id}/prepare:
@@ -10051,6 +10387,10 @@ paths:
           description: 未登录
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或不存在
           schema:
@@ -10062,6 +10402,50 @@ paths:
       security:
       - SessionCookie: []
       summary: 多节点 AS 路径与质量对比
+      tags:
+      - openflare-network-tools
+  /api/v1/d/network-tools/compute-probes:
+    post:
+      consumes:
+      - application/json
+      parameters:
+      - description: 入口 Edge 和计算实例
+        in: body
+        name: body
+        required: true
+        schema:
+          $ref: '#/definitions/apps_openflare_nettools.ComputeProbeInput'
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_nettools.ProbeTaskState'
+              type: object
+        "400":
+          description: Bad Request
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 诊断 Edge 到 Compute 的调用路径
       tags:
       - openflare-network-tools
   /api/v1/d/network-tools/dns:
@@ -10318,6 +10702,10 @@ paths:
           description: 未登录
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或不存在
           schema:
@@ -10360,6 +10748,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
@@ -10480,6 +10872,10 @@ paths:
           description: 未登录
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或不存在
           schema:
@@ -10524,6 +10920,10 @@ paths:
           description: 未登录
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或不存在
           schema:
@@ -10559,6 +10959,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
@@ -10608,6 +11012,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
@@ -10699,6 +11107,10 @@ paths:
           description: 未登录
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
           description: 无权限或不存在
           schema:
@@ -10742,6 +11154,10 @@ paths:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "401":
           description: 未登录
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "403":
+          description: 网络质量分析功能已关闭
           schema:
             $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
         "404":
@@ -10797,6 +11213,96 @@ paths:
       security:
       - SessionCookie: []
       summary: 查询网络探测任务状态与结果
+      tags:
+      - openflare-network-tools
+  /api/v1/d/network-tools/tasks/{task_id}/events:
+    get:
+      parameters:
+      - description: 探测任务 ID
+        in: path
+        name: task_id
+        required: true
+        type: string
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: SSE 探测任务流
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 订阅网络探测结果
+      tags:
+      - openflare-network-tools
+  /api/v1/d/network-tools/topology:
+    get:
+      produces:
+      - application/json
+      responses:
+        "200":
+          description: OK
+          schema:
+            allOf:
+            - $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+            - properties:
+                data:
+                  $ref: '#/definitions/apps_openflare_topology.Snapshot'
+              type: object
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 查看节点网络拓扑
+      tags:
+      - openflare-network-tools
+  /api/v1/d/network-tools/topology/events:
+    get:
+      description: 通过 SSE 发送 topology 快照事件。断开后重连会收到最新快照。
+      produces:
+      - text/event-stream
+      responses:
+        "200":
+          description: SSE 拓扑观测流
+          schema:
+            type: string
+        "401":
+          description: Unauthorized
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "404":
+          description: Not Found
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+        "500":
+          description: Internal Server Error
+          schema:
+            $ref: '#/definitions/github_com_Rain-kl_Wavelet_internal_shared_response.Any'
+      security:
+      - SessionCookie: []
+      summary: 订阅网络拓扑观测
       tags:
       - openflare-network-tools
   /api/v1/d/network-tools/traceroute:

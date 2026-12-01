@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package netquality
 
@@ -49,6 +49,7 @@ func setupNetQualityTestDB(t *testing.T) func() {
 	))
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
+	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
 
 	return func() {
 		ResetCollectorForTest()

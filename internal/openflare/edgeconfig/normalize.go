@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package edgeconfig
 
@@ -15,10 +15,6 @@ const (
 	UpstreamTypeTunnel  = "tunnel"
 	UpstreamTypePages   = "pages"
 	UpstreamTypeCompute = "compute"
-
-	// ComputeCompatibilityOrigin lets older Edge builds apply the shared snapshot
-	// while directing a compute site to an unusable local TCP port.
-	ComputeCompatibilityOrigin = "http://127.0.0.1:0"
 
 	TunnelTargetProtocolHTTP  = "http"
 	TunnelTargetProtocolHTTPS = "https"

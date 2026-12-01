@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package option
 
@@ -89,8 +89,15 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 		return err
 	}
 
+	var networkQualityToggled *bool
 	for _, opt := range options {
-		if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, opt.Key, opt.Value); err != nil {
+		value := opt.Value
+		if opt.Key == model.ConfigKeyNetworkQualityEnabled {
+			value = strings.TrimSpace(value)
+			enabled := value == "true"
+			networkQualityToggled = &enabled
+		}
+		if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, opt.Key, value); err != nil {
 			return fmt.Errorf("failed to update config %s: %w", opt.Key, err)
 		}
 		if opt.Key == model.ConfigKeyGeoIPProvider {
@@ -98,6 +105,15 @@ func updateOptions(ctx context.Context, options []model.OpenFlareOption) error {
 				return err
 			}
 		}
+	}
+
+	if networkQualityToggled != nil {
+		if err := repository.InvalidateVisibleSystemConfigsCache(ctx); err != nil {
+			logger.WarnF(ctx, "[Option] invalidate visible config cache failed: %v", err)
+		}
+		listener.EmitNetworkQualityToggled(ctx, listener.NetworkQualityToggled{
+			Enabled: *networkQualityToggled,
+		})
 	}
 
 	return nil

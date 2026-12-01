@@ -17,19 +17,23 @@ import { NodeService, type NodeItem } from '@/lib/services/openflare';
 import en from '@/messages/en.json';
 
 let params = new URLSearchParams();
-vi.mock('next/navigation', () => ({ useSearchParams: () => params }));
+const replaceRoute = vi.fn();
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => params,
+  usePathname: () => '/nodes/compute/detail',
+  useRouter: () => ({ replace: replaceRoute }),
+}));
 vi.mock('@/lib/services/openflare', async (importOriginal) => ({
   ...(await importOriginal<typeof import('@/lib/services/openflare')>()),
   NodeService: {
     listNodePage: vi.fn(),
     listNodes: vi.fn(),
     getNode: vi.fn(),
+    getObservability: vi.fn(),
+    createNode: vi.fn(),
     getPingRecords: vi.fn(),
     deleteNode: vi.fn(),
   },
-}));
-vi.mock('@/app/(main)/nodes/components/node-editor-dialog', () => ({
-  NodeEditorDialog: () => null,
 }));
 vi.mock('@/app/(main)/nodes/components/edge-node-detail', () => ({
   EdgeNodeDetail: ({ node }: { node: NodeItem }) => (
@@ -40,14 +44,18 @@ vi.mock('@/app/(main)/nodes/components/edge-node-detail', () => ({
 function node(id: number): NodeItem {
   return { id, name: `Edge ${id}`, node_type: 'edge_node' } as NodeItem;
 }
-function renderPage(detail = false) {
+function renderPage(detail = false, nodeType?: NodeItem['node_type']) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: 0 } },
   });
   const result = render(
     <NextIntlClientProvider locale='en' messages={en} timeZone='UTC'>
       <QueryClientProvider client={client}>
-        {detail ? <NodeDetailPageClient /> : <NodesPageClient />}
+        {detail ? (
+          <NodeDetailPageClient nodeType={nodeType} />
+        ) : (
+          <NodesPageClient nodeType={nodeType} />
+        )}
       </QueryClientProvider>
     </NextIntlClientProvider>,
   );
@@ -79,6 +87,7 @@ it('fetches only visible pages and debounces server search while resetting the p
     expect.objectContaining({
       page: 2,
       page_size: 50,
+      node_type: 'edge_node',
       include_monitoring: true,
     }),
   );
@@ -147,6 +156,111 @@ it('fetches one detail and refetches it on shared node invalidation', async () =
     await client.invalidateQueries({ queryKey: ['openflare', 'nodes'] });
   });
   expect(NodeService.getNode).toHaveBeenCalledTimes(2);
+});
+
+it('creates an Edge without a Compute direct endpoint', async () => {
+  const edge = node(16);
+  vi.mocked(NodeService.createNode).mockResolvedValue(edge);
+  renderPage();
+  await screen.findByText('Edge 1');
+  fireEvent.click(screen.getByRole('button', { name: en.nodes.create }));
+  const editor = within(screen.getByRole('dialog'));
+  expect(
+    editor.queryByLabelText(en.compute.directEndpoint),
+  ).not.toBeInTheDocument();
+  fireEvent.change(editor.getByLabelText(en.nodes.editor.name), {
+    target: { value: edge.name },
+  });
+  fireEvent.click(
+    editor.getByRole('button', { name: en.nodes.editor.createAction }),
+  );
+  await waitFor(() => expect(NodeService.createNode).toHaveBeenCalledOnce());
+  expect(
+    vi.mocked(NodeService.createNode).mock.calls[0]?.[0],
+  ).not.toHaveProperty('compute_direct_url');
+});
+
+it('creates a compute instance from its list and links to the Compute installer', async () => {
+  const instance = {
+    ...node(42),
+    name: 'Wasm runtime',
+    node_type: 'compute_node',
+    status: 'pending',
+    compute_connection_mode: 'local_unix',
+    access_token: 'fixture-compute-token',
+  } satisfies NodeItem;
+  vi.mocked(NodeService.listNodePage)
+    .mockResolvedValueOnce({ page: 1, page_size: 50, total: 0, results: [] })
+    .mockResolvedValue({
+      page: 1,
+      page_size: 50,
+      total: 1,
+      results: [instance],
+    });
+  vi.mocked(NodeService.createNode).mockResolvedValue(instance);
+  vi.mocked(NodeService.getNode).mockResolvedValue(instance);
+  vi.mocked(NodeService.getObservability).mockResolvedValue({
+    node_id: instance.node_id,
+    profile: null,
+    metric_snapshots: [],
+    health_events: [],
+  });
+
+  const list = renderPage(false, 'compute_node');
+  fireEvent.click(
+    screen.getByRole('button', { name: en.compute.createInstance }),
+  );
+  const editor = screen.getByRole('dialog');
+  fireEvent.change(within(editor).getByLabelText(en.nodes.editor.name), {
+    target: { value: instance.name },
+  });
+  expect(
+    within(editor).getByRole('combobox', { name: en.compute.connectionMode }),
+  ).toHaveTextContent(en.compute.connectionModes.local_unix);
+  expect(within(editor).queryByLabelText(en.compute.directEndpoint)).toBeNull();
+  fireEvent.click(
+    within(editor).getByRole('button', { name: en.compute.createInstance }),
+  );
+  await screen.findByText(instance.name);
+  expect(NodeService.createNode).toHaveBeenCalledWith(
+    expect.objectContaining({
+      name: instance.name,
+      node_type: 'compute_node',
+      compute_connection_mode: 'local_unix',
+    }),
+  );
+  expect(NodeService.listNodePage).toHaveBeenLastCalledWith(
+    expect.objectContaining({ node_type: 'compute_node' }),
+  );
+  expect(screen.getByRole('link', { name: en.nodes.detail })).toHaveAttribute(
+    'href',
+    '/nodes/compute/detail?id=42',
+  );
+  list.unmount();
+
+  params = new URLSearchParams('id=42');
+  const overview = renderPage(true, 'compute_node');
+  await screen.findByText(en.nodes.overview.hardwareTitle);
+  expect(NodeService.getObservability).toHaveBeenCalledWith(42, {
+    hours: 24,
+    limit: 48,
+  });
+  expect(
+    screen.queryByRole('tab', { name: en.nodes.tabProxy }),
+  ).not.toBeInTheDocument();
+  overview.unmount();
+
+  params = new URLSearchParams('id=42&tab=settings');
+  const detail = renderPage(true, 'compute_node');
+  await screen.findByText(/install-openflare-compute\.sh/);
+  expect(screen.queryByText('Node detail 42')).not.toBeInTheDocument();
+  detail.unmount();
+
+  params = new URLSearchParams('id=42');
+  renderPage(true);
+  await waitFor(() =>
+    expect(replaceRoute).toHaveBeenCalledWith('/nodes/compute/detail?id=42'),
+  );
 });
 
 function deferred<T>() {

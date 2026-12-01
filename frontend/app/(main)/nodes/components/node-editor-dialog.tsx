@@ -25,18 +25,39 @@ import type {
   NodeItem,
   NodeMutationPayload,
   NodeTagBindingInput,
+  NodeType,
 } from '@/lib/services/openflare';
 import { NodeTagService, nodeTagQueryKey } from '@/lib/services/openflare';
 
-function buildNodeSchema(t: (key: string) => string) {
+import { ComputeConnectionFields } from './compute-connection-fields';
+import { defaultOFCPeerListenPort } from './node-utils';
+
+function buildNodeSchema(
+  t: (key: string) => string,
+  compute: (key: string) => string,
+) {
   return z
     .object({
-      node_type: z.literal('edge_node'),
+      compute_connection_mode: z.enum([
+        'local_unix',
+        'direct',
+        'relay',
+        'auto',
+      ]),
+      compute_relay_pool_id: z.string(),
+      compute_direct_url: z.string().trim(),
       name: z.string().trim().min(1, t('editor.errName')).max(255),
       ip: z.string(),
       ip_manual_override: z.boolean(),
       auto_update_enabled: z.boolean(),
       network_group: z.string().max(64),
+      ofc_peer_listen_port: z
+        .string()
+        .refine(
+          (value) =>
+            /^\d+$/.test(value) && Number(value) >= 1 && Number(value) <= 65535,
+          t('editor.errOFCPeerListenPort'),
+        ),
       capacity_bandwidth_mbps: z.string(),
       capacity_connections: z.string(),
       capacity_weight: z.string(),
@@ -46,6 +67,16 @@ function buildNodeSchema(t: (key: string) => string) {
       geo_longitude: z.string(),
     })
     .superRefine((value, context) => {
+      if (
+        value.compute_connection_mode === 'relay' &&
+        !value.compute_relay_pool_id
+      ) {
+        context.addIssue({
+          code: 'custom',
+          path: ['compute_relay_pool_id'],
+          message: compute('relayPoolRequired'),
+        });
+      }
       if (value.ip_manual_override && !value.ip.trim()) {
         context.addIssue({
           code: z.ZodIssueCode.custom,
@@ -56,15 +87,18 @@ function buildNodeSchema(t: (key: string) => string) {
     });
 }
 
-type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
+export type NodeFormValues = z.infer<ReturnType<typeof buildNodeSchema>>;
 
 const defaultForm: NodeFormValues = {
-  node_type: 'edge_node',
+  compute_connection_mode: 'local_unix',
+  compute_relay_pool_id: '',
+  compute_direct_url: '',
   name: '',
   ip: '',
   ip_manual_override: false,
   auto_update_enabled: false,
   network_group: '',
+  ofc_peer_listen_port: String(defaultOFCPeerListenPort),
   capacity_bandwidth_mbps: '0',
   capacity_connections: '0',
   capacity_weight: '100',
@@ -74,16 +108,27 @@ const defaultForm: NodeFormValues = {
   geo_longitude: '',
 };
 
-function buildFormValues(node?: NodeItem | null): NodeFormValues {
+function buildFormValues(node: NodeItem | null): NodeFormValues {
   if (!node) return defaultForm;
 
   return {
-    node_type: 'edge_node',
+    compute_connection_mode:
+      node.node_type === 'compute_node'
+        ? (node.compute_connection_mode ?? 'auto')
+        : 'local_unix',
+    compute_relay_pool_id: node.compute_relay_pool_id
+      ? String(node.compute_relay_pool_id)
+      : '',
+    compute_direct_url:
+      node.node_type === 'compute_node' ? (node.compute_direct_url ?? '') : '',
     name: node.name,
     ip: node.ip,
     ip_manual_override: node.ip_manual_override,
     auto_update_enabled: node.auto_update_enabled,
     network_group: node.network_group ?? '',
+    ofc_peer_listen_port: String(
+      node.ofc_peer_listen_port ?? defaultOFCPeerListenPort,
+    ),
     capacity_bandwidth_mbps: String(node.capacity_bandwidth_mbps ?? 0),
     capacity_connections: String(node.capacity_connections ?? 0),
     capacity_weight: String(node.capacity_weight ?? 100),
@@ -106,6 +151,7 @@ function parseNonNegInt(raw: string, fallback: number): number {
 }
 
 function toPayload(
+  nodeType: NodeType,
   form: NodeFormValues,
   tagState: Record<string, string | undefined>,
 ): NodeMutationPayload {
@@ -121,7 +167,20 @@ function toPayload(
     });
 
   return {
-    node_type: form.node_type,
+    node_type: nodeType,
+    ...(nodeType === 'compute_node'
+      ? {
+          ...(form.compute_connection_mode !== 'auto' && {
+            compute_connection_mode: form.compute_connection_mode,
+          }),
+          ...(form.compute_connection_mode === 'direct' && {
+            compute_direct_url: form.compute_direct_url,
+          }),
+          ...(form.compute_connection_mode === 'relay' && {
+            compute_relay_pool_id: Number(form.compute_relay_pool_id),
+          }),
+        }
+      : { ofc_peer_listen_port: Number(form.ofc_peer_listen_port) }),
     name: form.name.trim(),
     ip: form.ip.trim(),
     ip_manual_override: form.ip_manual_override,
@@ -147,19 +206,23 @@ function toPayload(
 export function NodeEditorDialog({
   open,
   node,
+  nodeType = node?.node_type ?? 'edge_node',
   submitting,
   onClose,
   onSubmit,
 }: {
   open: boolean;
   node: NodeItem | null;
+  nodeType?: NodeType;
   submitting: boolean;
   onClose: () => void;
   onSubmit: (payload: NodeMutationPayload) => Promise<void>;
 }) {
   const t = useTranslations('nodes');
+  const compute = useTranslations('compute');
   const tc = useTranslations('common');
-  const nodeSchema = buildNodeSchema(t);
+  const isCompute = nodeType === 'compute_node';
+  const nodeSchema = buildNodeSchema(t, compute);
   const form = useForm<NodeFormValues>({
     resolver: zodResolver(nodeSchema),
     defaultValues: buildFormValues(node),
@@ -171,7 +234,7 @@ export function NodeEditorDialog({
   const tagsQuery = useQuery({
     queryKey: nodeTagQueryKey,
     queryFn: () => NodeTagService.list(),
-    enabled: open,
+    enabled: open && !isCompute,
   });
 
   useEffect(() => {
@@ -191,7 +254,7 @@ export function NodeEditorDialog({
   const geoManualOverride = form.watch('geo_manual_override');
 
   const submitForm = async (values: NodeFormValues) => {
-    await onSubmit(toPayload(values, tagState));
+    await onSubmit(toPayload(nodeType, values, tagState));
   };
 
   return (
@@ -199,9 +262,17 @@ export function NodeEditorDialog({
       <DialogContent className='max-h-[90vh] overflow-y-auto'>
         <DialogHeader>
           <DialogTitle>
-            {node ? t('editor.editTitle') : t('editor.createTitle')}
+            {node
+              ? t('editor.editTitle')
+              : isCompute
+                ? compute('createInstance')
+                : t('editor.createTitle')}
           </DialogTitle>
-          <DialogDescription>{t('editor.description')}</DialogDescription>
+          <DialogDescription>
+            {isCompute
+              ? compute('instanceEditorDescription')
+              : t('editor.description')}
+          </DialogDescription>
         </DialogHeader>
 
         <form
@@ -223,6 +294,14 @@ export function NodeEditorDialog({
             ) : null}
           </div>
 
+          {isCompute && (
+            <ComputeConnectionFields
+              form={form}
+              open={open}
+              legacy={!!node && !node.compute_connection_mode}
+            />
+          )}
+
           <div className='space-y-2'>
             <Label htmlFor='node-ip'>{t('editor.ip')}</Label>
             <Input
@@ -239,117 +318,158 @@ export function NodeEditorDialog({
 
           <div className='space-y-2'>
             <Label htmlFor='node-network-group'>
-              {t('editor.networkGroup')}
+              {isCompute ? compute('networkGroup') : t('editor.networkGroup')}
             </Label>
             <Input
               id='node-network-group'
-              placeholder={t('editor.networkGroupPlaceholder')}
+              aria-describedby='node-network-group-description'
+              placeholder={
+                isCompute ? undefined : t('editor.networkGroupPlaceholder')
+              }
               {...form.register('network_group')}
             />
-            <p className='text-xs text-muted-foreground'>
-              {t('editor.networkGroupDesc')}
+            <p
+              id='node-network-group-description'
+              className='text-xs text-muted-foreground'
+            >
+              {isCompute
+                ? compute('networkGroupDescription')
+                : t('editor.networkGroupDesc')}
             </p>
           </div>
 
-          <div className='grid gap-3 sm:grid-cols-3'>
+          {!isCompute && (
             <div className='space-y-1.5'>
-              <Label htmlFor='node-cap-bw'>{t('editor.capBandwidth')}</Label>
+              <Label htmlFor='node-ofc-port'>
+                {t('editor.ofcPeerListenPort')}
+              </Label>
               <Input
-                id='node-cap-bw'
+                id='node-ofc-port'
                 type='number'
-                min={0}
-                step={100}
-                {...form.register('capacity_bandwidth_mbps')}
+                min={1}
+                max={65535}
+                step={1}
+                aria-describedby='node-ofc-port-detail'
+                aria-invalid={!!form.formState.errors.ofc_peer_listen_port}
+                {...form.register('ofc_peer_listen_port')}
               />
+              <p
+                id='node-ofc-port-detail'
+                className={
+                  form.formState.errors.ofc_peer_listen_port
+                    ? 'text-xs text-destructive'
+                    : 'text-xs text-muted-foreground'
+                }
+              >
+                {form.formState.errors.ofc_peer_listen_port?.message ??
+                  t('editor.ofcPeerListenPortDesc')}
+              </p>
             </div>
-            <div className='space-y-1.5'>
-              <Label htmlFor='node-cap-conn'>{t('editor.capConns')}</Label>
-              <Input
-                id='node-cap-conn'
-                type='number'
-                min={0}
-                step={1000}
-                {...form.register('capacity_connections')}
-              />
-            </div>
-            <div className='space-y-1.5'>
-              <Label htmlFor='node-cap-weight'>{t('editor.capWeight')}</Label>
-              <Input
-                id='node-cap-weight'
-                type='number'
-                min={0}
-                step={10}
-                {...form.register('capacity_weight')}
-              />
-            </div>
-          </div>
+          )}
 
-          <div className='space-y-2 rounded-lg border border-dashed p-3'>
-            <div>
-              <p className='text-sm font-medium'>{t('editor.routingTags')}</p>
-              <p className='text-xs text-muted-foreground'>
-                {t('editor.routingTagsDesc')}
-              </p>
-            </div>
-            {(tagsQuery.data ?? []).length === 0 ? (
-              <p className='text-xs text-muted-foreground'>
-                {t('editor.noRoutingTags')}
-              </p>
-            ) : (
-              <div className='space-y-2'>
-                {(tagsQuery.data ?? []).map((tag) => {
-                  const selected = tagState[tag.slug] !== undefined;
-                  return (
-                    <div
-                      key={tag.id}
-                      className='flex items-center justify-between gap-2 rounded-md border border-dashed px-2.5 py-1.5'
-                    >
-                      <label className='flex cursor-pointer items-center gap-2 text-sm'>
-                        <Checkbox
-                          checked={selected}
-                          onCheckedChange={(checked) => {
-                            setTagState((prev) => {
-                              const next = { ...prev };
-                              if (checked) {
-                                next[tag.slug] = prev[tag.slug] ?? '';
-                              } else {
-                                delete next[tag.slug];
-                              }
-                              return next;
-                            });
-                          }}
-                        />
-                        <span>{tag.name}</span>
-                        <Badge
-                          variant='outline'
-                          className='font-mono text-[10px]'
-                        >
-                          {tag.slug}
-                        </Badge>
-                      </label>
-                      {selected ? (
-                        <Input
-                          type='number'
-                          step='0.1'
-                          min='0.01'
-                          max='100'
-                          className='h-7 w-28 text-xs'
-                          placeholder={String(tag.default_weight)}
-                          value={tagState[tag.slug] ?? ''}
-                          onChange={(e) =>
-                            setTagState((prev) => ({
-                              ...prev,
-                              [tag.slug]: e.target.value,
-                            }))
-                          }
-                        />
-                      ) : null}
-                    </div>
-                  );
-                })}
+          {!isCompute && (
+            <div className='grid gap-3 sm:grid-cols-3'>
+              <div className='space-y-1.5'>
+                <Label htmlFor='node-cap-bw'>{t('editor.capBandwidth')}</Label>
+                <Input
+                  id='node-cap-bw'
+                  type='number'
+                  min={0}
+                  step={100}
+                  {...form.register('capacity_bandwidth_mbps')}
+                />
               </div>
-            )}
-          </div>
+              <div className='space-y-1.5'>
+                <Label htmlFor='node-cap-conn'>{t('editor.capConns')}</Label>
+                <Input
+                  id='node-cap-conn'
+                  type='number'
+                  min={0}
+                  step={1000}
+                  {...form.register('capacity_connections')}
+                />
+              </div>
+              <div className='space-y-1.5'>
+                <Label htmlFor='node-cap-weight'>{t('editor.capWeight')}</Label>
+                <Input
+                  id='node-cap-weight'
+                  type='number'
+                  min={0}
+                  step={10}
+                  {...form.register('capacity_weight')}
+                />
+              </div>
+            </div>
+          )}
+
+          {!isCompute && (
+            <div className='space-y-2 rounded-lg border border-dashed p-3'>
+              <div>
+                <p className='text-sm font-medium'>{t('editor.routingTags')}</p>
+                <p className='text-xs text-muted-foreground'>
+                  {t('editor.routingTagsDesc')}
+                </p>
+              </div>
+              {(tagsQuery.data ?? []).length === 0 ? (
+                <p className='text-xs text-muted-foreground'>
+                  {t('editor.noRoutingTags')}
+                </p>
+              ) : (
+                <div className='space-y-2'>
+                  {(tagsQuery.data ?? []).map((tag) => {
+                    const selected = tagState[tag.slug] !== undefined;
+                    return (
+                      <div
+                        key={tag.id}
+                        className='flex items-center justify-between gap-2 rounded-md border border-dashed px-2.5 py-1.5'
+                      >
+                        <label className='flex cursor-pointer items-center gap-2 text-sm'>
+                          <Checkbox
+                            checked={selected}
+                            onCheckedChange={(checked) => {
+                              setTagState((prev) => {
+                                const next = { ...prev };
+                                if (checked) {
+                                  next[tag.slug] = prev[tag.slug] ?? '';
+                                } else {
+                                  delete next[tag.slug];
+                                }
+                                return next;
+                              });
+                            }}
+                          />
+                          <span>{tag.name}</span>
+                          <Badge
+                            variant='outline'
+                            className='font-mono text-[10px]'
+                          >
+                            {tag.slug}
+                          </Badge>
+                        </label>
+                        {selected ? (
+                          <Input
+                            type='number'
+                            step='0.1'
+                            min='0.01'
+                            max='100'
+                            className='h-7 w-28 text-xs'
+                            placeholder={String(tag.default_weight)}
+                            value={tagState[tag.slug] ?? ''}
+                            onChange={(e) =>
+                              setTagState((prev) => ({
+                                ...prev,
+                                [tag.slug]: e.target.value,
+                              }))
+                            }
+                          />
+                        ) : null}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+          )}
 
           <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
             <div>
@@ -366,25 +486,27 @@ export function NodeEditorDialog({
             />
           </div>
 
-          <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
-            <div>
-              <p className='text-sm font-medium'>{t('editor.autoUpdate')}</p>
-              <p className='text-xs text-muted-foreground'>
-                {t(
-                  node && !node.edge_update_supported
-                    ? 'edge.updateUnsupported'
-                    : 'editor.autoUpdateDesc',
-                )}
-              </p>
+          {!isCompute && (
+            <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
+              <div>
+                <p className='text-sm font-medium'>{t('editor.autoUpdate')}</p>
+                <p className='text-xs text-muted-foreground'>
+                  {t(
+                    node && !node.edge_update_supported
+                      ? 'edge.updateUnsupported'
+                      : 'editor.autoUpdateDesc',
+                  )}
+                </p>
+              </div>
+              <Switch
+                aria-label={t('editor.autoUpdate')}
+                checked={form.watch('auto_update_enabled')}
+                onCheckedChange={(checked) =>
+                  form.setValue('auto_update_enabled', checked)
+                }
+              />
             </div>
-            <Switch
-              aria-label={t('editor.autoUpdate')}
-              checked={form.watch('auto_update_enabled')}
-              onCheckedChange={(checked) =>
-                form.setValue('auto_update_enabled', checked)
-              }
-            />
-          </div>
+          )}
 
           <div className='flex items-center justify-between rounded-lg border px-3 py-2'>
             <div>
@@ -432,7 +554,9 @@ export function NodeEditorDialog({
                 ? t('editor.saving')
                 : node
                   ? t('editor.saveEdit')
-                  : t('editor.createAction')}
+                  : isCompute
+                    ? compute('createInstance')
+                    : t('editor.createAction')}
             </Button>
           </DialogFooter>
         </form>

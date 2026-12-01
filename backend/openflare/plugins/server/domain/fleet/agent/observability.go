@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package agent
 
@@ -163,6 +163,7 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 		return nil, nil
 	}
 
+	qualityEnabled := repository.IsNetworkQualityEnabled(ctx)
 	records := make([]*model.OpenFlareAccessLog, 0, total)
 	appendLogs := func(logs []protocol.NodeAccessLog) error {
 		for _, item := range logs {
@@ -179,11 +180,11 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 			requestTimeMs := max(item.RequestTimeMs, 0)
 			normalizedIP := normalizeAccessLogIP(item.RemoteAddr)
 			var clientASN uint32
-			var clientCountry, clientRegion, geoSource string
+			var clientCountry, clientRegion, ipFamily, geoSource string
 			var clientLat, clientLon *float64
 			var geoAccuracyKm float64
-			ipFamily := pkgnetintel.DetectIPFamily(normalizedIP)
-			if normalizedIP != "" {
+			if qualityEnabled && normalizedIP != "" {
+				ipFamily = pkgnetintel.DetectIPFamily(normalizedIP)
 				if lookup := netintel.LookupIP(normalizedIP); lookup != nil {
 					clientASN = lookup.ASN
 					clientCountry = lookup.CountryISO
@@ -212,7 +213,7 @@ func buildNodeAccessLogRecords(ctx context.Context, nodeID string, direct []prot
 				ClientASN:     clientASN,
 				TCPRTTUs:      item.TCPRTTUs,
 			}
-			if clientASN > 0 && item.TCPRTTUs > 0 {
+			if qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
 				netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
 					NodeID:        nodeID,
 					ClientIP:      normalizedIP,

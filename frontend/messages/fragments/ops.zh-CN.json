@@ -175,7 +175,7 @@
       "previous": "上一页",
       "next": "下一页"
     },
-    "title": "节点管理",
+    "title": "边缘节点",
     "manageTags": "标签管理",
     "tags": {
       "title": "节点路由标签",
@@ -251,7 +251,8 @@
     "dispatching": "下发中...",
     "viewUpgrade": "查看升级",
     "tabOverview": "概览",
-    "tabManage": "状态与部署",
+    "tabProxy": "代理",
+    "tabDeploymentSettings": "部署与设置",
     "tabLogs": "日志",
     "runtimeLogs": {
       "title": "节点运行日志",
@@ -350,6 +351,9 @@
       "namePlaceholder": "例如 edge-hk-01",
       "ip": "节点 IP",
       "ipPlaceholder": "可选，接入后自动上报",
+      "ofcPeerListenPort": "OFC 互联端口",
+      "ofcPeerListenPortDesc": "UDP 端口。互联使用节点列表中当前的公网 IP，IP 变化后自动更新。",
+      "errOFCPeerListenPort": "请输入 1 至 65535 之间的整数。",
       "networkGroup": "线路分组",
       "networkGroupPlaceholder": "可选，例如 cn2-gia、cmi、bgp",
       "networkGroupDesc": "标识同机房差异化线路产品，用于冷启动延迟预测与同组节点回退策略限制。",
@@ -379,6 +383,12 @@
       "errVhostPort": "请输入有效的 VHost 端口"
     },
     "install": {
+      "computeTitle": "计算实例部署",
+      "computeDesc": "使用实例专属令牌将 OpenFlare Compute 接入主控。",
+      "computeToken": "实例令牌",
+      "computeScriptLabel": "安装或更新（Linux）",
+      "computeScriptHint": "在目标主机执行此命令。首次安装使用上方地址和令牌。已安装时，命令按所选版本更新并重启服务，沿用现有配置。",
+      "canaryVersion": "Canary",
       "edgeTitle": "边缘节点部署",
       "edgeDesc": "使用 Agent Token 将边缘节点接入控制端。",
       "edgeScriptLabel": "本地部署（OpenFlare Edge / Linux）",
@@ -452,6 +462,11 @@
       "agentVersion": "Agent 版本",
       "nginxVersion": "Nginx 版本",
       "autoUpdate": "自动更新",
+      "actionsTitle": "节点操作",
+      "forceSyncHint": "要求已连接的节点重新拉取当前代理配置。",
+      "quarantineHint": "吊销接入令牌并断开与主控的连接。",
+      "unquarantineHint": "生成新令牌，供节点重新部署和接入。",
+      "deleteHint": "移除此节点。再次接入时需要重新创建。",
       "runtimeMessages": "运行消息",
       "runtimeMessagesDesc": "OpenFlare Edge 与 Agent 上报的状态说明",
       "openrestyMessage": "OpenFlare Edge 状态消息",
@@ -621,16 +636,16 @@
       "unknownLabel": "未知"
     },
     "networkTrend": {
-      "title": "24 小时网络趋势",
-      "description": "按小时展示已提供/接收数据（访问日志）；摘要为近 24 小时总量。",
+      "title": "代理流量趋势",
+      "description": "根据 HTTP 访问日志，按小时汇总近 24 小时的请求和响应字节数。",
       "summaryHint": "近 24 小时",
       "received": "接收数据",
       "provided": "已提供数据"
     },
     "diskIo": {
       "title": "24 小时磁盘 IO 趋势",
-      "description": "按小时展示磁盘读写速率（B/s），辅助判断日志放大、缓存抖动或磁盘压力。",
-      "summaryHint": "近 24 小时 · 平均速率",
+      "description": "按小时展示磁盘读写速率。",
+      "summaryHint": "24 小时平均",
       "read": "磁盘读",
       "write": "磁盘写"
     },

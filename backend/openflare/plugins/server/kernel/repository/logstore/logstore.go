@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package logstore 提供日志/分析存储抽象：上层只面向本包接口，
 // 禁止在 apps 层直接触碰 ClickHouse 驱动或 db.ChConn/db.ChDB。
@@ -60,6 +60,13 @@ type AccessLogStore interface {
 
 // ObservabilityStore 可观测表（metric snapshots / ping records / network quality samples）。
 type ObservabilityStore interface {
+	InsertComputeMetricSnapshot(ctx context.Context, row analyticsmodel.ComputeMetricSnapshot) error
+	BatchInsertComputeMetricSnapshots(ctx context.Context, rows []analyticsmodel.ComputeMetricSnapshot) error
+	ComputeMetricBuckets(ctx context.Context, filter analyticsmodel.ComputeMetricQuery) ([]analyticsmodel.ComputeMetricBucket, error)
+	ListComputeMetricSnapshotsForMigration(ctx context.Context, afterID uint64, limit int) ([]analyticsmodel.ComputeMetricSnapshot, error)
+	DeleteAllComputeMetricSnapshots(ctx context.Context) (int64, error)
+	DeleteComputeMetricSnapshotsBefore(ctx context.Context, cutoff time.Time) (int64, error)
+
 	InsertMetricSnapshot(ctx context.Context, record *model.OpenFlareMetricSnapshot) error
 	ListMetricSnapshots(ctx context.Context, nodeID string, since time.Time, limit int) ([]*model.OpenFlareMetricSnapshot, error)
 	ListLatestMetricSnapshots(ctx context.Context, nodeID string, since time.Time) ([]*model.OpenFlareMetricSnapshot, error)

@@ -175,7 +175,7 @@
       "previous": "Previous",
       "next": "Next"
     },
-    "title": "Nodes",
+    "title": "Edge nodes",
     "manageTags": "Manage Tags",
     "tags": {
       "title": "Node Routing Tags",
@@ -251,7 +251,8 @@
     "dispatching": "Dispatching...",
     "viewUpgrade": "View upgrade",
     "tabOverview": "Overview",
-    "tabManage": "Status & deploy",
+    "tabProxy": "Proxy",
+    "tabDeploymentSettings": "Deployment & settings",
     "tabLogs": "Logs",
     "runtimeLogs": {
       "title": "Node runtime logs",
@@ -350,6 +351,9 @@
       "namePlaceholder": "e.g. edge-hk-01",
       "ip": "Node IP",
       "ipPlaceholder": "Optional; reported automatically after join",
+      "ofcPeerListenPort": "OFC peer port",
+      "ofcPeerListenPortDesc": "UDP port. Peers use the current public IP in the node list and update when it changes.",
+      "errOFCPeerListenPort": "Enter an integer from 1 to 65535.",
       "networkGroup": "Network group",
       "networkGroupPlaceholder": "Optional, e.g. cn2-gia, cmi, bgp",
       "networkGroupDesc": "Identifies co-located transit product tiers so cold-start prediction matches sibling nodes on comparable routing lines.",
@@ -379,6 +383,12 @@
       "errVhostPort": "Enter a valid VHost port"
     },
     "install": {
+      "computeTitle": "Compute instance deployment",
+      "computeDesc": "Connect OpenFlare Compute to the controller with this instance token.",
+      "computeToken": "Instance token",
+      "computeScriptLabel": "Install or update on Linux",
+      "computeScriptHint": "Run this command on the target host. A new installation uses the address and token above. An update installs the selected version and restarts the service with its existing configuration.",
+      "canaryVersion": "Canary",
       "edgeTitle": "Edge node deploy",
       "edgeDesc": "Use the Agent Token to join an edge node to the control plane.",
       "edgeScriptLabel": "Local deployment (OpenFlare Edge / Linux)",
@@ -452,6 +462,11 @@
       "agentVersion": "Agent version",
       "nginxVersion": "Nginx version",
       "autoUpdate": "Auto update",
+      "actionsTitle": "Node actions",
+      "forceSyncHint": "Ask the connected node to fetch the active proxy configuration again.",
+      "quarantineHint": "Revoke the node token and disconnect it from the controller.",
+      "unquarantineHint": "Issue a new token so the node can be deployed and connected again.",
+      "deleteHint": "Remove this node. Create a new node to connect it again.",
       "runtimeMessages": "Runtime messages",
       "runtimeMessagesDesc": "Status notes reported by OpenFlare Edge and Agent",
       "openrestyMessage": "OpenFlare Edge status message",
@@ -621,16 +636,16 @@
       "unknownLabel": "Unknown"
     },
     "networkTrend": {
-      "title": "24-hour network trend",
-      "description": "Hourly data served / received from access logs; summary is the last-24h total.",
+      "title": "Proxy traffic trend",
+      "description": "Hourly request and response bytes from HTTP access logs over the past 24 hours.",
       "summaryHint": "Last 24 hours",
       "received": "Data received",
       "provided": "Data served"
     },
     "diskIo": {
       "title": "24-hour disk IO trend",
-      "description": "Hourly disk read/write rate (B/s) to spot log amplification, cache jitter, or disk pressure.",
-      "summaryHint": "Last 24 hours · average rate",
+      "description": "Hourly disk read and write rates.",
+      "summaryHint": "24-hour average",
       "read": "Disk read",
       "write": "Disk write"
     },

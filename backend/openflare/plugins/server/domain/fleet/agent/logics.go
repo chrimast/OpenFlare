@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package agent
 
@@ -191,25 +191,46 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		reportedAt = *authNode.LastSeenAt
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
+	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
+	if len(payload.ComputePathObservations) > 0 {
+		if obsErr := compute.PersistEdgeComputeObservations(ctx, authNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
+			logger.ErrorF(ctx, "persist compute path observations for edge %s: %v", authNode.NodeID, obsErr)
+		}
+	}
 
 	settings := buildAgentSettings(ctx, restartEdgeNow)
 	if err := reconcileHeartbeatEdgeUpdate(ctx, authNode, payload, settings); err != nil {
 		return nil, err
 	}
+	ctx = withOFCPolicy(ctx, authNode)
+	refreshOFCTopology(ctx, authNode)
 	result := &HeartbeatResponse{
 		Config:        configManifest(ctx, authNode, payload.LatestConfigVersion),
 		Node:          authNode,
 		AgentSettings: settings,
 	}
 	if payload.ComputeRoutingSupported {
-		routes, routeErr := tunnel.BuildComputeRoutes(ctx, authNode)
-		if routeErr != nil {
-			logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, routeErr)
-		} else {
-			result.ComputeRoutes = &routes
-		}
+		populateEdgeComputeRouting(ctx, authNode, result)
 	}
 	return result, nil
+}
+
+func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse) {
+	if releases, err := repository.ListActiveComputeReleases(ctx); err != nil {
+		logger.ErrorF(ctx, "describe active Compute releases for edge %s: %v", authNode.NodeID, err)
+	} else {
+		result.ComputeReleases = &releases
+	}
+	if routes, err := compute.BuildComputeRoutes(ctx, authNode); err != nil {
+		logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, err)
+	} else {
+		result.ComputeRoutes = &routes
+	}
+	if probes, err := compute.BuildComputeEdgeProbes(ctx, authNode); err != nil {
+		logger.ErrorF(ctx, "describe compute probes for edge %s: %v", authNode.NodeID, err)
+	} else {
+		result.ComputeProbes = &probes
+	}
 }
 
 func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {

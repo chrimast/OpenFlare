@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 // Package smartdns implements SmartDNS control-plane APIs, decision compilation, node scoring, and the embedded Go authoritative DNS server.
 package smartdns
@@ -561,6 +561,7 @@ func buildEmbeddedClientProfile(clientIP net.IP, qtypeName string, fromECS bool)
 		profile.GeoSource = lookup.GeoSource
 		profile.AnycastStatus = lookup.AnycastStatus
 	}
+	fillClientGeoFallback(clientIP, &profile, nil)
 	return profile
 }
 

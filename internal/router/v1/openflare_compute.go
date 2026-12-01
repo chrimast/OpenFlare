@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package v1
 
@@ -14,7 +14,10 @@ func registerOpenFlareComputeRoutes(group *gin.RouterGroup) {
 	routes := group.Group("/compute", openFlareAdminMiddlewares()...)
 	httpx.RegisterCollection(routes, "GET", compute.ListProjectsHandler)
 	httpx.RegisterCollection(routes, "POST", compute.CreateProjectHandler)
+	routes.GET("/:id", compute.GetProjectHandler)
+	routes.GET("/:id/metrics", compute.MetricsHandler)
 	routes.GET("/:id/deployments", compute.ListDeploymentsHandler)
+	routes.GET("/:id/deployments/:deployment_id", compute.GetDeploymentHandler)
 	routes.POST("/:id/deployments", compute.UploadDeploymentHandler)
 	routes.POST("/:id/prepare", compute.PrepareHandler)
 	routes.POST("/:id/activate", compute.ActivateHandler)
@@ -25,6 +28,7 @@ func registerComputeAgentRoutes(group *gin.RouterGroup) {
 	routes := group.Group("/compute", agent.ComputeAuth())
 	routes.POST("/heartbeat", agent.ComputeHeartbeatHandler)
 	routes.GET("/assignments", agent.PullComputeAssignmentsHandler)
+	routes.POST("/relays/negotiate", agent.NegotiateComputeRelaysHandler)
 	deployments := routes.Group("/projects/:project_id/deployments/:deployment_id")
 	deployments.GET("/package", agent.DownloadComputePackageHandler)
 	deployments.POST("/claim", agent.ClaimComputePreparationHandler)

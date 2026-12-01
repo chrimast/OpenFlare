@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Apache-2.0
+// SPDX-License-Identifier: Elastic-2.0
 
 package netquality
 
@@ -25,6 +25,12 @@ func RunRollup(ctx context.Context) (*RollupSummary, error) {
 	started := time.Now()
 	if !repository.Available(ctx) {
 		return nil, fmt.Errorf("database not initialized")
+	}
+	if !repository.IsNetworkQualityEnabled(ctx) {
+		return &RollupSummary{
+			Skipped:    true,
+			DurationMs: time.Since(started).Milliseconds(),
+		}, nil
 	}
 	if err := FlushNow(ctx); err != nil {
 		logger.WarnF(ctx, "[NetQuality] pre-rollup passive flush warning: %v", err)
