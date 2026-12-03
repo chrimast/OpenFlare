@@ -21,11 +21,20 @@ import (
 
 func TestS3RangeRequiresExactResponse(t *testing.T) {
 	endpoint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/bucket/backup" && r.Header.Get("Authorization") != "" {
+			_, _ = io.WriteString(w, "backup")
+			return
+		}
 		if r.Header.Get("Range") != "bytes=1-3" {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		if r.URL.Path == "/bucket/valid" {
+			if r.URL.Query().Has("X-Amz-Signature") &&
+				(r.Header.Get("X-Agent-Token") != "" || r.URL.Query().Get("X-Amz-Expires") != "60") {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
 			w.Header().Set("Content-Range", "bytes 1-3/5")
 			w.Header().Set("Content-Length", "3")
 			w.WriteHeader(http.StatusPartialContent)
@@ -48,8 +57,24 @@ func TestS3RangeRequiresExactResponse(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, obj.Body.Close())
 	require.Equal(t, "bcd", string(data))
+	signed, err := PresignRead(ctx, backend, "valid", time.Minute)
+	require.NoError(t, err)
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, signed, nil)
+	require.NoError(t, err)
+	require.NotEmpty(t, request.URL.Query().Get("X-Amz-Signature"))
+	request.Header.Set("Range", span.requestHeader())
+	response, err := endpoint.Client().Do(request)
+	require.NoError(t, err)
+	require.NoError(t, response.Body.Close())
+	require.Equal(t, http.StatusPartialContent, response.StatusCode)
 	_, err = GetRange(ctx, backend, "ignores-range", span)
 	require.Error(t, err)
+	obj, err = GetFromOrigin(ctx, backend, "backup")
+	require.NoError(t, err)
+	data, err = io.ReadAll(obj.Body)
+	require.NoError(t, err)
+	require.NoError(t, obj.Body.Close())
+	require.Equal(t, "backup", string(data))
 }
 
 func TestStorageCache(t *testing.T) {

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"Wavelet/openflare/plugins/server/kernel/model"
 )
@@ -19,16 +20,20 @@ const (
 	ofcEndpointColumns          = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
-// CountComputeInstancesInRelayPool counts instances configured to use a relay pool.
-func CountComputeInstancesInRelayPool(ctx context.Context, poolID uint) (int64, error) {
+// SingleOpenFlareOwner returns the only active administrator, when there is one.
+func SingleOpenFlareOwner(ctx context.Context) (uint64, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
 		return 0, errors.New(errDatabaseNotInitialized)
 	}
-	var count int64
-	err := conn.Model(&model.OpenFlareNode{}).
-		Where("compute_relay_pool_id = ?", poolID).Count(&count).Error
-	return count, err
+	const uniqueAdminQueryLimit = 2
+	var ids []uint64
+	err := conn.Model(&model.User{}).Where("is_active = ? AND is_admin = ? AND username <> ?", true, true, "system").
+		Limit(uniqueAdminQueryLimit).Pluck("id", &ids).Error
+	if err != nil || len(ids) != 1 {
+		return 0, err
+	}
+	return ids[0], nil
 }
 
 // ListOpenFlareNodes returns all nodes ordered by id desc.
@@ -93,11 +98,14 @@ func ListOpenFlareOFCProbeWindow(ctx context.Context, node *model.OpenFlareNode,
 }
 
 func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, since time.Time, perSide int, columns string) ([]model.OpenFlareNode, error) {
+	if node == nil || node.OwnerUserID == 0 {
+		return nil, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	query := liveOFCMembers(conn, node.NetworkGroup, since).Select(columns)
+	query := liveOFCMembers(conn, node.OFCScope(), since).Select(columns)
 	var lower, upper []model.OpenFlareNode
 	if err := query.Session(&gorm.Session{}).Where("node_id < ?", node.NodeID).Order("node_id DESC").Limit(perSide).Find(&lower).Error; err != nil {
 		return nil, err
@@ -108,20 +116,28 @@ func listOpenFlareOFCWindow(ctx context.Context, node *model.OpenFlareNode, sinc
 	return append(lower, upper...), nil
 }
 
-// ListOpenFlareOFCFillCandidates filters configured owners to live members of their group.
-func ListOpenFlareOFCFillCandidates(ctx context.Context, group string, ids []string, since time.Time) ([]model.OpenFlareNode, error) {
+// ListOpenFlareOFCFillCandidates returns the same bounded live candidate list for each member.
+func ListOpenFlareOFCFillCandidates(ctx context.Context, scope model.OFCScope, since time.Time) ([]model.OpenFlareNode, error) {
+	if scope.OwnerUserID == 0 {
+		return nil, nil
+	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	var nodes []model.OpenFlareNode
-	err := liveOFCMembers(conn, group, since).Select("node_id", "ip").Where("node_id IN ?", ids).Find(&nodes).Error
+	query := liveOFCMembers(conn, scope, since).Select("node_id", "ip")
+	const maxFillCandidates = 16 // Edge OFC peer protocol limit.
+	err := query.Order("node_id ASC").Limit(maxFillCandidates).Find(&nodes).Error
 	return nodes, err
 }
 
-func liveOFCMembers(conn *gorm.DB, group string, since time.Time) *gorm.DB {
+func liveOFCMembers(conn *gorm.DB, scope model.OFCScope, since time.Time) *gorm.DB {
+	if scope.OwnerUserID == 0 {
+		return conn.Model(&model.OpenFlareNode{}).Where("1 = 0")
+	}
 	return conn.Model(&model.OpenFlareNode{}).
-		Where("network_group = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", group).
+		Where("owner_user_id = ? AND ofc_peer_port > 0 AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", scope.OwnerUserID).
 		Where("last_seen_at >= ?", since)
 }
 
@@ -173,6 +189,27 @@ func CreateOpenFlareNode(ctx context.Context, node *model.OpenFlareNode) error {
 	return conn.Create(node).Error
 }
 
+// CreateOpenFlareNodeWithTags persists the identity and its initial bindings together.
+func CreateOpenFlareNodeWithTags(ctx context.Context, node *model.OpenFlareNode, tags []NodeTagBindingSpec) error {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return errors.New(errDatabaseNotInitialized)
+	}
+	return WithTunnelPortLock(func() error {
+		return conn.Transaction(func(tx *gorm.DB) error {
+			if err := tx.Create(node).Error; err != nil {
+				return err
+			}
+			if tags != nil {
+				if err := replaceOpenFlareNodeTagBindings(tx, node, tags); err != nil {
+					return err
+				}
+			}
+			return initializeTunnelIngress(tx, node)
+		})
+	})
+}
+
 // SaveOpenFlareNode persists node changes.
 func SaveOpenFlareNode(ctx context.Context, node *model.OpenFlareNode) error {
 	conn := DB(ctx)
@@ -192,6 +229,27 @@ func UpdateOpenFlareNodeFields(ctx context.Context, node *model.OpenFlareNode, f
 		return conn.Save(node).Error
 	}
 	return conn.Model(node).Select(fields).Updates(node).Error
+}
+
+// UpdateOpenFlareNodeWithTags serializes updates to the node and its bindings.
+func UpdateOpenFlareNodeWithTags(ctx context.Context, node *model.OpenFlareNode, tags []NodeTagBindingSpec, fields ...string) error {
+	if tags == nil {
+		return UpdateOpenFlareNodeFields(ctx, node, fields...)
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return errors.New(errDatabaseNotInitialized)
+	}
+	return conn.Transaction(func(tx *gorm.DB) error {
+		result := tx.Model(node).Select(fields).Updates(node)
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected == 0 {
+			return gorm.ErrRecordNotFound
+		}
+		return replaceOpenFlareNodeTagBindings(tx, node, tags)
+	})
 }
 
 // AcknowledgeOpenFlareEdgeUpdate clears only the update the running Edge confirmed.
@@ -218,20 +276,56 @@ func UpdateOpenFlareNodeColumns(ctx context.Context, node *model.OpenFlareNode, 
 	return conn.Model(node).Updates(changes).Error
 }
 
-// UpdateOpenFlareNodeRuntime guards agent reports against a concurrent engine change or token rotation.
-func UpdateOpenFlareNodeRuntime(ctx context.Context, node *model.OpenFlareNode, engine string, changes map[string]any) error {
+// UpdateOpenFlareNodeRuntime updates an authenticated report and returns the state it replaced.
+func UpdateOpenFlareNodeRuntime(ctx context.Context, node, previous *model.OpenFlareNode, changes map[string]any) (*model.OpenFlareNode, error) {
+	conn := db.DB(db.WithPrimaryReads(ctx))
+	if conn == nil {
+		return nil, errors.New(errDatabaseNotInitialized)
+	}
+	changes["status"] = node.Status
+	changes["openresty_status"] = node.OpenrestyStatus
+	query := conn.Model(&model.OpenFlareNode{}).
+		Where("id = ? AND engine = ? AND access_token = ?", node.ID, previous.Engine, node.AccessToken)
+	return updateOpenFlareNodeRuntime(query, previous, changes)
+}
+
+func updateOpenFlareNodeRuntime(query *gorm.DB, previous *model.OpenFlareNode, changes map[string]any) (*model.OpenFlareNode, error) {
+	for {
+		if previous == nil {
+			previous = new(model.OpenFlareNode)
+			if err := query.Session(&gorm.Session{}).
+				Select("node_id", "name", "node_type", "status", "openresty_status", "last_seen_at", "quarantined_at").
+				Take(previous).Error; err != nil {
+				return nil, err
+			}
+		}
+		result := query.Session(&gorm.Session{}).
+			Where("status = ? AND openresty_status = ?", previous.Status, previous.OpenrestyStatus).
+			Updates(changes)
+		if result.Error != nil {
+			return nil, result.Error
+		}
+		if result.RowsAffected != 0 {
+			return previous, nil
+		}
+		previous = nil
+	}
+}
+
+// MarkExpiredOpenFlareNodesOffline claims newly expired nodes before notifying subscribers.
+func MarkExpiredOpenFlareNodesOffline(ctx context.Context, now time.Time) ([]model.OpenFlareNode, error) {
 	conn := db.DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return nil, errors.New(errDatabaseNotInitialized)
 	}
-	result := conn.Model(node).Where("engine = ? AND access_token = ?", engine, node.AccessToken).Updates(changes)
-	if result.Error != nil {
-		return result.Error
-	}
-	if result.RowsAffected == 0 {
-		return gorm.ErrRecordNotFound
-	}
-	return nil
+	var nodes []model.OpenFlareNode
+	err := conn.Model(&nodes).Clauses(clause.Returning{Columns: []clause.Column{
+		{Name: "node_id"}, {Name: "name"}, {Name: "node_type"},
+	}}).
+		Where("status = ? AND (quarantined_at IS NULL OR quarantined_at = ?)", openFlareNodeStatusOnline, time.Time{}).
+		Where("last_seen_at < ? AND last_seen_at <> ?", now.Add(-model.OpenFlareNodeHeartbeatTimeout), time.Time{}).
+		UpdateColumn("status", "offline").Error
+	return nodes, err
 }
 
 // UpdateOpenFlareNodeFromApplyResult updates node status, last_seen, version and last_error after an apply report.
@@ -239,26 +333,19 @@ func UpdateOpenFlareNodeRuntime(ctx context.Context, node *model.OpenFlareNode, 
 func UpdateOpenFlareNodeFromApplyResult(ctx context.Context, nodeID, applyResult, version, message string, now time.Time) error {
 	conn := DB(ctx)
 	if conn == nil {
-		return errors.New(errDatabaseNotInitialized)
+		return nil, errors.New(errDatabaseNotInitialized)
 	}
 	return updateOpenFlareNodeFromApplyResultTx(conn, nodeID, applyResult, version, message, now)
 }
 
-func updateOpenFlareNodeFromApplyResultTx(tx *gorm.DB, nodeID, applyResult, version, message string, now time.Time) error {
-	record := &model.OpenFlareNode{}
-	if err := tx.Where("node_id = ?", nodeID).First(record).Error; err != nil {
-		return err
-	}
-	record.Status = openFlareNodeStatusOnline
-	lastSeen := now
-	record.LastSeenAt = &lastSeen
+func updateOpenFlareNodeFromApplyResultTx(tx *gorm.DB, nodeID, applyResult, version, message string, now time.Time) (*model.OpenFlareNode, error) {
+	query := tx.Model(&model.OpenFlareNode{}).Where("node_id = ?", nodeID)
+	changes := map[string]any{"status": openFlareNodeStatusOnline, colLastSeenAt: now, "last_error": message}
 	if applyResult == openFlareApplyResultSuccess {
-		record.CurrentVersion = version
-		record.LastError = ""
-	} else {
-		record.LastError = message
+		changes["current_version"] = version
+		changes["last_error"] = ""
 	}
-	return tx.Model(record).Select("status", "last_seen_at", "current_version", "last_error").Updates(record).Error
+	return updateOpenFlareNodeRuntime(query, nil, changes)
 }
 
 // DeleteOpenFlareNode removes a node by primary key.

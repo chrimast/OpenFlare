@@ -44,6 +44,18 @@ type Backend interface {
 	Test(ctx context.Context) error
 }
 
+// GetFromOrigin reads an object without using the backend's configured CDN.
+func GetFromOrigin(ctx context.Context, backend Backend, key string) (*Object, error) {
+	switch backend := backend.(type) {
+	case *s3Backend:
+		return backend.getFromOrigin(ctx, key)
+	case *ossBackend:
+		return backend.getFromOrigin(ctx, key)
+	default:
+		return backend.Get(ctx, key)
+	}
+}
+
 var (
 	cacheMutex       sync.RWMutex
 	activeDriver     Driver

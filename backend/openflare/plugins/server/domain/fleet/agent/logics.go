@@ -67,17 +67,20 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 }
 
 func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareNode) error {
-	changes := collectHeartbeatChanges(previous, current)
-	if len(changes) > 0 {
-		err := repository.UpdateOpenFlareNodeRuntime(ctx, current, previous.Engine, changes)
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return newAgentConflictError(errNodeEngineChanged)
-		}
-		if err != nil {
-			return err
-		}
+	replaced, err := repository.UpdateOpenFlareNodeRuntime(ctx, current, previous, collectHeartbeatChanges(previous, current))
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return newAgentConflictError(errNodeEngineChanged)
+	}
+	if err != nil {
+		return err
 	}
 	RefreshAccessTokenCache(ctx, current)
+	reportedAt := *current.LastSeenAt
+	listener.EmitNodeConnectionChanged(ctx, current, replaced.Status, current.Status, reportedAt)
+	if replaced.LastSeenAt != nil && !replaced.LastSeenAt.IsZero() &&
+		(current.NodeType == "" || current.NodeType == model.OpenFlareEdgeNodeType) {
+		listener.EmitNodeHealthChanged(ctx, current, normalizeOpenrestyStatus(replaced.OpenrestyStatus), current.OpenrestyStatus, reportedAt)
+	}
 	return nil
 }
 
@@ -94,6 +97,10 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	if err != nil {
 		return nil, err
 	}
+	ownerID, err := repository.SingleOpenFlareOwner(ctx)
+	if err != nil {
+		return nil, err
+	}
 
 	nodeName := payload.Name
 	if nodeName == "" {
@@ -101,6 +108,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	}
 
 	record := &model.OpenFlareNode{
+		OwnerUserID:      ownerID,
 		NodeID:           nodeID,
 		Name:             nodeName,
 		AccessToken:      accessToken,
@@ -113,13 +121,14 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	}
 	applyNodeRuntime(ctx, record, payload, false)
 
+	created := true
 	if registrationKey != "" {
-		record, err = repository.CreateOrGetOpenFlareDiscoveryNode(ctx, record)
+		record, created, err = repository.CreateOrGetOpenFlareDiscoveryNode(ctx, record)
 		if err == nil && (record.NodeType != nodeTypeEdge || subtle.ConstantTimeCompare([]byte(record.AccessToken), []byte(accessToken)) != 1) {
 			return nil, newAgentConflictError(errRegistrationCredentialChanged)
 		}
 	} else {
-		err = repository.CreateOpenFlareNode(ctx, record)
+		err = repository.CreateOpenFlareNodeWithTags(ctx, record, nil)
 	}
 	if err != nil {
 		if isUniqueConstraintError(err) {
@@ -129,6 +138,9 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	}
 	RefreshAccessTokenCache(ctx, record)
 	listener.EmitNodeRegistered(ctx, record.NodeID)
+	if created {
+		listener.EmitNodeConnectionChanged(ctx, record, "pending", record.Status, *record.LastSeenAt)
+	}
 	return &protocol.RegisterNodeResponse{
 		NodeID:      record.NodeID,
 		AccessToken: record.AccessToken,
@@ -191,6 +203,11 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		reportedAt = *authNode.LastSeenAt
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
+	if changed, proofErr := tunnel.VerifyEdgeTunnelReport(ctx, authNode, payload.TunnelIngress, reportedAt); proofErr != nil {
+		logger.ErrorF(ctx, "verify Tunnel ingress attachments for edge %s: %v", authNode.NodeID, proofErr)
+	} else if changed {
+		websocket.NotifyAgentConfigChanged(ctx)
+	}
 	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
 	if len(payload.ComputePathObservations) > 0 {
 		if obsErr := compute.PersistEdgeComputeObservations(ctx, authNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
@@ -204,31 +221,35 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	}
 	ctx = withOFCPolicy(ctx, authNode)
 	refreshOFCTopology(ctx, authNode)
+	if authNode.HasCapability(protocol.ComputeExecutorCapability) {
+		if err := repository.ReconcileComputeTargets(ctx, authNode); err != nil {
+			return nil, err
+		}
+	}
 	result := &HeartbeatResponse{
 		Config:        configManifest(ctx, authNode, payload.LatestConfigVersion),
 		Node:          authNode,
 		AgentSettings: settings,
 	}
 	if payload.ComputeRoutingSupported {
-		populateEdgeComputeRouting(ctx, authNode, result)
+		populateEdgeComputeRouting(ctx, authNode, result, payload.ComputeRollingSupported)
 	}
 	return result, nil
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse) {
-	if releases, err := repository.ListActiveComputeReleases(ctx); err != nil {
-		logger.ErrorF(ctx, "describe active Compute releases for edge %s: %v", authNode.NodeID, err)
-	} else {
-		result.ComputeReleases = &releases
+func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
+	build := compute.BuildComputeRouting
+	if rolling {
+		build = compute.BuildRollingComputeRouting
 	}
-	if routes, err := compute.BuildComputeRoutes(ctx, authNode); err != nil {
-		logger.ErrorF(ctx, "describe remote compute routes for edge %s: %v", authNode.NodeID, err)
-	} else {
-		result.ComputeRoutes = &routes
+	releases, routes, probes, err := build(ctx, authNode)
+	if err != nil {
+		logger.ErrorF(ctx, "describe Compute routing for edge %s: %v", authNode.NodeID, err)
+		return
 	}
-	if probes, err := compute.BuildComputeEdgeProbes(ctx, authNode); err != nil {
-		logger.ErrorF(ctx, "describe compute probes for edge %s: %v", authNode.NodeID, err)
-	} else {
+	result.ComputeReleases = &releases
+	result.ComputeRoutes = &routes
+	if probes != nil {
 		result.ComputeProbes = &probes
 	}
 }
@@ -278,9 +299,11 @@ func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*mod
 	}
 	if payload.Engine != enginePingora && sameEngineApplyLog(latest, payload.Engine) &&
 		model.IsRepeatSuccessApplyLog(latest, payload.Version, payload.Checksum, payload.Result) {
-		if err := repository.UpdateOpenFlareNodeFromApplyResult(ctx, payload.NodeID, payload.Result, payload.Version, payload.Message, now); err != nil {
+		previous, err := repository.UpdateOpenFlareNodeFromApplyResult(ctx, payload.NodeID, payload.Result, payload.Version, payload.Message, now)
+		if err != nil {
 			return nil, err
 		}
+		listener.EmitNodeConnectionChanged(ctx, previous, previous.Status, nodeStatusOnline, now)
 		return latest, nil
 	}
 
@@ -299,8 +322,12 @@ func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*mod
 		CreatedAt:           now,
 	}
 
-	if err := repository.CreateOpenFlareApplyLogAndUpdateNode(ctx, log, payload.Result, payload.Version, payload.Message); err != nil {
+	previous, err := repository.CreateOpenFlareApplyLogAndUpdateNode(ctx, log, payload.Result, payload.Version, payload.Message)
+	if err != nil {
 		return nil, err
+	}
+	if previous != nil {
+		listener.EmitNodeConnectionChanged(ctx, previous, previous.Status, nodeStatusOnline, now)
 	}
 	return log, nil
 }

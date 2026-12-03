@@ -16,15 +16,15 @@ import (
 	"sync/atomic"
 	"time"
 
-	ofgeoip "github.com/Rain-kl/Wavelet/internal/apps/openflare/geoip"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/platform/lifecycle"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"gorm.io/gorm"
 )
 
@@ -309,8 +309,16 @@ func buildSnapshotNode(
 	country := lookupNodeCountry(n.IP)
 	snapTags := make([]protocol.DNSSnapshotTag, 0, len(tags))
 	for _, t := range tags {
+		key := t.Slug
+		if t.OwnerUserID != 0 {
+			if t.OwnerUserID != n.OwnerUserID {
+				continue
+			}
+			// Keep the existing DNS wire field while keying new tag rules by stable ID.
+			key = "tag:" + strconv.FormatUint(uint64(t.TagID), 10)
+		}
 		snapTags = append(snapTags, protocol.DNSSnapshotTag{
-			Slug:            t.Slug,
+			Slug:            key,
 			Name:            t.Name,
 			EffectiveWeight: t.EffectiveWeight,
 		})
@@ -329,7 +337,6 @@ func buildSnapshotNode(
 		IPv6:                  ipv6,
 		Status:                status,
 		Quarantined:           n.IsQuarantined(),
-		NetworkGroup:          strings.TrimSpace(n.NetworkGroup),
 		ASN:                   n.ASN,
 		Country:               country,
 		GeoLatitude:           n.GeoLatitude,

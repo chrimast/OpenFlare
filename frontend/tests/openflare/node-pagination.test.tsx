@@ -13,7 +13,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { NodesPageClient } from '@/app/(main)/nodes/page-client';
 import { NodeDetailPageClient } from '@/app/(main)/nodes/detail/page-client';
-import { NodeService, type NodeItem } from '@/lib/services/openflare';
+import {
+  NodeService,
+  NodeTagService,
+  type NodeItem,
+} from '@/lib/services/openflare';
 import en from '@/messages/en.json';
 
 let params = new URLSearchParams();
@@ -31,8 +35,12 @@ vi.mock('@/lib/services/openflare', async (importOriginal) => ({
     getNode: vi.fn(),
     getObservability: vi.fn(),
     createNode: vi.fn(),
+    updateNode: vi.fn(),
     getPingRecords: vi.fn(),
     deleteNode: vi.fn(),
+  },
+  NodeTagService: {
+    list: vi.fn(),
   },
 }));
 vi.mock('@/app/(main)/nodes/components/edge-node-detail', () => ({
@@ -65,6 +73,7 @@ function renderPage(detail = false, nodeType?: NodeItem['node_type']) {
 beforeEach(() => {
   params = new URLSearchParams();
   vi.clearAllMocks();
+  vi.mocked(NodeTagService.list).mockResolvedValue([]);
   vi.mocked(NodeService.listNodePage).mockImplementation(
     async (query = {}) => ({
       page: query.page ?? 1,
@@ -166,7 +175,7 @@ it('creates an Edge without a Compute direct endpoint', async () => {
   fireEvent.click(screen.getByRole('button', { name: en.nodes.create }));
   const editor = within(screen.getByRole('dialog'));
   expect(
-    editor.queryByLabelText(en.compute.directEndpoint),
+    editor.queryByRole('combobox', { name: 'Connection method' }),
   ).not.toBeInTheDocument();
   fireEvent.change(editor.getByLabelText(en.nodes.editor.name), {
     target: { value: edge.name },
@@ -186,7 +195,6 @@ it('creates a compute instance from its list and links to the Compute installer'
     name: 'Wasm runtime',
     node_type: 'compute_node',
     status: 'pending',
-    compute_connection_mode: 'local_unix',
     access_token: 'fixture-compute-token',
   } satisfies NodeItem;
   vi.mocked(NodeService.listNodePage)
@@ -214,10 +222,6 @@ it('creates a compute instance from its list and links to the Compute installer'
   fireEvent.change(within(editor).getByLabelText(en.nodes.editor.name), {
     target: { value: instance.name },
   });
-  expect(
-    within(editor).getByRole('combobox', { name: en.compute.connectionMode }),
-  ).toHaveTextContent(en.compute.connectionModes.local_unix);
-  expect(within(editor).queryByLabelText(en.compute.directEndpoint)).toBeNull();
   fireEvent.click(
     within(editor).getByRole('button', { name: en.compute.createInstance }),
   );
@@ -226,7 +230,6 @@ it('creates a compute instance from its list and links to the Compute installer'
     expect.objectContaining({
       name: instance.name,
       node_type: 'compute_node',
-      compute_connection_mode: 'local_unix',
     }),
   );
   expect(NodeService.listNodePage).toHaveBeenLastCalledWith(
@@ -324,12 +327,15 @@ it('retains the loaded page and total during navigation without leaving stale no
   await waitFor(() =>
     expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled(),
   );
+  expect(screen.getByRole('button', { name: 'Edit' })).toBeDisabled();
   expect(screen.getByText('Edge 1')).toBeInTheDocument();
   expect(screen.getByText('Page 1 of 3 · 101 nodes')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Details' })).toBeDisabled();
   expect(
     screen.queryByRole('link', { name: 'Details' }),
   ).not.toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
   expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   expect(NodeService.deleteNode).not.toHaveBeenCalled();
@@ -339,6 +345,7 @@ it('retains the loaded page and total during navigation without leaving stale no
   await screen.findByText('Edge 2');
   expect(screen.queryByText('Edge 1')).not.toBeInTheDocument();
   expect(screen.getByText('Page 2 of 3 · 101 nodes')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Edit' })).toBeEnabled();
   expect(screen.getByRole('button', { name: 'Delete' })).toBeEnabled();
   expect(screen.getByRole('link', { name: 'Details' })).toHaveAttribute(
     'href',
@@ -525,9 +532,7 @@ it('shows monitoring in both layouts and restores focus when closing search', as
     'bg-warning/75',
   );
   expect(screen.queryByText('Tokyo')).not.toBeInTheDocument();
-  expect(
-    screen.queryByRole('button', { name: 'Edit' }),
-  ).not.toBeInTheDocument();
+  expect(within(onlineRow).getByRole('button', { name: 'Edit' })).toBeEnabled();
   expect(NodeService.getPingRecords).not.toHaveBeenCalled();
 
   fireEvent.click(
@@ -551,9 +556,7 @@ it('shows monitoring in both layouts and restores focus when closing search', as
   expect(screen.getByText('Edge 2').closest('[data-slot="card"]')).toHaveClass(
     'grayscale',
   );
-  expect(
-    screen.queryByRole('button', { name: 'Edit' }),
-  ).not.toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: 'Edit' })).toHaveLength(2);
   expect(screen.getByText('1aef2e8')).toBeInTheDocument();
   expect(screen.getByRole('progressbar', { name: 'CPU' })).toHaveAttribute(
     'aria-valuenow',
@@ -569,4 +572,141 @@ it('shows monitoring in both layouts and restores focus when closing search', as
     screen.queryByRole('textbox', { name: 'Search nodes' }),
   ).not.toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Search nodes' })).toHaveFocus();
+});
+
+it('edits a node from list actions and preserves input on save error', async () => {
+  const existing = {
+    ...node(7),
+    name: 'US-DMIT',
+    ip: '154.17.25.134',
+    ip_manual_override: false,
+    auto_update_enabled: true,
+    ofc_peer_listen_port: 19943,
+    capacity_bandwidth_mbps: 1000,
+    capacity_connections: 5000,
+    capacity_weight: 100,
+    geo_manual_override: false,
+    geo_name: 'United States',
+  } as NodeItem;
+  const updated = { ...existing, name: 'US-DMIT-Updated' } as NodeItem;
+  let saved = false;
+  vi.mocked(NodeService.listNodePage).mockImplementation(async () => ({
+    page: 1,
+    page_size: 50,
+    total: 1,
+    results: [saved ? updated : existing],
+  }));
+  vi.mocked(NodeService.updateNode)
+    .mockRejectedValueOnce(new Error('update failed'))
+    .mockImplementationOnce(async () => {
+      saved = true;
+      return updated;
+    });
+
+  renderPage();
+  await screen.findByText('US-DMIT');
+
+  fireEvent.click(screen.getByRole('button', { name: en.nodes.edit }));
+  const dialog = await screen.findByRole('dialog', {
+    name: en.nodes.editor.editTitle,
+  });
+  const nameInput = within(dialog).getByLabelText(en.nodes.editor.name);
+  expect(nameInput).toHaveValue('US-DMIT');
+
+  fireEvent.change(nameInput, { target: { value: 'US-DMIT-Updated' } });
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: en.nodes.editor.saveEdit }),
+  );
+  await waitFor(() => expect(NodeService.updateNode).toHaveBeenCalledTimes(1));
+  expect(screen.getByRole('dialog')).toBeInTheDocument();
+  expect(nameInput).toHaveValue('US-DMIT-Updated');
+
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: en.nodes.editor.saveEdit }),
+  );
+  await waitFor(() =>
+    expect(NodeService.updateNode).toHaveBeenNthCalledWith(
+      2,
+      7,
+      expect.objectContaining({
+        name: 'US-DMIT-Updated',
+        node_type: 'edge_node',
+        ip: '154.17.25.134',
+      }),
+    ),
+  );
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  );
+  await screen.findByText('US-DMIT-Updated');
+  expect(NodeService.createNode).not.toHaveBeenCalled();
+
+  fireEvent.click(screen.getByRole('button', { name: en.nodes.create }));
+  const createDialog = await screen.findByRole('dialog', {
+    name: en.nodes.editor.createTitle,
+  });
+  expect(within(createDialog).getByLabelText(en.nodes.editor.name)).toHaveValue(
+    '',
+  );
+});
+
+it('edits a compute instance from card view', async () => {
+  const instance = {
+    ...node(12),
+    name: 'Compute Tokyo',
+    ip: '198.51.100.12',
+    node_type: 'compute_node',
+    ip_manual_override: false,
+    auto_update_enabled: false,
+    geo_manual_override: false,
+    geo_name: 'Tokyo',
+  } as NodeItem;
+  vi.mocked(NodeService.listNodePage).mockResolvedValue({
+    page: 1,
+    page_size: 50,
+    total: 1,
+    results: [instance],
+  });
+  vi.mocked(NodeService.updateNode).mockResolvedValue({
+    ...instance,
+    name: 'Compute Tokyo 2',
+  });
+
+  renderPage(false, 'compute_node');
+  await screen.findByText('Compute Tokyo');
+  fireEvent.click(
+    screen.getByRole('radio', { name: en.nodes.monitoring.gridView }),
+  );
+  fireEvent.click(screen.getByRole('button', { name: en.nodes.edit }));
+  const dialog = await screen.findByRole('dialog', {
+    name: en.nodes.editor.editTitle,
+  });
+  fireEvent.change(within(dialog).getByLabelText(en.nodes.editor.name), {
+    target: { value: 'Compute Tokyo 2' },
+  });
+  fireEvent.click(
+    within(dialog).getByRole('button', { name: en.nodes.editor.saveEdit }),
+  );
+  await waitFor(() =>
+    expect(NodeService.updateNode).toHaveBeenCalledWith(
+      12,
+      expect.objectContaining({
+        name: 'Compute Tokyo 2',
+        node_type: 'compute_node',
+      }),
+    ),
+  );
+});
+
+it('shows an unowned badge and boundary notice when any listed node has owner_user_id 0', async () => {
+  vi.mocked(NodeService.listNodePage).mockResolvedValueOnce({
+    page: 1,
+    page_size: 50,
+    total: 1,
+    results: [{ ...node(9), owner_user_id: '0' }],
+  });
+
+  renderPage();
+  expect(await screen.findByText(en.nodes.unownedBadge)).toBeInTheDocument();
+  expect(screen.getByText(en.nodes.unownedNotice)).toBeInTheDocument();
 });

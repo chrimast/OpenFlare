@@ -70,39 +70,7 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.Equal(t, "edge_node", view.NodeType)
 	assert.Equal(t, nodeStatusPending, view.Status)
 	assert.True(t, view.AutoUpdateEnabled)
-}
-
-func TestComputeConnectionSettings(t *testing.T) {
-	t.Cleanup(setupNodeTestDB(t))
-	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.TunnelRelayPool{}))
-	pool := model.TunnelRelayPool{PoolKey: "compute", Name: "Compute"}
-	require.NoError(t, repository.CreateTunnelRelayPool(ctx, &pool))
-
-	relay := model.ComputePathKindRelay
-	input := Input{Name: "compute-1", NodeType: model.OpenFlareComputeNodeType, ComputeConnectionMode: &relay}
-	_, err := CreateNode(ctx, input)
-	require.ErrorContains(t, err, errComputeRelayPoolRequired)
-	unknown := pool.ID + 1
-	input.ComputeRelayPoolID = &unknown
-	_, err = CreateNode(ctx, input)
-	require.ErrorContains(t, err, errComputeRelayPoolInvalid)
-
-	input.ComputeRelayPoolID = &pool.ID
-	created, err := CreateNode(ctx, input)
-	require.NoError(t, err)
-	require.Equal(t, relay, created.ComputeConnectionMode)
-	require.Equal(t, pool.ID, created.ComputeRelayPoolID)
-
-	local := model.ComputePathKindLocalUnix
-	updated, err := UpdateNode(ctx, created.ID, Input{Name: created.Name, ComputeConnectionMode: &local})
-	require.NoError(t, err)
-	require.Equal(t, local, updated.ComputeConnectionMode)
-	require.Zero(t, updated.ComputeRelayPoolID)
-	stored, err := repository.GetOpenFlareNodeByID(ctx, created.ID)
-	require.NoError(t, err)
-	require.Equal(t, model.ComputeConnectionMode(local), stored.ComputeConnectionMode)
-	require.Zero(t, stored.ComputeRelayPoolID)
+	assert.Equal(t, model.DefaultTunnelIngressPort, view.TunnelIngressPort)
 }
 
 func TestCreateNodeDefaultsToEdgeNode(t *testing.T) {
@@ -468,4 +436,38 @@ func TestFetchLatestEdgeReleaseFindsStableAfterCanaryPage(t *testing.T) {
 	require.NotNil(t, release)
 	assert.Equal(t, "edge-v0.1.6", release.TagName)
 	assert.Equal(t, []string{"", "2"}, pages)
+}
+
+func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
+	t.Cleanup(setupNodeTestDB(t))
+	ctx := context.Background()
+	conn := db.DB(ctx)
+	require.NotNil(t, conn)
+	node := model.OpenFlareNode{
+		NodeID: "edge-l4-port", Name: "edge-l4-port", OwnerUserID: 7,
+		NodeType: "edge_node", Engine: "pingora", TunnelIngressPort: 7443,
+	}
+	require.NoError(t, conn.Create(&node).Error)
+	tun := model.Tunnel{OwnerUserID: 7, TunnelID: "tun-port", Name: "tun-port", Enabled: true}
+	require.NoError(t, conn.Create(&tun).Error)
+	svc := model.TunnelService{
+		TunnelID: tun.ID, Name: "ssh", ServiceType: model.TunnelTransportTCP,
+		EdgeNodeID: node.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:22", Enabled: true,
+	}
+	require.NoError(t, conn.Create(&svc).Error)
+
+	err := SetTunnelIngressPort(ctx, 7, node.ID, 2222)
+	require.ErrorContains(t, err, errTunnelIngressPortConflict)
+
+	require.NoError(t, SetTunnelIngressPort(ctx, 7, node.ID, 17443))
+
+	main := uint(0)
+	require.NoError(t, conn.Model(&tun).Update("region_id", main).Error)
+	require.NoError(t, conn.Model(&svc).Updates(map[string]any{
+		"edge_node_id": 0,
+		"listen_port":  model.DefaultTunnelIngressPort,
+	}).Error)
+	created, err := CreateNode(ctx, Input{Name: "new-edge", OwnerUserID: 7})
+	require.NoError(t, err)
+	require.Zero(t, created.TunnelIngressPort)
 }

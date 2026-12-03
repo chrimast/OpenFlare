@@ -14,15 +14,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	analyticsmodel "github.com/Rain-kl/Wavelet/internal/model/analytics"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/internal/testhelper"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -772,8 +772,8 @@ func TestConcurrentQualityProviderEvaluateAndPredict(t *testing.T) {
 	ctx := context.Background()
 
 	nodes := []model.OpenFlareNode{
-		{NodeID: "edge-c1", Name: "C1", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", ASN: 13335, NetworkGroup: "edge", GeoName: "US"},
-		{NodeID: "edge-c2", Name: "C2", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", ASN: 174, NetworkGroup: "edge", GeoName: "DE"},
+		{NodeID: "edge-c1", OwnerUserID: 1, Name: "C1", NodeType: "edge_node", IP: "203.0.113.10", Status: "online", ASN: 13335, GeoName: "US"},
+		{NodeID: "edge-c2", OwnerUserID: 1, Name: "C2", NodeType: "edge_node", IP: "203.0.113.11", Status: "online", ASN: 174, GeoName: "DE"},
 	}
 	for i := range nodes {
 		require.NoError(t, db.DB(ctx).Create(&nodes[i]).Error)

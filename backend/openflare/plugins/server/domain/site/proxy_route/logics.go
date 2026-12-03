@@ -56,6 +56,7 @@ type Input struct {
 	TunnelTargetProtocol string              `json:"tunnel_target_protocol"`
 	TunnelOptionsJSON    string              `json:"tunnel_options_json"`
 	PagesProjectID       *uint               `json:"pages_project_id"`
+	ComputeRegionID      uint                `json:"compute_region_id"`
 	ComputeProjectID     *uint               `json:"compute_project_id"`
 }
 
@@ -94,6 +95,7 @@ type View struct {
 	TunnelTargetProtocol string              `json:"tunnel_target_protocol"`
 	TunnelOptionsJSON    string              `json:"tunnel_options_json"`
 	PagesProjectID       *uint               `json:"pages_project_id"`
+	ComputeRegionID      uint                `json:"compute_region_id"`
 	ComputeProjectID     *uint               `json:"compute_project_id"`
 	CreatedAt            time.Time           `json:"created_at"`
 	UpdatedAt            time.Time           `json:"updated_at"`
@@ -132,6 +134,9 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 		return nil, err
 	}
 	if err = repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
+		if err := lockComputeRegionForRoute(tx, route); err != nil {
+			return err
+		}
 		if err := lockPagesProjectsForRouteMutation(tx, 0, route); err != nil {
 			return err
 		}
@@ -162,6 +167,9 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 		return nil, err
 	}
 	if err = repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
+		if err := lockComputeRegionForRoute(tx, route); err != nil {
+			return err
+		}
 		if err := lockPagesProjectsForRouteMutation(tx, previousPagesProjectID, route); err != nil {
 			return err
 		}
@@ -452,6 +460,7 @@ func proxyRouteViewWithDomains(route *model.ProxyRoute, domains []model.ZoneDoma
 		TunnelOptionsJSON:    route.TunnelOptionsJSON,
 		PagesProjectID:       route.PagesProjectID,
 		ComputeProjectID:     route.ComputeProjectID,
+		ComputeRegionID:      route.ComputeRegionID,
 		CreatedAt:            route.CreatedAt,
 		UpdatedAt:            route.UpdatedAt,
 	}, nil

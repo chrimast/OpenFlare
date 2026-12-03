@@ -10,22 +10,14 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
-// GetTopology returns the global control-plane view of pools, relays, tunnels, connectors, and attachments.
+// GetTopology returns the global control-plane view of tunnels, connectors, and attachments.
 func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
-	pools, err := ListPools(ctx)
-	if err != nil {
-		return nil, err
-	}
-	relays, err := ListRelays(ctx)
-	if err != nil {
-		return nil, err
-	}
 	tunnels, err := ListTunnels(ctx)
 	if err != nil {
 		return nil, err
@@ -34,14 +26,17 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := repository.ListTunnelAttachments(ctx, 0, 0, "")
+	attachments, err := repository.ListTunnelAttachments(ctx, 0, "")
 	if err != nil {
 		return nil, err
 	}
 
-	relayMap := loadRelayMap(ctx)
+	edgeMap, err := loadAttachmentEdges(ctx, attachments)
+	if err != nil {
+		return nil, err
+	}
 	now := time.Now().UTC()
-	offlineWindow := resolveRelayOfflineWindow(ctx)
+	offlineWindow := resolveConnectorOfflineWindow(ctx)
 
 	connectorViews := make([]TunnelConnectorView, 0, len(connectors))
 	for i := range connectors {
@@ -49,11 +44,9 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	}
 	attViews := make([]TunnelAttachmentView, 0, len(attachments))
 	for i := range attachments {
-		attViews = append(attViews, buildAttachmentView(&attachments[i], relayMap))
+		attViews = append(attViews, buildAttachmentView(&attachments[i], edgeMap))
 	}
 	return &TunnelTopologyView{
-		Pools:       pools,
-		Relays:      relays,
 		Tunnels:     tunnels,
 		Connectors:  connectorViews,
 		Attachments: attViews,
@@ -61,10 +54,8 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 }
 
 func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDeployView, error) {
-	poolKeys := loadPoolKeyMap(ctx)
 	serverURL := resolveControlPlaneServerURL(ctx)
-	poolKey := poolKeys[tunnel.PoolID]
-	wrapped, err := EncodeBootstrapToken(serverURL, bootstrapKindTunnel, tunnel.AccessToken, poolKey)
+	wrapped, err := EncodeBootstrapToken(serverURL, bootstrapKindTunnel, tunnel.AccessToken)
 	if err != nil {
 		wrapped = tunnel.AccessToken
 	}
@@ -73,7 +64,7 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 		cmd = fmt.Sprintf("openflared --server-url <SERVER_URL> --token %s", tunnel.AccessToken)
 	}
 	boundCount, _ := repository.CountProxyRoutesByTunnelID(ctx, tunnel.ID)
-	view := buildTunnelView(ctx, tunnel, poolKey, 0, 0, boundCount)
+	view := buildTunnelView(ctx, tunnel, 0, 0, boundCount)
 	return &TunnelDeployView{
 		Tunnel:         view,
 		AccessToken:    tunnel.AccessToken,
@@ -86,7 +77,6 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 func buildTunnelView(
 	ctx context.Context,
 	tunnel *model.Tunnel,
-	poolKey string,
 	onlineConnectors int,
 	activeAttachments int,
 	boundRoutesCount int64,
@@ -107,11 +97,9 @@ func buildTunnelView(
 		TunnelID:           tunnel.TunnelID,
 		Name:               tunnel.Name,
 		Description:        tunnel.Description,
-		PoolID:             tunnel.PoolID,
-		PoolKey:            poolKey,
+		OwnerUserID:        tunnel.OwnerUserID,
+		RegionID:           tunnel.RegionID,
 		HARelayCount:       tunnel.HARelayCount,
-		PreferredTransport: tunnel.PreferredTransport,
-		FallbackTransports: decodeJSONStringSlice(ctx, tunnel.FallbackTransportsJSON),
 		ClientProxyURL:     tunnel.ClientProxyURL,
 		AllowedTargetCIDRs: decodeJSONStringSlice(ctx, tunnel.AllowedTargetCIDRsJSON),
 		BlockedTargetCIDRs: decodeJSONStringSlice(ctx, tunnel.BlockedTargetCIDRsJSON),
@@ -183,15 +171,16 @@ func computeConnectorEffectiveStatus(c *model.TunnelConnector, wsConnected bool,
 	return model.TunnelNodeStatusOffline
 }
 
-func buildAttachmentView(att *model.TunnelAttachment, relays map[uint]model.TunnelRelay) TunnelAttachmentView {
-	relay := relays[att.RelayID]
+func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]model.OpenFlareNode) TunnelAttachmentView {
+	edge := edges[att.EdgeNodeID]
 	return TunnelAttachmentView{
 		ID:              att.ID,
 		TunnelID:        att.TunnelID,
 		ConnectorID:     att.ConnectorID,
-		RelayID:         att.RelayID,
-		RelayName:       relay.Name,
-		RelayPublicID:   relay.RelayID,
+		EdgeNodeID:      att.EdgeNodeID,
+		PrimaryLink:     att.PrimaryLink,
+		EdgeName:        edge.Name,
+		EdgePublicID:    edge.NodeID,
 		ServiceName:     att.ServiceName,
 		Transport:       att.Transport,
 		State:           att.State,
@@ -203,14 +192,41 @@ func buildAttachmentView(att *model.TunnelAttachment, relays map[uint]model.Tunn
 	}
 }
 
-func loadRelayMap(ctx context.Context) map[uint]model.TunnelRelay {
-	relays, err := repository.ListTunnelRelays(ctx)
+func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachment) (map[uint]model.OpenFlareNode, error) {
+	ids := make([]uint, 0)
+	for _, att := range attachments {
+		if att.EdgeNodeID != 0 {
+			ids = append(ids, att.EdgeNodeID)
+		}
+	}
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	nodes, err := repository.ListTunnelAttachmentEdges(ctx, ids)
 	if err != nil {
-		return map[uint]model.TunnelRelay{}
+		return nil, err
 	}
-	out := make(map[uint]model.TunnelRelay, len(relays))
-	for _, r := range relays {
-		out[r.ID] = r
+	result := make(map[uint]model.OpenFlareNode, len(nodes))
+	for _, node := range nodes {
+		result[node.ID] = node
 	}
-	return out
+	return result, nil
+}
+
+func resolveControlPlaneServerURL(ctx context.Context) string {
+	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(strings.TrimSpace(sc.Value), "/")
+}
+
+func resolveConnectorOfflineWindow(ctx context.Context) time.Duration {
+	ttlSeconds := resolveTunnelLeaseTTLSeconds(ctx)
+	hbMs := resolveTunnelHeartbeatMS(ctx)
+	window := max(time.Duration(ttlSeconds)*time.Second, time.Duration(hbMs*connectorOfflineHeartbeatMultiplier)*time.Millisecond)
+	if window < minConnectorOfflineWindow {
+		return minConnectorOfflineWindow
+	}
+	return window
 }

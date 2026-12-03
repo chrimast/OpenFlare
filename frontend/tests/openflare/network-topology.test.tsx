@@ -1,13 +1,18 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  within,
+} from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import {
-  accessTone,
-  isComputeUnhealthyAccess,
-} from '@/app/(main)/network-topology/topology-display';
+import { accessTone } from '@/app/(main)/network-topology/topology-display';
 import { TopologyDiagnostics } from '@/app/(main)/network-topology/topology-diagnostics';
+import { TopologyWorkspace } from '@/app/(main)/network-topology/topology-workspace';
 import { ComputeInstanceSettingsTab } from '@/app/(main)/nodes/compute/components/compute-instance-settings-tab';
 import {
   NetworkToolsService,
@@ -16,6 +21,13 @@ import {
   type TopologyNode,
 } from '@/lib/services/openflare';
 import en from '@/messages/en.json';
+
+vi.mock('next/navigation', () => ({
+  useSearchParams: () => new URLSearchParams(),
+}));
+vi.mock('@/app/(main)/network-topology/topology-graph', () => ({
+  TopologyGraph: () => null,
+}));
 
 vi.mock('@/app/(main)/nodes/components/install-command', () => ({
   InstallCommand: () => <div data-testid='mock-install-command' />,
@@ -47,20 +59,94 @@ afterEach(() => {
 describe('compute topology display and diagnostics', () => {
   it('maps compute access states to semantic badge tones', () => {
     expect(accessTone('verified_unix')).toBe('success');
-    expect(accessTone('verified_direct')).toBe('success');
-    expect(accessTone('verified_relay')).toBe('success');
+    expect(accessTone('verified_edge_ingress')).toBe('success');
     expect(accessTone('candidate')).toBe('info');
     expect(accessTone('executor_not_ready')).toBe('warning');
     expect(accessTone('connection_failed')).toBe('destructive');
     expect(accessTone('auth_failed')).toBe('destructive');
     expect(accessTone('no_candidate_paths')).toBe('destructive');
+  });
 
-    expect(isComputeUnhealthyAccess('verified_unix')).toBe(false);
-    expect(isComputeUnhealthyAccess('candidate')).toBe(false);
-    expect(isComputeUnhealthyAccess('connection_failed')).toBe(true);
-    expect(isComputeUnhealthyAccess('auth_failed')).toBe(true);
-    expect(isComputeUnhealthyAccess('executor_not_ready')).toBe(true);
-    expect(isComputeUnhealthyAccess('no_candidate_paths')).toBe(true);
+  it('keeps neighboring nodes in the link view and shows heartbeats on request', async () => {
+    const stream = Object.assign(new EventTarget(), { close: vi.fn() });
+    vi.spyOn(NetworkToolsService, 'openTopology').mockReturnValue(
+      stream as unknown as EventSource,
+    );
+    renderWithIntl(<TopologyWorkspace />);
+    const t = en.networkTopology;
+    act(() => {
+      stream.dispatchEvent(
+        new MessageEvent('topology', {
+          data: JSON.stringify({
+            captured_at: '2026-12-01T00:00:00Z',
+            nodes: [
+              {
+                id: 'controller',
+                kind: 'controller',
+                name: 'OpenFlare',
+                status: 'online',
+              },
+              {
+                id: 'edge:1',
+                kind: 'edge',
+                name: 'Edge Tokyo',
+                status: 'online',
+              },
+              {
+                id: 'edge:2',
+                kind: 'edge',
+                name: 'Edge Seoul',
+                status: 'online',
+              },
+            ],
+            links: [
+              {
+                id: 'mesh',
+                source: 'edge:1',
+                target: 'edge:2',
+                protocol: 'quic',
+                status: 'connected',
+                rtt_ms: 19,
+              },
+              {
+                id: 'beat',
+                source: 'controller',
+                target: 'edge:1',
+                protocol: 'heartbeat',
+                status: 'connected',
+              },
+            ],
+          }),
+        }),
+      );
+    });
+    fireEvent.change(screen.getByRole('textbox', { name: t.search }), {
+      target: { value: 'Tokyo' },
+    });
+    fireEvent.mouseDown(screen.getByRole('tab', { name: t.links }), {
+      button: 0,
+    });
+    const list = within(await screen.findByRole('table', { name: t.links }));
+    const linkName = 'Edge Tokyo → Edge Seoul';
+    expect(list.getByRole('button', { name: linkName })).toBeInTheDocument();
+    expect(list.queryByText('OpenFlare → Edge Tokyo')).toBeNull();
+
+    fireEvent.click(screen.getByRole('switch', { name: t.showHeartbeats }));
+    expect(
+      list.getByRole('button', { name: 'OpenFlare → Edge Tokyo' }),
+    ).toBeInTheDocument();
+    fireEvent.click(list.getByRole('button', { name: linkName }));
+    const details = within(
+      screen.getByRole('complementary', { name: t.inspect }),
+    );
+    expect(
+      details.getByRole('heading', { name: linkName }),
+    ).toBeInTheDocument();
+    expect(details.getByText('19 ms')).toBeInTheDocument();
+    fireEvent.click(
+      details.getByRole('button', { name: en.runtime.ui_closeLabel }),
+    );
+    expect(screen.queryByRole('complementary', { name: t.inspect })).toBeNull();
   });
 
   it('renders diagnostic path kinds, failure classifications, and details', async () => {
@@ -70,13 +156,6 @@ describe('compute topology display and diagnostics', () => {
       node_id: 'edge-1',
       kind: 'edge',
       name: 'Edge Tokyo',
-      status: 'online',
-    };
-    const relayNode: TopologyNode = {
-      id: 'relay:7',
-      ref_id: 7,
-      kind: 'relay',
-      name: 'Relay JP',
       status: 'online',
     };
     const computeNode: TopologyNode = {
@@ -113,15 +192,14 @@ describe('compute topology display and diagnostics', () => {
               http_code: 204,
             },
             {
-              path_kind: 'direct',
+              path_kind: 'edge_ingress',
               outcome: 'executor_not_ready',
               diagnostic_code: 'executor_not_ready',
               http_code: 503,
               detail: 'compute executor is not ready for deployment',
             },
             {
-              path_kind: 'relay',
-              relay_id: 7,
+              path_kind: 'ofc',
               outcome: 'upstream_unavailable',
               diagnostic_code: 'connection_failed',
               http_code: 502,
@@ -140,7 +218,7 @@ describe('compute topology display and diagnostics', () => {
     renderWithIntl(
       <TopologyDiagnostics
         target={computeNode}
-        nodes={[edgeNode, relayNode, computeNode]}
+        nodes={[edgeNode, computeNode]}
         onMeasured={onMeasured}
       />,
     );
@@ -153,10 +231,10 @@ describe('compute topology display and diagnostics', () => {
       await screen.findByText(en.networkTopology.pathKind.local_unix),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(en.networkTopology.pathKind.direct),
+      screen.getByText(en.networkTopology.pathKind.edge_ingress),
     ).toBeInTheDocument();
     expect(
-      screen.getByText(`Relay JP · ${en.networkTopology.pathKind.relay}`),
+      screen.getByText(en.networkTopology.pathKind.ofc),
     ).toBeInTheDocument();
     expect(
       screen.getAllByText(en.networkTopology.diagnostic.executor_not_ready)
@@ -230,7 +308,7 @@ describe('compute topology display and diagnostics', () => {
     ).toBeInTheDocument();
   });
 
-  it('shows compute invoke socket, host fingerprint, and non-blocking HTTP warning', () => {
+  it('shows the compute invoke socket, host fingerprint, and execution region', () => {
     const baseNode = {
       id: 9,
       node_id: 'cmp-9',
@@ -262,7 +340,6 @@ describe('compute topology display and diagnostics', () => {
       latest_support_file_count: 0,
       created_at: '2026-12-01T00:00:00Z',
       updated_at: '2026-12-01T00:00:00Z',
-      compute_direct_url: 'http://10.0.0.5:8443',
       compute_invoke_socket: '/run/openflare/compute-invoke.sock',
       host_fingerprint: 'abcd1234hostfp',
     } as unknown as NodeItem;
@@ -272,21 +349,6 @@ describe('compute topology display and diagnostics', () => {
       screen.getByText('/run/openflare/compute-invoke.sock'),
     ).toBeInTheDocument();
     expect(screen.getByText('abcd1234hostfp')).toBeInTheDocument();
-    expect(
-      screen.getByText(en.compute.directEndpointHttpWarning),
-    ).toBeInTheDocument();
-
-    cleanup();
-    renderWithIntl(
-      <ComputeInstanceSettingsTab
-        node={{
-          ...baseNode,
-          compute_direct_url: 'https://compute.example.com:8443',
-        }}
-      />,
-    );
-    expect(
-      screen.queryByText(en.compute.directEndpointHttpWarning),
-    ).not.toBeInTheDocument();
+    expect(screen.getByText(en.compute.mainRegion)).toBeInTheDocument();
   });
 });

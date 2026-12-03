@@ -4,9 +4,9 @@
 package v1
 
 import (
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/agent"
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/compute"
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/compute"
+	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/gin-gonic/gin"
 )
 
@@ -19,8 +19,7 @@ func registerOpenFlareComputeRoutes(group *gin.RouterGroup) {
 	routes.GET("/:id/deployments", compute.ListDeploymentsHandler)
 	routes.GET("/:id/deployments/:deployment_id", compute.GetDeploymentHandler)
 	routes.POST("/:id/deployments", compute.UploadDeploymentHandler)
-	routes.POST("/:id/prepare", compute.PrepareHandler)
-	routes.POST("/:id/activate", compute.ActivateHandler)
+	routes.POST("/:id/deploy", compute.DeployHandler)
 	routes.POST("/:id/revoke", compute.RevokeHandler)
 }
 

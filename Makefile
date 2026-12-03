@@ -1,4 +1,4 @@
-.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge build-compute package-compute build-relay build-flared build-dns test-tunnel test-dns build-all
+.PHONY: swagger license license-check format build-embedded build-test cross-build code-check build-backend build-frontend build-edge test-edge build-compute test-compute package-compute build-flared test-tunnel build-dns test-dns test-components build-all
 
 VERSION ?= dev
 BUILD_DATE ?= $(shell date -u +'%Y-%m-%dT%H:%M:%SZ')
@@ -65,8 +65,11 @@ build-agent:
 
 build-compute:
 	OPENFLARE_COMPUTE_VERSION="$(patsubst compute-v%,%,$(VERSION))" CARGO_PROFILE_RELEASE_STRIP=symbols \
-		cargo build --manifest-path compute/Cargo.toml --release --locked
-	install -D -m 0755 "$${CARGO_TARGET_DIR:-compute/target}/release/openflare-compute" bin/openflare-compute
+		cargo build --manifest-path components/compute/Cargo.toml --release --locked
+	install -D -m 0755 "$${CARGO_TARGET_DIR:-components/compute/target}/release/openflare-compute" bin/openflare-compute
+
+test-compute:
+	cargo test --manifest-path components/compute/Cargo.toml --locked
 
 package-compute: build-compute
 	bash scripts/package-openflare-compute.sh "$(VERSION)"
@@ -87,13 +90,15 @@ build-flared:
 
 build-dns:
 	@echo "==> Building openflare-dns version=$(VERSION)..."
-	OPENFLARE_DNS_VERSION="$(VERSION)" cargo build --manifest-path dns/Cargo.toml --release --locked
-	install -D -m 0755 dns/target/release/openflare-dns bin/openflare-dns
+	OPENFLARE_DNS_VERSION="$(VERSION)" cargo build --manifest-path components/dns/Cargo.toml --release --locked
+	install -D -m 0755 "$${CARGO_TARGET_DIR:-components/dns/target}/release/openflare-dns" bin/openflare-dns
 
 test-dns:
-	cargo test --manifest-path dns/Cargo.toml --locked
+	cargo test --manifest-path components/dns/Cargo.toml --locked
 
-build-all: build-backend build-edge build-compute build-relay build-flared build-dns
+test-components: test-edge test-compute test-tunnel test-dns
+
+build-all: build-backend build-edge build-compute build-flared build-dns
 
 build-frontend:
 	@echo "==> Building frontend version=$(VERSION) build_date=$(BUILD_DATE)..."

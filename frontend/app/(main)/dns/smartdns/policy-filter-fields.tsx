@@ -21,7 +21,6 @@ import {
   PopoverTrigger,
 } from '@/components/ui/popover';
 import {
-  NodeService,
   NodeTagService,
   nodeTagQueryKey,
   type SmartDNSPolicyFilters,
@@ -30,7 +29,7 @@ import { createCountryOptions, type GeoOption } from '@/lib/utils/geo-options';
 
 export type PolicyFilterValues = Pick<
   SmartDNSPolicyFilters,
-  'countries' | 'tags' | 'network_groups'
+  'countries' | 'tags'
 >;
 
 function simpleOption(value: string): GeoOption {
@@ -181,17 +180,6 @@ export function PolicyFilterFields({
     queryKey: nodeTagQueryKey,
     queryFn: () => NodeTagService.list(),
   });
-  const nodes = useQuery({
-    queryKey: ['openflare', 'nodes'],
-    queryFn: () => NodeService.listNodes(),
-  });
-  const networkGroups = [
-    ...new Set(
-      (nodes.data ?? [])
-        .map((node) => node.network_group?.trim())
-        .filter((name): name is string => Boolean(name)),
-    ),
-  ].sort((a, b) => a.localeCompare(b, locale));
 
   return (
     <>
@@ -207,22 +195,13 @@ export function PolicyFilterFields({
         label={t('filterTags')}
         value={value.tags}
         options={(tags.data ?? []).map((tag) => ({
-          value: tag.slug,
+          value: `tag:${tag.id}`,
           label: tag.name,
           searchText: `${tag.name} ${tag.slug}`,
         }))}
         pending={tags.isPending}
         onRetry={tags.isError ? () => void tags.refetch() : undefined}
         onChange={(tags) => onChange({ tags })}
-      />
-      <FilterPicker
-        id={`${id}-network-groups`}
-        label={t('filterGroups')}
-        value={value.network_groups}
-        options={networkGroups.map(simpleOption)}
-        pending={nodes.isPending}
-        onRetry={nodes.isError ? () => void nodes.refetch() : undefined}
-        onChange={(network_groups) => onChange({ network_groups })}
       />
     </>
   );

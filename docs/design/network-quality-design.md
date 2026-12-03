@@ -72,7 +72,7 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 | **L1** | `exact_region` | 精确命中 `(node_id, client_asn, client_country, client_region, ip_family)` |
 | **L2** | `country_rollup` | 回落同国家聚合行，置信度乘以 `0.90` 衰减因子 |
 | **L3** | `inferred_upstream` | 在同一节点上筛选相同 `client_country` 或通过 BGP/AS 上游相似度加权残差迁移（要求总权重 `>= 0.12`，收缩因子 `1.20`，置信度封顶 `0.72`；输出加权 IQR 作为 `CandidateDispersionMs`） |
-| **L4** | `similar_node` | 当目标节点在矩阵中样本极少（`<= 2` 行）时，参考同 `network_group` 或距目标节点 `<= 50 km`（或同 ASN）兄弟节点的测量结果，置信度乘 `0.65` |
+| **L4** | `similar_node` | 当目标节点在矩阵中样本极少（`<= 2` 行）时，参考同所属用户（`owner_user_id > 0`）下距目标节点 `<= 50 km` 或同 ASN 的兄弟节点测量结果，置信度乘 `0.65`（未归属节点不参与共享相似推算） |
 | **L5** | `geo_prior` | 纯物理光纤几何先验（`1.35 * (2d / 200) + 8 ms`；缺乏有效坐标时回退 `120 ms`、置信度 `0.05`） |
 
 `ComputeQualityScore(res)` 按 `effective_rtt_ms + 0.25 * CandidateDispersionMs` 与丢包惩罚合成 `[1.0, 100.0]` 分值（而不改写物理可读的 `RTTMs` 字段）。
@@ -88,7 +88,7 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 
 ---
 
-## 4. 受控主动探测与隔离工作进程 (`shared/probe`)
+## 4. 受控主动探测与隔离工作进程 (`components/shared/probe`)
 
 主动诊断（控制台即时 Ping / Traceroute / DNS 查询）与后台巡检任务 `of_netquality_probe` 复用同一套主动探测与安全校验边界。
 
@@ -99,14 +99,14 @@ BGP 的 IP 最长前缀匹配和 ASN 分页引用同一份前缀记录。IP 查�
 * **目标账本与退避**：目标列表存于 `of_probe_targets`（默认 seed 一批公共锚点），各 `(node_id, target_id)` 退避状态存于 `of_probe_target_states`。最小冷却期 `20` 分钟；连续失败后采用指数退避（基准 `15` 分钟，上限 `24` 小时）。
 * **严格发包配额**：每轮控制面全局最多派发 `24` 个探测任务（单节点最多 `4` 个目标、包成本上限 `120`；单目标最多分配 `4` 台节点）。其中单轮 ICMP Ping 默认 `4` 包，Traceroute 默认最大 `24` 跳 × `2` 包（估算成本 `48`）。
 
-### 4.2 双向 SSRF 防护 (`internal/apps/openflare/nettools/safety.go` & `shared/probe/src/safety.rs`)
+### 4.2 双向 SSRF 防护 (`internal/apps/openflare/nettools/safety.go` & `components/shared/probe/src/safety.rs`)
 
 控制面在接收请求时校验目标，边缘探测执行前再次解析并二次核验目标地址，阻止以下网络目标（除非诊断接口明确允许且符合规则）：
 
 * 回环地址、私有网段（RFC 1918 / ULA）、链路本地、CGNAT（`100.64.0.0/10`）、基准测试保留段（`198.18.0.0/15`）、组播、未指定地址以及 IPv4 映射的 IPv6 地址；
 * 内网域名后缀（`localhost`、`.localhost`、`.local`、`.internal`、`.localdomain`、`.home.arpa`）。
 
-### 4.3 `openflare-edge probe-worker` 隔离执行器 (`shared/probe`)
+### 4.3 `openflare-edge probe-worker` 隔离执行器 (`components/shared/probe`)
 
 `openflare-edge` 主代理进程自身不长期持有原始套接字循环，而是通过 `ProbeSupervisor`（任务队列上限 `64`、单任务超时 `50s`、异常退出按 `1s..30s` 指数退避重启）拉起独立的子命令进程 `openflare-edge probe-worker`（默认空闲 `300s` 自动退出）：
 

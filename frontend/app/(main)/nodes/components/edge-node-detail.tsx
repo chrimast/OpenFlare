@@ -12,6 +12,7 @@ import { NodeService, type NodeItem } from '@/lib/services/openflare';
 import { AgentUpdateDialog } from './agent-update-dialog';
 import { EdgeNodeProxyTab } from './edge-node-proxy-tab';
 import { EdgeNodeSettingsTab } from './edge-node-settings-tab';
+import { EdgeNodeTunnelTab } from './edge-node-tunnel-tab';
 import { NodeDetailShell } from './node-detail-shell';
 import { NodeEditorDialog } from './node-editor-dialog';
 import { NodeHostResources } from './node-host-resources';
@@ -98,6 +99,9 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
             label: getOpenrestyStatusLabel(node.openresty_status, t),
             tone: getOpenrestyStatusTone(node.openresty_status),
           },
+          ...(node.owner_user_id === '0'
+            ? [{ label: t('unownedBadge'), tone: 'warning' as const }]
+            : []),
         ]}
         actions={
           <>
@@ -143,6 +147,7 @@ export function EdgeNodeDetail({ node }: { node: NodeItem }) {
             </div>
           ),
           proxy: <EdgeNodeProxyTab node={node} />,
+          tunnel: <EdgeNodeTunnelTab node={node} />,
           settings: <EdgeNodeSettingsTab node={node} />,
           logs: <NodeRuntimeLogs key={node.id} nodeId={node.id} />,
         }}

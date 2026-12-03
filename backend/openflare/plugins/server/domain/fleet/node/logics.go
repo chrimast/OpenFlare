@@ -6,7 +6,6 @@ package node
 import (
 	"context"
 	"errors"
-	"net/netip"
 	"strings"
 	"time"
 
@@ -31,6 +30,7 @@ func AgentUpdateRepo(ctx context.Context) string {
 
 // Input is the create/update node payload.
 type Input struct {
+	OwnerUserID           uint64            `json:"-"`
 	Name                  string            `json:"name"`
 	IP                    string            `json:"ip"`
 	OFCPeerListenPort     *uint16           `json:"ofc_peer_listen_port"`
@@ -40,11 +40,7 @@ type Input struct {
 	GeoLatitude           *float64          `json:"geo_latitude"`
 	GeoLongitude          *float64          `json:"geo_longitude"`
 	GeoManualOverride     bool              `json:"geo_manual_override"`
-	NetworkGroup          string            `json:"network_group"`
 	NodeType              string            `json:"node_type"`
-	ComputeConnectionMode *string           `json:"compute_connection_mode"`
-	ComputeRelayPoolID    *uint             `json:"compute_relay_pool_id"`
-	ComputeDirectURL      *string           `json:"compute_direct_url"`
 	CapacityBandwidthMbps int               `json:"capacity_bandwidth_mbps"`
 	CapacityConnections   int               `json:"capacity_connections"`
 	CapacityWeight        int               `json:"capacity_weight"`
@@ -79,62 +75,60 @@ type BootstrapView struct {
 
 // View is the admin-facing node representation.
 type View struct {
-	ID                         uint                   `json:"id"`
-	NodeID                     string                 `json:"node_id"`
-	Name                       string                 `json:"name"`
-	IP                         string                 `json:"ip"`
-	OFCPeerListenPort          uint16                 `json:"ofc_peer_listen_port,omitempty"`
-	IPManualOverride           bool                   `json:"ip_manual_override"`
-	ASN                        uint32                 `json:"asn"`
-	ASNOrg                     string                 `json:"asn_org"`
-	GeoName                    string                 `json:"geo_name"`
-	GeoLatitude                *float64               `json:"geo_latitude"`
-	GeoLongitude               *float64               `json:"geo_longitude"`
-	GeoManualOverride          bool                   `json:"geo_manual_override"`
-	GeoSource                  string                 `json:"geo_source"`
-	NetworkGroup               string                 `json:"network_group"`
-	CapacityBandwidthMbps      int                    `json:"capacity_bandwidth_mbps"`
-	CapacityConnections        int                    `json:"capacity_connections"`
-	CapacityWeight             int                    `json:"capacity_weight"`
-	Tags                       []model.NodeTagSummary `json:"tags"`
-	AccessToken                string                 `json:"access_token"`
-	AutoUpdateEnabled          bool                   `json:"auto_update_enabled"`
-	EdgeUpdateSupported        bool                   `json:"edge_update_supported"`
-	UpdateRequested            bool                   `json:"update_requested"`
-	UpdateChannel              string                 `json:"update_channel"`
-	UpdateTag                  string                 `json:"update_tag"`
-	RestartOpenrestyRequested  bool                   `json:"restart_openresty_requested"`
-	Version                    string                 `json:"version"`
-	ExtVersion                 string                 `json:"ext_version"`
-	OpenrestyStatus            string                 `json:"openresty_status"`
-	OpenrestyMessage           string                 `json:"openresty_message"`
-	Status                     string                 `json:"status"`
-	CurrentVersion             string                 `json:"current_version"`
-	LastSeenAt                 any                    `json:"last_seen_at"`
-	LastHeartbeatAt            *time.Time             `json:"-"`
-	LastError                  string                 `json:"last_error"`
-	LatestApplyResult          string                 `json:"latest_apply_result"`
-	LatestApplyMessage         string                 `json:"latest_apply_message"`
-	LatestApplyChecksum        string                 `json:"latest_apply_checksum"`
-	LatestMainConfigChecksum   string                 `json:"latest_main_config_checksum"`
-	LatestRouteConfigChecksum  string                 `json:"latest_route_config_checksum"`
-	LatestSupportFileCount     int                    `json:"latest_support_file_count"`
-	LatestApplyAt              *time.Time             `json:"latest_apply_at"`
-	CreatedAt                  time.Time              `json:"created_at"`
-	UpdatedAt                  time.Time              `json:"updated_at"`
-	NodeType                   string                 `json:"node_type"`
-	QuarantinedAt              *time.Time             `json:"quarantined_at"`
-	QuarantineReason           string                 `json:"quarantine_reason"`
-	IsQuarantined              bool                   `json:"is_quarantined"`
-	Monitoring                 *MonitoringView        `json:"monitoring,omitempty"`
-	ComputeCapacity            *model.ComputeCapacity `json:"compute_capacity,omitempty"`
-	ComputeCapacityAt          *time.Time             `json:"compute_capacity_at,omitempty"`
-	ComputeConnectionMode      string                 `json:"compute_connection_mode,omitempty"`
-	ComputeRelayPoolID         uint                   `json:"compute_relay_pool_id,omitempty"`
-	ComputeDirectURL           string                 `json:"compute_direct_url,omitempty"`
-	ComputeAdvertisedDirectURL string                 `json:"compute_advertised_direct_url,omitempty"`
-	ComputeInvokeSocket        string                 `json:"compute_invoke_socket,omitempty"`
-	HostFingerprint            string                 `json:"host_fingerprint,omitempty"`
+	ID                        uint                   `json:"id"`
+	OwnerUserID               uint64                 `json:"owner_user_id,string"`
+	NodeID                    string                 `json:"node_id"`
+	Name                      string                 `json:"name"`
+	IP                        string                 `json:"ip"`
+	OFCPeerListenPort         uint16                 `json:"ofc_peer_listen_port,omitempty"`
+	TunnelIngressPort         uint16                 `json:"tunnel_ingress_port"`
+	TunnelIngressLivePort     uint16                 `json:"tunnel_ingress_live_port"`
+	IPManualOverride          bool                   `json:"ip_manual_override"`
+	ASN                       uint32                 `json:"asn"`
+	ASNOrg                    string                 `json:"asn_org"`
+	GeoName                   string                 `json:"geo_name"`
+	GeoLatitude               *float64               `json:"geo_latitude"`
+	GeoLongitude              *float64               `json:"geo_longitude"`
+	GeoManualOverride         bool                   `json:"geo_manual_override"`
+	GeoSource                 string                 `json:"geo_source"`
+	CapacityBandwidthMbps     int                    `json:"capacity_bandwidth_mbps"`
+	CapacityConnections       int                    `json:"capacity_connections"`
+	CapacityWeight            int                    `json:"capacity_weight"`
+	Tags                      []model.NodeTagSummary `json:"tags"`
+	AccessToken               string                 `json:"access_token"`
+	AutoUpdateEnabled         bool                   `json:"auto_update_enabled"`
+	EdgeUpdateSupported       bool                   `json:"edge_update_supported"`
+	UpdateRequested           bool                   `json:"update_requested"`
+	UpdateChannel             string                 `json:"update_channel"`
+	UpdateTag                 string                 `json:"update_tag"`
+	RestartOpenrestyRequested bool                   `json:"restart_openresty_requested"`
+	Version                   string                 `json:"version"`
+	ExtVersion                string                 `json:"ext_version"`
+	OpenrestyStatus           string                 `json:"openresty_status"`
+	OpenrestyMessage          string                 `json:"openresty_message"`
+	Status                    string                 `json:"status"`
+	CurrentVersion            string                 `json:"current_version"`
+	LastSeenAt                any                    `json:"last_seen_at"`
+	LastHeartbeatAt           *time.Time             `json:"-"`
+	LastError                 string                 `json:"last_error"`
+	LatestApplyResult         string                 `json:"latest_apply_result"`
+	LatestApplyMessage        string                 `json:"latest_apply_message"`
+	LatestApplyChecksum       string                 `json:"latest_apply_checksum"`
+	LatestMainConfigChecksum  string                 `json:"latest_main_config_checksum"`
+	LatestRouteConfigChecksum string                 `json:"latest_route_config_checksum"`
+	LatestSupportFileCount    int                    `json:"latest_support_file_count"`
+	LatestApplyAt             *time.Time             `json:"latest_apply_at"`
+	CreatedAt                 time.Time              `json:"created_at"`
+	UpdatedAt                 time.Time              `json:"updated_at"`
+	NodeType                  string                 `json:"node_type"`
+	QuarantinedAt             *time.Time             `json:"quarantined_at"`
+	QuarantineReason          string                 `json:"quarantine_reason"`
+	IsQuarantined             bool                   `json:"is_quarantined"`
+	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
+	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
+	ComputeInvokeSocket       string                 `json:"compute_invoke_socket,omitempty"`
+	HostFingerprint           string                 `json:"host_fingerprint,omitempty"`
 }
 
 // ObservabilityQuery filters node observability data.
@@ -196,7 +190,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 	if name == "" {
 		return nil, newValidationError(errNodeNameRequired)
 	}
-	tagSpecs, err := validateNodeCapacityAndTags(ctx, input)
+	tagSpecs, err := validateNodeCapacityAndTags(input)
 	if err != nil {
 		return nil, err
 	}
@@ -210,6 +204,7 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		capacityWeight = defaultNodeCapacityWt
 	}
 	node := &model.OpenFlareNode{
+		OwnerUserID:           input.OwnerUserID,
 		Name:                  name,
 		IP:                    ip,
 		IPManualOverride:      ipManualOverride,
@@ -219,7 +214,6 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		GeoManualOverride:     geoManualOverride,
 		GeoSource:             geoSource,
 		OFCPeerListenPort:     model.DefaultOFCPeerPort,
-		NetworkGroup:          normalizeNodeNetworkGroup(input.NetworkGroup),
 		CapacityBandwidthMbps: input.CapacityBandwidthMbps,
 		CapacityConnections:   input.CapacityConnections,
 		CapacityWeight:        capacityWeight,
@@ -231,9 +225,6 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		CapabilitiesJSON:      "[]",
 	}
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
-		return nil, err
-	}
-	if err := applyComputeConnection(ctx, node, input); err != nil {
 		return nil, err
 	}
 	node.NodeID, err = newServerNodeID()
@@ -249,16 +240,11 @@ func CreateNode(ctx context.Context, input Input) (*View, error) {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, ip)
 	}
 	netintel.EnrichNodeASN(node)
-	if err = repository.CreateOpenFlareNode(ctx, node); err != nil {
+	if err = repository.CreateOpenFlareNodeWithTags(ctx, node, tagSpecs); err != nil {
 		if isUniqueConstraintError(err) {
 			return nil, newConflictError(errNodeIDConflict)
 		}
-		return nil, err
-	}
-	if input.Tags != nil {
-		if err = repository.ReplaceOpenFlareNodeTagBindings(ctx, node.NodeID, tagSpecs); err != nil {
-			return nil, err
-		}
+		return nil, nodeTagBindingError(err)
 	}
 	if node.NodeType == nodeTypeEdgeNode {
 		listener.EmitNodeRegistered(ctx, node.NodeID)
@@ -277,7 +263,7 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	if name == "" {
 		return nil, newValidationError(errNodeNameRequired)
 	}
-	tagSpecs, err := validateNodeCapacityAndTags(ctx, input)
+	tagSpecs, err := validateNodeCapacityAndTags(input)
 	if err != nil {
 		return nil, err
 	}
@@ -288,9 +274,6 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	previousRouting := nodeRoutingSettings(node)
 	previousPort := node.OFCPeerListenPort
 	if err := setOFCPeerListenPort(node, input.OFCPeerListenPort); err != nil {
-		return nil, err
-	}
-	if err := applyComputeConnection(ctx, node, input); err != nil {
 		return nil, err
 	}
 	ipManualOverride := resolveNodeIPManualOverride(input, node, ip)
@@ -312,7 +295,6 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	} else {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	node.NetworkGroup = normalizeNodeNetworkGroup(input.NetworkGroup)
 	node.CapacityBandwidthMbps = input.CapacityBandwidthMbps
 	node.CapacityConnections = input.CapacityConnections
 	if input.CapacityWeight > 0 {
@@ -324,24 +306,18 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	fields := []string{
 		"name", "ip", "ip_manual_override", "asn", "asn_org",
 		"geo_name", "geo_latitude", "geo_longitude", "geo_manual_override",
-		"geo_source", "network_group", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
+		"geo_source", "capacity_bandwidth_mbps", "capacity_connections", "capacity_weight",
 		"auto_update_enabled",
 	}
-	fields = append(fields, input.computeConnectionFields()...)
 	if previousPort != node.OFCPeerListenPort {
 		node.OFCPeerPort, node.OFCPeerCertificate, node.OFCPeerLinksJSON, node.OFCPeerLinksAt = 0, "", "", nil
 		fields = append(fields, "ofc_peer_listen_port", "ofc_peer_port", "ofc_peer_certificate", "ofc_peer_links_json", "ofc_peer_links_at")
 	}
-	if err = repository.UpdateOpenFlareNodeFields(ctx, node, fields...); err != nil {
-		return nil, err
+	if err = repository.UpdateOpenFlareNodeWithTags(ctx, node, tagSpecs, fields...); err != nil {
+		return nil, nodeTagBindingError(err)
 	}
-	if previousRouting != nodeRoutingSettings(node) {
+	if previousRouting != nodeRoutingSettings(node) || input.Tags != nil {
 		ofws.NotifyAgentConfigChanged(ctx)
-	}
-	if input.Tags != nil {
-		if err = repository.ReplaceOpenFlareNodeTagBindings(ctx, node.NodeID, tagSpecs); err != nil {
-			return nil, err
-		}
 	}
 	if ipChanged {
 		if _, dispatchErr := cf.DispatchNodeSync(ctx, node.ID, "cloudflare_node_ip_update"); dispatchErr != nil {
@@ -353,83 +329,39 @@ func UpdateNode(ctx context.Context, id uint, input Input) (*View, error) {
 	return view, nil
 }
 
-func normalizeNodeNetworkGroup(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	const maxNetworkGroupLen = 64
-	if len(trimmed) > maxNetworkGroupLen {
-		return trimmed[:maxNetworkGroupLen]
-	}
-	return trimmed
-}
-
-func (input Input) computeConnectionFields() []string {
-	if input.ComputeConnectionMode != nil {
-		return []string{"compute_connection_mode", "compute_relay_pool_id", "compute_direct_url"}
-	}
-	if input.ComputeDirectURL != nil {
-		return []string{"compute_direct_url"}
-	}
-	return nil
-}
-
-func applyComputeConnection(ctx context.Context, node *model.OpenFlareNode, input Input) error {
-	if input.ComputeConnectionMode == nil {
-		if input.ComputeRelayPoolID != nil {
-			return newValidationError(errComputeConnectionMode)
+// SetTunnelIngressPort updates only the Edge's TCP ingress setting.
+func SetTunnelIngressPort(ctx context.Context, ownerID uint64, id uint, port uint16) error {
+	if err := repository.WithTunnelPortLock(func() error {
+		node, err := repository.GetOpenFlareNodeByID(ctx, id)
+		if err != nil {
+			return err
 		}
-		return setComputeDirectURL(node, input.ComputeDirectURL)
-	}
-	if node.NodeType != model.OpenFlareComputeNodeType {
-		return newValidationError(errComputeConnectionMode)
-	}
-	mode := model.ComputeConnectionMode(*input.ComputeConnectionMode)
-	poolID := uint(0)
-	switch string(mode) {
-	case model.ComputePathKindLocalUnix, model.ComputePathKindDirect:
-	case model.ComputePathKindRelay:
-		if input.ComputeRelayPoolID == nil || *input.ComputeRelayPoolID == 0 {
-			return newValidationError(errComputeRelayPoolRequired)
+		if ownerID == 0 || node.OwnerUserID != ownerID || node.NodeType != "edge_node" {
+			return gorm.ErrRecordNotFound
 		}
-		poolID = *input.ComputeRelayPoolID
-		if _, err := repository.GetTunnelRelayPoolByID(ctx, poolID); err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return newValidationError(errComputeRelayPoolInvalid)
+		if node.TunnelIngressPort == port {
+			return nil
+		}
+		if port != 0 {
+			matches, err := repository.ListEnabledOwnerTunnelServicesByPort(ctx, node.OwnerUserID, model.TunnelTransportTCP, int(port), 0)
+			if err != nil {
+				return err
 			}
-			return err
+			conflict, err := repository.EdgeHasRegionConflictWithServices(ctx, node.OwnerUserID, node, matches)
+			if err != nil {
+				return err
+			}
+			if conflict {
+				return newConflictError(errTunnelIngressPortConflict)
+			}
 		}
-	default:
-		return newValidationError(errComputeConnectionMode)
+		return repository.UpdateOpenFlareNodeColumns(ctx, node, map[string]any{
+			"tunnel_ingress_port": port, "tunnel_ingress_live_port": 0,
+		})
+	}); err != nil {
+		return err
 	}
-	if string(mode) == model.ComputePathKindDirect {
-		if err := setComputeDirectURL(node, input.ComputeDirectURL); err != nil {
-			return err
-		}
-	} else {
-		node.ComputeDirectURL = ""
-	}
-	node.ComputeConnectionMode = mode
-	node.ComputeRelayPoolID = poolID
-	return nil
-}
-
-func setComputeDirectURL(node *model.OpenFlareNode, input *string) error {
-	if input == nil {
-		return nil
-	}
-	value := strings.TrimSpace(*input)
-	if value == "" {
-		node.ComputeDirectURL = ""
-		return nil
-	}
-	endpoint, err := protocol.ParseComputeEndpoint(value)
-	if err != nil {
-		return newValidationError(errComputeDirectURL)
-	}
-	// Pingora verifies DNS names on its HTTPS upstream connections.
-	if _, err := netip.ParseAddr(endpoint.Hostname()); err == nil {
-		return newValidationError(errComputeDirectURL)
-	}
-	node.ComputeDirectURL = endpoint.String()
+	ofws.NotifyAgentConfigChanged(ctx)
 	return nil
 }
 
@@ -442,7 +374,7 @@ func DeleteNode(ctx context.Context, id uint) error {
 	if err := repository.DeleteOpenFlareNode(ctx, id); err != nil {
 		return err
 	}
-	if err := repository.ReplaceOpenFlareNodeTagBindings(ctx, target.NodeID, nil); err != nil {
+	if err := repository.DeleteOpenFlareNodeTagBindings(ctx, target.NodeID); err != nil {
 		logger.WarnF(ctx, "failed to cleanup tag bindings for deleted node %s: %v", target.NodeID, err)
 	}
 	listener.EmitNodeDeleted(ctx, target.NodeID)

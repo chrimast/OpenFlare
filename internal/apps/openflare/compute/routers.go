@@ -4,23 +4,21 @@
 package compute
 
 import (
-	"encoding/json"
 	"errors"
 	"mime/multipart"
 	"net/http"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/oauth"
-	"github.com/Rain-kl/Wavelet/internal/apps/upload"
-	db "github.com/Rain-kl/Wavelet/internal/infra/persistence"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/computepackage"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	"github.com/Rain-kl/Wavelet/internal/shared/httpx"
-	"github.com/Rain-kl/Wavelet/internal/shared/response"
-	"github.com/Rain-kl/Wavelet/pkg/logger"
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
+	"github.com/Rain-kl/OpenFlare/internal/shared/response"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
-	"github.com/gin-gonic/gin/binding"
 	"gorm.io/gorm"
 )
 
@@ -28,8 +26,13 @@ type projectInput struct {
 	Name string `json:"name" binding:"required"`
 }
 
-type releaseTarget struct {
-	DeploymentID   uint    `json:"deployment_id"`
+type revokeTarget struct {
+	IntentRevision *uint64 `json:"intent_revision" binding:"required"`
+}
+
+type deployTargetInput struct {
+	DeploymentID   uint    `json:"deployment_id" binding:"required"`
+	RegionID       uint    `json:"region_id"`
 	IntentRevision *uint64 `json:"intent_revision" binding:"required"`
 }
 
@@ -58,7 +61,12 @@ func CreateProjectHandler(c *gin.Context) {
 		response.AbortBadRequest(c, errInvalidName.Error())
 		return
 	}
-	project, err := createProject(c.Request.Context(), input.Name)
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	project, err := createProject(c.Request.Context(), user.ID, input.Name)
 	respond(c, project, err)
 }
 
@@ -85,7 +93,7 @@ func ListProjectsHandler(c *gin.Context) {
 	respond(c, projects, err)
 }
 
-// GetProjectHandler returns an application's current release pointers.
+// GetProjectHandler returns an application's regional deployment targets.
 // @Summary 查看边缘计算项目
 // @Tags openflare-compute
 // @Produce json
@@ -107,8 +115,8 @@ func GetProjectHandler(c *gin.Context) {
 	respond(c, project, err)
 }
 
-// ListDeploymentsHandler lists immutable deployment history and preparation status.
-// @Summary 列出项目部署及准备状态
+// ListDeploymentsHandler lists immutable deployment history and replica status.
+// @Summary 列出项目部署及副本状态
 // @Tags openflare-compute
 // @Produce json
 // @Security SessionCookie
@@ -175,8 +183,6 @@ func GetDeploymentHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
-// @Param executor_node_id formData int false "执行节点的数字 ID，与 placement 二选一"
-// @Param placement formData string false "ComputePlacement JSON，与 executor_node_id 二选一"
 // @Param source formData string false "部署来源，可选 upload、url 或 github_release，默认 upload"
 // @Param file formData file false "upload 来源的 WASI HTTP 组件或部署包，最多 8 MiB"
 // @Param url formData string false "url 来源的公网 HTTPS 下载地址"
@@ -207,11 +213,6 @@ func UploadDeploymentHandler(c *gin.Context) {
 			logger.WarnF(c.Request.Context(), "remove temporary compute upload: %v", err)
 		}
 	}()
-	nodeID, placement, err := bindExecutorSelection(c.Request.MultipartForm.Value)
-	if err != nil {
-		respond(c, nil, err)
-		return
-	}
 	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
 	if !ok || user == nil {
 		response.AbortUnauthorized(c, "computeOperatorRequired")
@@ -225,7 +226,7 @@ func UploadDeploymentHandler(c *gin.Context) {
 	if file != nil {
 		defer func() { _ = file.Close() }()
 	}
-	deployment, err := ingestDeployment(c.Request.Context(), id, nodeID, placement, user.ID, source)
+	deployment, err := ingestDeployment(c.Request.Context(), id, user.ID, source)
 	respond(c, deployment, err)
 }
 
@@ -278,70 +279,41 @@ func bindUploadedArtifact(form *multipart.Form, source deploymentSource) (deploy
 	return source, file, nil
 }
 
-func bindExecutorSelection(values map[string][]string) (uint, *model.ComputePlacement, error) {
-	nodes, policies := values["executor_node_id"], values["placement"]
-	if len(nodes) == 1 && len(policies) == 0 {
-		nodeID, err := httpx.ParseUint(nodes[0])
-		if err != nil || nodeID == 0 {
-			return 0, nil, errInvalidNode
-		}
-		return nodeID, nil, nil
+// DeployHandler records the desired package in one execution region.
+// @Summary 部署运行包到区域
+// @Tags openflare-compute
+// @Accept json
+// @Produce json
+// @Security SessionCookie
+// @Security AccessTokenAuth
+// @Param id path int true "项目 ID"
+// @Param body body deployTargetInput true "运行包、当前修订号与可选执行区"
+// @Success 200 {object} response.Any{data=model.ComputeProject}
+// @Failure 400 {object} response.Any
+// @Failure 401 {object} response.Any
+// @Failure 404 {object} response.Any
+// @Failure 409 {object} response.Any
+// @Failure 500 {object} response.Any
+// @Router /api/v1/d/compute/{id}/deploy [post]
+func DeployHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
 	}
-	const maxPolicyBytes = 2048
-	if len(nodes) != 0 || len(policies) != 1 || len(policies[0]) > maxPolicyBytes || !json.Valid([]byte(policies[0])) {
-		return 0, nil, errInvalidPlacement
+	var input deployTargetInput
+	if !httpx.BindJSON(c, &input) {
+		return
 	}
-	var policy model.ComputePlacement
-	decoder := json.NewDecoder(strings.NewReader(policies[0]))
-	decoder.DisallowUnknownFields()
-	if err := decoder.Decode(&policy); err != nil || binding.Validator.ValidateStruct(&policy) != nil {
-		return 0, nil, errInvalidPlacement
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
 	}
-	policy.NetworkGroup = strings.TrimSpace(policy.NetworkGroup)
-	if policy.RequiredReady() > policy.ReplicaCount() ||
-		(len(policy.ExecutorNodeIDs) != 0 && policy.Replicas != 0 && int(policy.Replicas) != len(policy.ExecutorNodeIDs)) {
-		return 0, nil, errInvalidPlacement
-	}
-	return 0, &policy, nil
+	project, err := deployTarget(c.Request.Context(), user.ID, id, input.DeploymentID, input.RegionID, *input.IntentRevision)
+	respond(c, project, err)
 }
 
-// PrepareHandler starts a new preparation or returns the existing pending intent.
-// @Summary 准备边缘计算部署
-// @Tags openflare-compute
-// @Accept json
-// @Produce json
-// @Security SessionCookie
-// @Security AccessTokenAuth
-// @Param id path int true "项目 ID"
-// @Param body body releaseTarget true "部署 ID 和当前发布意图修订号"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
-// @Failure 400 {object} response.Any
-// @Failure 401 {object} response.Any
-// @Failure 404 {object} response.Any
-// @Failure 409 {object} response.Any
-// @Failure 500 {object} response.Any
-// @Router /api/v1/d/compute/{id}/prepare [post]
-func PrepareHandler(c *gin.Context) { updateRelease(c, "prepare") }
-
-// ActivateHandler activates the current intent only with a fresh readiness lease.
-// @Summary 激活已就绪的边缘计算部署
-// @Tags openflare-compute
-// @Accept json
-// @Produce json
-// @Security SessionCookie
-// @Security AccessTokenAuth
-// @Param id path int true "项目 ID"
-// @Param body body releaseTarget true "部署 ID 和准备成功后返回的意图修订号"
-// @Success 200 {object} response.Any{data=model.ComputeProject}
-// @Failure 400 {object} response.Any
-// @Failure 401 {object} response.Any
-// @Failure 404 {object} response.Any
-// @Failure 409 {object} response.Any
-// @Failure 500 {object} response.Any
-// @Router /api/v1/d/compute/{id}/activate [post]
-func ActivateHandler(c *gin.Context) { updateRelease(c, "activate") }
-
-// RevokeHandler clears the active and pending assignments.
+// RevokeHandler clears all regional targets and fences previous intent revisions.
 // @Summary 撤销边缘计算项目的部署
 // @Tags openflare-compute
 // @Accept json
@@ -349,7 +321,7 @@ func ActivateHandler(c *gin.Context) { updateRelease(c, "activate") }
 // @Security SessionCookie
 // @Security AccessTokenAuth
 // @Param id path int true "项目 ID"
-// @Param body body releaseTarget true "当前发布意图修订号"
+// @Param body body revokeTarget true "当前发布意图修订号"
 // @Success 200 {object} response.Any{data=model.ComputeProject}
 // @Failure 400 {object} response.Any
 // @Failure 401 {object} response.Any
@@ -357,19 +329,22 @@ func ActivateHandler(c *gin.Context) { updateRelease(c, "activate") }
 // @Failure 409 {object} response.Any
 // @Failure 500 {object} response.Any
 // @Router /api/v1/d/compute/{id}/revoke [post]
-func RevokeHandler(c *gin.Context) { updateRelease(c, "revoke") }
-
-func updateRelease(c *gin.Context, action string) {
+func RevokeHandler(c *gin.Context) {
 	id, ok := httpx.IDParam(c)
 	if !ok {
 		return
 	}
-	var target releaseTarget
-	if c.ShouldBindJSON(&target) != nil || (action != "revoke" && target.DeploymentID == 0) {
+	var target revokeTarget
+	if c.ShouldBindJSON(&target) != nil {
 		response.AbortBadRequest(c, "invalidComputeReleaseTarget")
 		return
 	}
-	project, err := changeRelease(c.Request.Context(), id, target.DeploymentID, *target.IntentRevision, action)
+	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	if !ok || user == nil {
+		response.AbortUnauthorized(c, "computeOperatorRequired")
+		return
+	}
+	project, err := revokeProject(c.Request.Context(), user.ID, id, *target.IntentRevision)
 	respond(c, project, err)
 }
 
@@ -386,12 +361,8 @@ func respond(c *gin.Context, data any, err error) {
 	switch {
 	case err == nil:
 		c.JSON(http.StatusOK, response.OK(data))
-	case errors.Is(err, errInvalidName), errors.Is(err, errInvalidNode), errors.Is(err, errInvalidPlacement):
+	case errors.Is(err, errInvalidName), errors.Is(err, errInvalidPackage), errors.Is(err, errInvalidSource):
 		response.AbortBadRequest(c, err.Error())
-	case errors.Is(err, errInvalidPackage):
-		response.AbortBadRequest(c, errInvalidPackage.Error())
-	case errors.Is(err, errInvalidSource):
-		response.AbortBadRequest(c, errInvalidSource.Error())
 	case errors.Is(err, errSourceAsset):
 		response.AbortNotFound(c, errSourceAsset.Error())
 	case errors.Is(err, errSourceFetch):
@@ -401,10 +372,6 @@ func respond(c *gin.Context, data any, err error) {
 		response.AbortNotFound(c, "computeResourceNotFound")
 	case errors.Is(err, repository.ErrComputeIntentChanged):
 		response.AbortConflict(c, "computeIntentChanged")
-	case errors.Is(err, repository.ErrComputeNotReady):
-		response.AbortConflict(c, "computeDeploymentNotReady")
-	case errors.Is(err, repository.ErrComputeCapacityUnavailable):
-		response.AbortConflict(c, "computeCapacityUnavailable")
 	case errors.Is(err, upload.ErrIngestStorageReadOnly):
 		response.AbortConflict(c, "computeStorageReadOnly")
 	default:

@@ -24,6 +24,10 @@ v4.0.0 起使用基于 Pingora 的 `openflare-edge` 替代原 OpenResty 运行�
 2. 迁移 `202611230002_scrub_config_version_private_keys.sql` 会自动清除历史快照中残留的私钥字段并触发重编。
 3. 离线冷重启期间，节点立即从本地快照恢复 HTTP 服务，待控制端恢复连通后自动拉取内存私钥恢复 HTTPS，无需重启。
 
+## 独立 Relay 迁入 Edge
+
+升级主控会清除旧 Relay、中继池和仅由旧 Relay 监听的 TCP/UDP 服务。现有逻辑隧道、令牌和站点绑定继续使用。按[迁移独立内网穿透中继](./relay.md)启用 Edge 接入并更新连接器。站点会在新版连接器建立 Edge 会话后恢复。
+
 ## OpenFlare Server 升级
 
 ### 备份数据库
@@ -35,6 +39,10 @@ docker compose exec postgres pg_dump -U openflare openflare > openflare_backup_$
 # SQLite
 cp ./openflare-data/openflare.db ./openflare-data/openflare_backup_$(date +%Y%m%d).db
 ```
+
+也可以在控制台打开「数据管理 → 功能区 → 数据库备份导出」。点击「开始导出」后，Worker 会生成 SQLite `.db` 或 PostgreSQL `.sql` 并保存到当前存储。完成后在同一区域点击「下载备份」，关闭页面不会中断导出。管理员可下载这些临时文件，已生成超过一小时的备份由下一次每日系统垃圾清理回收。用于升级或恢复的备份请先下载并保存到独立位置。
+
+Worker 需要足够的临时磁盘空间生成备份。API 与 Worker 分开部署且使用本地存储时，两者需访问同一个上传目录。使用对象存储时，控制台从存储源站读取备份，桶和 CDN 自身的访问权限由存储配置决定。
 
 ### 更新服务
 
@@ -81,13 +89,12 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 
 - **Docker 更新**：保留 `openflare_dns_data` 数据卷，拉取 `:latest`（或 `:canary`）并重建容器。
 
-## OpenFlare Relay 与 OpenFlared 更新
+## OpenFlared 更新
 
-- **控制台远程更新**：非 root 的 systemd 主机可在 **内网穿透** 中继或隧道详情页触发更新或开启每 6 小时的稳定版自动检查（双槽位 `next -> trial -> active` 试运行切换）。
+- **控制台远程更新**：非 root 的 systemd 主机可在 **内网穿透** 隧道详情页触发更新或开启每 6 小时的稳定版自动检查（双槽位 `next -> trial -> active` 试运行切换）。
 - **主机脚本更新**：
 
   ```bash
-  curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflare-relay.sh | sudo bash
   curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/update-openflared.sh | sudo bash
   # 预览版附加 canary；指定版本附加 --version tunnel-vX.Y.Z
   ```
@@ -101,7 +108,6 @@ Server 启动时自动执行未运行的 goose 迁移并重编站点快照。
 ```bash
 sudo journalctl -u openflare-edge -n 100 --no-pager
 sudo journalctl -u openflare-dns -n 100 --no-pager
-sudo journalctl -u openflare-relay -n 100 --no-pager
 sudo journalctl -u openflared -n 100 --no-pager
 ```
 

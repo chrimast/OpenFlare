@@ -219,8 +219,10 @@ func RetryTask(ctx context.Context, id uint64) (string, error) {
 
 	meta := GetTaskMeta(execution.TaskType)
 	queueName := QueueDefault
-	if meta := GetTaskMeta(execution.TaskType); meta != nil {
+	var timeout time.Duration
+	if meta := GetTaskMetaByAsynqTask(execution.TaskType); meta != nil {
 		queueName = meta.Queue
+		timeout = meta.Timeout
 	}
 
 	// 入队 Asynq
@@ -230,6 +232,7 @@ func RetryTask(ctx context.Context, id uint64) (string, error) {
 		asynq.TaskID(execution.TaskID),
 		asynq.MaxRetry(execution.MaxRetry),
 		asynq.Queue(queueName),
+		asynq.Timeout(timeout),
 	); err != nil {
 		newExecution.Status = TaskExecutionStatusFailed
 		newExecution.ErrorMessage = fmt.Sprintf("重试入队失败: %v", err)
@@ -426,9 +429,9 @@ func completeTaskExecution(ctx context.Context, execution *TaskExecution, t *asy
 
 	execution.Duration = duration.Milliseconds()
 	execution.FinishedAt = &finishTime
-	if hideSuccessLog {
+	if hideSuccessLog || ctx.Err() != nil {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), failureOnlyLogTimeout)
+		ctx, cancel = context.WithTimeout(context.WithoutCancel(ctx), taskCompletionTimeout)
 		defer cancel()
 	}
 

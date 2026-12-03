@@ -148,6 +148,13 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ContractVersion = payload.ContractVersion
 	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
+	report := payload.TunnelIngress
+	updateNodeCapability(ctx, node, protocol.TunnelIngressCapability, report != nil)
+	updateNodeCapability(ctx, node, protocol.ComputeEdgeIngressCapability, report != nil && report.ComputeSupported)
+	node.TunnelIngressLivePort = 0
+	if report != nil && report.Port == node.TunnelIngressPort {
+		node.TunnelIngressLivePort = report.Port
+	}
 	applyOFCPeerAndCapabilities(ctx, node, payload.OFCPeer)
 	node.OpenrestyStatus = normalizeOpenrestyStatus(payload.OpenrestyStatus)
 	node.OpenrestyMessage = truncateForDatabase(payload.OpenrestyMessage, maxDatabaseTextLength)
@@ -176,7 +183,6 @@ func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode,
 	updateNodeCapability(ctx, node, ofcTopologyCapability, hasPeer && peer.TopologySupported)
 	updateNodeCapability(ctx, node, ofcTopologyGraphCapability, hasPeer && peer.TopologyGraphSupported)
 	updateNodeCapability(ctx, node, ofcThreeHopRevision, hasPeer && peer.ThreeHopSupported)
-	updateNodeCapability(ctx, node, ofcBackboneCapability, hasPeer && peer.BackboneSupported)
 	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
 }
 
@@ -295,7 +301,6 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("asn_org", previous.ASNOrg, current.ASNOrg)
 	appendIfChanged("geo_name", previous.GeoName, current.GeoName)
 	appendIfChanged("geo_source", previous.GeoSource, current.GeoSource)
-	appendIfChanged("network_group", previous.NetworkGroup, current.NetworkGroup)
 	appendIfChanged("version", previous.Version, current.Version)
 	appendIfChanged("ext_version", previous.ExtVersion, current.ExtVersion)
 	appendIfChanged("engine", previous.Engine, current.Engine)
@@ -303,18 +308,15 @@ func collectHeartbeatChanges(previous *model.OpenFlareNode, current *model.OpenF
 	appendIfChanged("capabilities_json", previous.CapabilitiesJSON, current.CapabilitiesJSON)
 	appendIfChanged("host_fingerprint", previous.HostFingerprint, current.HostFingerprint)
 	appendIfChanged("compute_invoke_socket", previous.ComputeInvokeSocket, current.ComputeInvokeSocket)
-	appendIfChanged("compute_direct_listen", previous.ComputeDirectListen, current.ComputeDirectListen)
-	appendIfChanged("compute_advertised_direct_url", previous.ComputeAdvertisedDirectURL, current.ComputeAdvertisedDirectURL)
 	appendIfChanged("ofc_peer_port", previous.OFCPeerPort, current.OFCPeerPort)
+	appendIfChanged("tunnel_ingress_live_port", previous.TunnelIngressLivePort, current.TunnelIngressLivePort)
 	appendIfChanged("ofc_peer_certificate", previous.OFCPeerCertificate, current.OFCPeerCertificate)
 	appendIfChanged("ofc_peer_links_json", previous.OFCPeerLinksJSON, current.OFCPeerLinksJSON)
 	if !lastSeenAtEqual(previous.OFCPeerLinksAt, current.OFCPeerLinksAt) {
 		changes["ofc_peer_links_at"] = current.OFCPeerLinksAt
 	}
-	appendIfChanged("openresty_status", previous.OpenrestyStatus, current.OpenrestyStatus)
 	appendIfChanged("openresty_message", previous.OpenrestyMessage, current.OpenrestyMessage)
 	appendIfChanged("openresty_connections", previous.OpenrestyConnections, current.OpenrestyConnections)
-	appendIfChanged("status", previous.Status, current.Status)
 	appendIfChanged("current_version", previous.CurrentVersion, current.CurrentVersion)
 	appendIfChanged("last_error", previous.LastError, current.LastError)
 	appendIfChanged("update_requested", previous.UpdateRequested, current.UpdateRequested)

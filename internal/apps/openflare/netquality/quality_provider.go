@@ -12,10 +12,10 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/repository"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
 const (
@@ -304,11 +304,10 @@ func buildCompactNodePriors(
 			continue
 		}
 		nodeDefaults[n.NodeID] = qualityapi.CompactNodePrior{
-			NetworkGroup: strings.TrimSpace(n.NetworkGroup),
-			ASN:          n.ASN,
-			Latitude:     n.GeoLatitude,
-			Longitude:    n.GeoLongitude,
-			MedianExtra:  round2(medianFloat64(extrasByNode[n.NodeID])),
+			ASN:         n.ASN,
+			Latitude:    n.GeoLatitude,
+			Longitude:   n.GeoLongitude,
+			MedianExtra: round2(medianFloat64(extrasByNode[n.NodeID])),
 		}
 	}
 	return nodeDefaults

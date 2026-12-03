@@ -8,17 +8,18 @@ import (
 	"encoding/binary"
 	"math"
 	"net"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/qualityapi"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/pkg/cache/ram"
-	pkgnetintel "github.com/Rain-kl/Wavelet/pkg/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
+	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
 const (
@@ -277,6 +278,13 @@ func evaluateCandidatePools(in SelectInput, qtype, domainNorm string, decision P
 		}
 		if ip == "" {
 			trace.ExclusionReason = "missing_" + strings.ToLower(qtype)
+			pools.traces = append(pools.traces, trace)
+			continue
+		}
+		if len(decision.Filters.Tags) != 0 && !slices.ContainsFunc(node.Tags, func(tag protocol.DNSSnapshotTag) bool {
+			return containsIgnoreCase(decision.Filters.Tags, tag.Slug)
+		}) {
+			trace.ExclusionReason = "filtered_tag"
 			pools.traces = append(pools.traces, trace)
 			continue
 		}
@@ -617,21 +625,6 @@ func checkFilters(node protocol.DNSSnapshotNode, filters PolicyFilters) string {
 	}
 	if len(filters.Countries) > 0 && !containsIgnoreCase(filters.Countries, node.Country) {
 		return "filtered_country"
-	}
-	if len(filters.NetworkGroups) > 0 && !containsIgnoreCase(filters.NetworkGroups, node.NetworkGroup) {
-		return "filtered_network_group"
-	}
-	if len(filters.Tags) > 0 {
-		matched := false
-		for _, nt := range node.Tags {
-			if containsIgnoreCase(filters.Tags, nt.Slug) {
-				matched = true
-				break
-			}
-		}
-		if !matched {
-			return "filtered_tag"
-		}
 	}
 	return ""
 }

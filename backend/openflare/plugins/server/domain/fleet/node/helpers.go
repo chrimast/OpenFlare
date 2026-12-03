@@ -202,10 +202,7 @@ func computeNodeStatusAt(node *model.OpenFlareNode, now time.Time) string {
 	if node.LastSeenAt == nil || node.LastSeenAt.IsZero() {
 		return nodeStatusPending
 	}
-	// 默认离线阈值 60 秒（与 node_offline_threshold 默认一致），避免在这里读取配置
-	// 实际阈值会在需要精确判断的地方通过 getNodeOfflineThreshold 读取
-	threshold := 60 * time.Second
-	if now.Sub(*node.LastSeenAt) > threshold {
+	if now.Sub(*node.LastSeenAt) > model.OpenFlareNodeHeartbeatTimeout {
 		return nodeStatusOffline
 	}
 	return nodeStatusOnline
@@ -241,24 +238,15 @@ func setOFCPeerListenPort(node *model.OpenFlareNode, port *uint16) error {
 }
 
 type routingSettings struct {
-	computeMode model.ComputeConnectionMode
-	relayPoolID uint
-	directURL   string
-	peerPort    uint16
-	peerIP      string
-	peerGroup   string
+	peerPort uint16
+	peerIP   string
 }
 
 func nodeRoutingSettings(node *model.OpenFlareNode) routingSettings {
-	settings := routingSettings{
-		computeMode: node.ComputeConnectionMode,
-		relayPoolID: node.ComputeRelayPoolID,
-		directURL:   node.ComputeDirectURL,
-	}
+	var settings routingSettings
 	if node.NodeType == nodeTypeEdgeNode {
 		settings.peerPort = node.OFCPeerListenPort
 		settings.peerIP = strings.TrimSpace(node.IP)
-		settings.peerGroup = node.NetworkGroup
 	}
 	return settings
 }
@@ -269,51 +257,49 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 	}
 	status := computeNodeStatus(node)
 	view := &View{
-		ID:                         node.ID,
-		NodeID:                     node.NodeID,
-		Name:                       node.Name,
-		IP:                         node.IP,
-		IPManualOverride:           node.IPManualOverride,
-		ASN:                        node.ASN,
-		ASNOrg:                     strings.TrimSpace(node.ASNOrg),
-		GeoName:                    strings.TrimSpace(node.GeoName),
-		GeoLatitude:                node.GeoLatitude,
-		GeoLongitude:               node.GeoLongitude,
-		GeoManualOverride:          node.GeoManualOverride,
-		GeoSource:                  strings.TrimSpace(node.GeoSource),
-		NetworkGroup:               strings.TrimSpace(node.NetworkGroup),
-		CapacityBandwidthMbps:      node.CapacityBandwidthMbps,
-		CapacityConnections:        node.CapacityConnections,
-		CapacityWeight:             normalizeNodeCapacityWeight(node.CapacityWeight),
-		Tags:                       []model.NodeTagSummary{},
-		AccessToken:                node.AccessToken,
-		UpdateChannel:              strings.TrimSpace(node.UpdateChannel),
-		UpdateTag:                  strings.TrimSpace(node.UpdateTag),
-		RestartOpenrestyRequested:  node.RestartOpenrestyRequested,
-		Version:                    node.Version,
-		ExtVersion:                 node.ExtVersion,
-		OpenrestyStatus:            normalizeOpenrestyStatus(node.OpenrestyStatus),
-		OpenrestyMessage:           strings.TrimSpace(node.OpenrestyMessage),
-		Status:                     status,
-		CurrentVersion:             node.CurrentVersion,
-		LastSeenAt:                 nodeViewLastSeenAt(node),
-		LastHeartbeatAt:            node.LastSeenAt,
-		LastError:                  node.LastError,
-		CreatedAt:                  node.CreatedAt,
-		UpdatedAt:                  node.UpdatedAt,
-		AutoUpdateEnabled:          node.AutoUpdateEnabled,
-		EdgeUpdateSupported:        node.HasCapability(model.EdgeUpdateCapability),
-		UpdateRequested:            node.UpdateRequested,
-		NodeType:                   node.NodeType,
-		ComputeConnectionMode:      string(node.ComputeConnectionMode),
-		ComputeRelayPoolID:         node.ComputeRelayPoolID,
-		ComputeDirectURL:           node.ComputeDirectURL,
-		ComputeAdvertisedDirectURL: node.ComputeAdvertisedDirectURL,
-		ComputeInvokeSocket:        node.ComputeInvokeSocket,
-		HostFingerprint:            node.HostFingerprint,
-		QuarantinedAt:              node.QuarantinedAt,
-		QuarantineReason:           strings.TrimSpace(node.QuarantineReason),
-		IsQuarantined:              node.IsQuarantined(),
+		ID:                        node.ID,
+		OwnerUserID:               node.OwnerUserID,
+		NodeID:                    node.NodeID,
+		Name:                      node.Name,
+		IP:                        node.IP,
+		TunnelIngressPort:         node.TunnelIngressPort,
+		TunnelIngressLivePort:     node.TunnelIngressLivePort,
+		IPManualOverride:          node.IPManualOverride,
+		ASN:                       node.ASN,
+		ASNOrg:                    strings.TrimSpace(node.ASNOrg),
+		GeoName:                   strings.TrimSpace(node.GeoName),
+		GeoLatitude:               node.GeoLatitude,
+		GeoLongitude:              node.GeoLongitude,
+		GeoManualOverride:         node.GeoManualOverride,
+		GeoSource:                 strings.TrimSpace(node.GeoSource),
+		CapacityBandwidthMbps:     node.CapacityBandwidthMbps,
+		CapacityConnections:       node.CapacityConnections,
+		CapacityWeight:            normalizeNodeCapacityWeight(node.CapacityWeight),
+		Tags:                      []model.NodeTagSummary{},
+		AccessToken:               node.AccessToken,
+		UpdateChannel:             strings.TrimSpace(node.UpdateChannel),
+		UpdateTag:                 strings.TrimSpace(node.UpdateTag),
+		RestartOpenrestyRequested: node.RestartOpenrestyRequested,
+		Version:                   node.Version,
+		ExtVersion:                node.ExtVersion,
+		OpenrestyStatus:           normalizeOpenrestyStatus(node.OpenrestyStatus),
+		OpenrestyMessage:          strings.TrimSpace(node.OpenrestyMessage),
+		Status:                    status,
+		CurrentVersion:            node.CurrentVersion,
+		LastSeenAt:                nodeViewLastSeenAt(node),
+		LastHeartbeatAt:           node.LastSeenAt,
+		LastError:                 node.LastError,
+		CreatedAt:                 node.CreatedAt,
+		UpdatedAt:                 node.UpdatedAt,
+		AutoUpdateEnabled:         node.AutoUpdateEnabled,
+		EdgeUpdateSupported:       node.HasCapability(model.EdgeUpdateCapability),
+		UpdateRequested:           node.UpdateRequested,
+		NodeType:                  node.NodeType,
+		ComputeInvokeSocket:       node.ComputeInvokeSocket,
+		HostFingerprint:           node.HostFingerprint,
+		QuarantinedAt:             node.QuarantinedAt,
+		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
+		IsQuarantined:             node.IsQuarantined(),
 	}
 	if capacity := node.CurrentComputeCapacity(time.Now()); capacity != nil {
 		view.ComputeCapacity = capacity

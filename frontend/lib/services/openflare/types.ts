@@ -4,7 +4,6 @@ import type { ComputeCapacity } from './compute/types';
 export type ReleaseChannel = 'stable' | 'preview';
 
 export type NodeType = 'edge_node' | 'compute_node';
-export type ComputeConnectionMode = 'local_unix' | 'direct' | 'relay';
 
 export type NodeStatus = 'online' | 'offline' | 'pending' | 'quarantined';
 
@@ -14,6 +13,7 @@ export type ApplyResult = 'success' | 'warning' | 'failed' | '';
 
 export interface NodeItem {
   id: number;
+  owner_user_id?: string;
   node_id: string;
   node_type: NodeType;
   name: string;
@@ -21,8 +21,9 @@ export interface NodeItem {
   ip_manual_override: boolean;
   asn?: number;
   asn_org?: string;
-  network_group?: string;
   ofc_peer_listen_port?: number;
+  tunnel_ingress_port?: number;
+  tunnel_ingress_live_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
   capacity_weight?: number;
@@ -59,10 +60,6 @@ export interface NodeItem {
   created_at: string;
   updated_at: string;
   monitoring?: NodeMonitoring;
-  compute_connection_mode?: ComputeConnectionMode;
-  compute_relay_pool_id?: number;
-  compute_direct_url?: string;
-  compute_advertised_direct_url?: string;
   compute_invoke_socket?: string;
   host_fingerprint?: string;
   compute_capacity?: ComputeCapacity;
@@ -145,14 +142,10 @@ export interface NodeBootstrapToken {
 
 export interface NodeMutationPayload {
   node_type: NodeType;
-  compute_connection_mode?: ComputeConnectionMode;
-  compute_relay_pool_id?: number;
-  compute_direct_url?: string;
   name: string;
   ip: string;
   ip_manual_override: boolean;
   auto_update_enabled: boolean;
-  network_group?: string;
   ofc_peer_listen_port?: number;
   capacity_bandwidth_mbps?: number;
   capacity_connections?: number;
@@ -460,6 +453,7 @@ export interface ProxyRouteItem {
   tunnel_options_json?: string;
   pages_project_id?: number | null;
   compute_project_id?: number | null;
+  compute_region_id?: number;
   created_at: string;
   updated_at: string;
 }
@@ -498,6 +492,7 @@ export interface ProxyRouteMutationPayload {
   tunnel_options_json?: string;
   pages_project_id?: number | null;
   compute_project_id?: number | null;
+  compute_region_id?: number;
 }
 
 export interface ApplyLogItem {
@@ -584,6 +579,7 @@ export interface PagesProject {
   root_dir?: string;
   entry_file: string;
   active_deployment_id?: number | null;
+  ofpd_deployment_id?: number | null;
   active_deployment?: PagesDeployment | null;
   deployment_count: number;
   created_at: string;
@@ -1717,136 +1713,16 @@ export interface DnsAccountMutationPayload {
 
 export type TunnelTransport = 'auto' | 'noise' | 'websocket' | 'tls' | 'tcp';
 
-export interface TunnelPoolInput {
-  pool_key: string;
-  name: string;
-  description?: string;
-  region?: string;
-  is_default?: boolean;
-  routing_policy?: Record<string, unknown>;
-}
-
-export interface TunnelPoolView {
-  id: number;
-  pool_key: string;
-  name: string;
-  description: string;
-  region: string;
-  is_default: boolean;
-  routing_policy: Record<string, unknown>;
-  relay_count: number;
-  tunnel_count: number;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface TunnelRelayInput {
-  pool_id?: number;
-  pool_key?: string;
-  name: string;
-  public_addr: string;
-  ip_manual_override?: boolean;
-  transport_port?: number;
-  ws_port?: number;
-  gateway_addr?: string;
-  gateway_port?: number;
-  gateway_tls?: boolean;
-  supported_transports?: string[];
-  geo_name?: string;
-  geo_latitude?: number | null;
-  geo_longitude?: number | null;
-  geo_manual_override?: boolean;
-  zone_tag?: string;
-  colocated_edge_node_id?: string;
-  weight?: number;
-  max_tunnels?: number;
-  auto_update_enabled?: boolean;
-  update_channel?: ReleaseChannel | '';
-  update_tag?: string;
-  metadata?: Record<string, unknown>;
-}
-
-export interface TunnelRelayDrainInput {
-  draining: boolean;
-}
-
 export interface TunnelBinaryUpdateInput {
   channel?: ReleaseChannel | '';
   tag_name?: string;
 }
 
-export interface TunnelRelayView {
-  id: number;
-  relay_id: string;
-  pool_id: number;
-  pool_key: string;
-  name: string;
-  public_addr: string;
-  ip_manual_override: boolean;
-  transport_port: number;
-  ws_port: number;
-  gateway_addr: string;
-  gateway_port: number;
-  gateway_tls: boolean;
-  supported_transports: string[];
-  noise_public_key: string;
-  geo_name: string;
-  geo_latitude?: number | null;
-  geo_longitude?: number | null;
-  geo_manual_override: boolean;
-  zone_tag: string;
-  colocated_edge_node_id: string;
-  weight: number;
-  max_tunnels: number;
-  draining: boolean;
-  status: string;
-  effective_status: string;
-  ws_connected: boolean;
-  runtime_status: string;
-  active_connectors: number;
-  active_streams: number;
-  cpu_usage_percent: number;
-  memory_usage_percent: number;
-  version: string;
-  engine_version: string;
-  contract_version: number;
-  capabilities: string[];
-  auto_update_enabled: boolean;
-  update_requested: boolean;
-  update_channel: string;
-  update_tag: string;
-  last_seen_at?: string | null;
-  last_error: string;
-  quarantined_at?: string | null;
-  quarantine_reason: string;
-  metadata: Record<string, unknown>;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface TunnelRelayDeployView {
-  relay: TunnelRelayView;
-  access_token: string;
-  bootstrap_token: string;
-  server_url: string;
-  deploy_command: string;
-}
-
-export interface TunnelRelayBootstrapView {
-  discovery_token: string;
-  bootstrap_token: string;
-  server_url: string;
-  deploy_command: string;
-}
-
 export interface TunnelInput {
+  region_id?: number;
   name: string;
   description?: string;
-  pool_id?: number;
-  pool_key?: string;
   ha_relay_count?: number;
-  preferred_transport?: string;
-  fallback_transports?: string[];
   client_proxy_url?: string;
   allowed_target_cidrs?: string[];
   blocked_target_cidrs?: string[];
@@ -1861,7 +1737,7 @@ export interface TunnelInput {
 export interface TunnelServiceInput {
   name: string;
   service_type: 'tcp' | 'udp';
-  relay_id: number;
+  edge_node_id?: number;
   listen_port: number;
   target_addr: string;
   enabled?: boolean;
@@ -1903,12 +1779,13 @@ export interface TunnelConnectorView {
 }
 
 export interface TunnelAttachmentView {
+  edge_node_id?: number;
+  primary_link?: boolean;
   id: number;
   tunnel_id: number;
   connector_id: string;
-  relay_id: number;
-  relay_name: string;
-  relay_public_id: string;
+  edge_name: string;
+  edge_public_id: string;
   service_name: string;
   transport: string;
   state: string;
@@ -1924,7 +1801,7 @@ export interface TunnelServiceView {
   tunnel_id: number;
   name: string;
   service_type: 'tcp' | 'udp';
-  relay_id: number;
+  edge_node_id?: number;
   listen_port: number;
   target_addr: string;
   enabled: boolean;
@@ -1943,15 +1820,13 @@ export interface TunnelBoundRouteView {
 }
 
 export interface TunnelView {
+  region_id?: number | null;
   id: number;
   tunnel_id: string;
   name: string;
   description: string;
-  pool_id: number;
-  pool_key: string;
+  owner_user_id?: string;
   ha_relay_count: number;
-  preferred_transport: string;
-  fallback_transports: string[];
   client_proxy_url: string;
   allowed_target_cidrs: string[];
   blocked_target_cidrs: string[];
@@ -1981,7 +1856,15 @@ export interface TunnelDeployView {
   deploy_command: string;
 }
 
+export interface TunnelIngressEdgeView {
+  id: number;
+  name: string;
+  address: string;
+  port: number;
+}
+
 export interface TunnelDetailView {
+  ingress_edges: TunnelIngressEdgeView[];
   tunnel: TunnelView;
   connectors: TunnelConnectorView[];
   attachments: TunnelAttachmentView[];
@@ -1990,8 +1873,6 @@ export interface TunnelDetailView {
 }
 
 export interface TunnelTopologyView {
-  pools: TunnelPoolView[];
-  relays: TunnelRelayView[];
   tunnels: TunnelView[];
   connectors: TunnelConnectorView[];
   attachments: TunnelAttachmentView[];
@@ -2155,17 +2036,11 @@ export interface NetToolsProbeNodeResult {
   finished_at?: string;
 }
 
-export type TopologyNodeKind =
-  | 'controller'
-  | 'edge'
-  | 'compute'
-  | 'relay'
-  | 'connector';
+export type TopologyNodeKind = 'controller' | 'edge' | 'compute' | 'connector';
 
 export type TopologyComputeAccess =
   | 'verified_unix'
-  | 'verified_direct'
-  | 'verified_relay'
+  | 'verified_edge_ingress'
   | 'candidate'
   | 'no_candidate_paths'
   | 'connection_failed'
@@ -2209,8 +2084,7 @@ export interface NetworkTopologySnapshot {
 }
 
 export interface ComputeConnectivitySample {
-  path_kind?: 'local_unix' | 'direct' | 'relay' | string;
-  relay_id?: number;
+  path_kind?: string;
   outcome: string;
   diagnostic_code?: string;
   detail?: string;
@@ -2366,7 +2240,6 @@ export interface NetToolsNodeASPathComparison {
   node_geo: string;
   node_asn: number;
   node_asn_name: string;
-  network_group?: string;
   geo_source?: string;
   as_hops: number;
   path: NetToolsASPathHopNode[];
@@ -2413,7 +2286,6 @@ export interface NetToolsNodeQualityPrediction {
   node_geo: string;
   node_asn: number;
   node_asn_name: string;
-  network_group?: string;
   geo_source?: string;
   effective_rtt_ms: number;
   rtt_p95_ms: number;
@@ -2452,7 +2324,6 @@ export interface NetToolsQualityMatrixItem {
   node_name: string;
   node_geo: string;
   node_status: string;
-  node_network_group?: string;
   node_geo_source?: string;
   client_asn: number;
   client_country: string;
@@ -2702,6 +2573,7 @@ export type NodeTagColor =
 
 export interface NodeTagSummary {
   tag_id: number;
+  kind: NodeTagKind;
   slug: string;
   name: string;
   color: string;
@@ -2711,12 +2583,15 @@ export interface NodeTagSummary {
 }
 
 export interface NodeTagBindingInput {
-  slug: string;
+  tag_id: number;
   weight_override?: number | null;
 }
 
+export type NodeTagKind = 'ordinary' | 'region';
+
 export interface NodeTagItem {
   id: number;
+  kind: NodeTagKind;
   name: string;
   slug: string;
   color: string;
@@ -2727,6 +2602,7 @@ export interface NodeTagItem {
 }
 
 export interface NodeTagInput {
+  kind: NodeTagKind;
   name: string;
   slug: string;
   color: string;
@@ -2876,7 +2752,6 @@ export interface SmartDNSPolicyFilters {
   node_ids: string[];
   countries: string[];
   tags: string[];
-  network_groups: string[];
 }
 
 export interface SmartDNSFlowSwitchCase {

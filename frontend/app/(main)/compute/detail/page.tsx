@@ -69,11 +69,9 @@ function Detail() {
             icon={Cpu}
             title={project.name}
             badge={
-              <StatusBadge
-                tone={project.active_deployment_id ? 'success' : 'neutral'}
-              >
-                {t(project.active_deployment_id ? 'active' : 'unpublished')}
-              </StatusBadge>
+              !project.targets?.length && (
+                <StatusBadge tone='neutral'>{t('unpublished')}</StatusBadge>
+              )
             }
           />
           <Tabs

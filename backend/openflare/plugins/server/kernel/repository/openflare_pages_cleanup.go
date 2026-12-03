@@ -10,6 +10,8 @@ import (
 	"Wavelet/openflare/plugins/server/kernel/model"
 )
 
+const sqliteDialect = "sqlite"
+
 // ListPagesOrphanUploadCandidates returns at most 100 unreferenced, isolated
 // Pages V2 upload records. Callers must still lock and recheck every condition
 // before deleting a candidate.
@@ -52,7 +54,7 @@ func pagesOrphanMarkerPredicate(dialect string) (string, error) {
 	switch dialect {
 	case "postgres":
 		return model.PagesOrphanMarkerPredicatePostgres, nil
-	case "sqlite":
+	case sqliteDialect:
 		return model.PagesOrphanMarkerPredicateSQLite, nil
 	default:
 		return "", errors.New("unsupported database dialect for Pages orphan cleanup")

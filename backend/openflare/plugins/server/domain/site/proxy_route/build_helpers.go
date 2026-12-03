@@ -177,6 +177,7 @@ func applyProxyRouteHTTP2(route *model.ProxyRoute, input Input) {
 func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, upstreamType string, input Input) error {
 	route.PagesProjectID = nil
 	route.ComputeProjectID = nil
+	route.ComputeRegionID = 0
 	if upstreamType != edgeconfig.UpstreamTypeTunnel {
 		route.TunnelID = nil
 		route.TunnelTargetAddr = ""
@@ -204,6 +205,7 @@ func applyProxyRouteUpstreamType(ctx context.Context, route *model.ProxyRoute, u
 		route.PagesProjectID = input.PagesProjectID
 	case edgeconfig.UpstreamTypeCompute:
 		route.ComputeProjectID = input.ComputeProjectID
+		route.ComputeRegionID = input.ComputeRegionID
 	}
 	return nil
 }

@@ -11,9 +11,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"gorm.io/gorm"
 )
 
@@ -352,9 +352,6 @@ func normalizePolicyConfig(strategyType string, cfg PolicyConfig) PolicyConfig {
 	}
 	if cfg.Filters.Tags == nil {
 		cfg.Filters.Tags = []string{}
-	}
-	if cfg.Filters.NetworkGroups == nil {
-		cfg.Filters.NetworkGroups = []string{}
 	}
 	return cfg
 }

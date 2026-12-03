@@ -6,18 +6,19 @@ package compute
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/Wavelet/internal/model"
-	"github.com/Rain-kl/Wavelet/internal/openflare/protocol"
-	"github.com/Rain-kl/Wavelet/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
+	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -30,9 +31,10 @@ const (
 var (
 	// ErrInvalidRelayRequest indicates invalid Compute relay attachment negotiation input.
 	ErrInvalidRelayRequest = errors.New("invalidComputeRelayRequest")
+	errInvalidNode         = errors.New("invalidComputeExecutorNode")
 )
 
-// EvaluateComputeOnboarding advertises Relays from the Compute node’s selected pool.
+// EvaluateComputeOnboarding advertises same-owner Edge listeners to a Compute node.
 func EvaluateComputeOnboarding(ctx context.Context, executor *model.OpenFlareNode, now time.Time) (*protocol.ComputeOnboardingDirective, error) {
 	directive, _, _, err := evaluateComputeOnboardingState(ctx, executor, now)
 	return directive, err
@@ -42,40 +44,44 @@ func evaluateComputeOnboardingState(
 	ctx context.Context,
 	executor *model.OpenFlareNode,
 	now time.Time,
-) (*protocol.ComputeOnboardingDirective, map[uint]model.TunnelRelay, []model.ComputeRelayAttachment, error) {
+) (*protocol.ComputeOnboardingDirective, map[uint]protocol.TunnelRelayCandidate, []model.ComputeEdgeAttachment, error) {
 	if executor == nil || executor.ID == 0 {
 		return nil, nil, nil, errInvalidNode
 	}
-	relayRequired := executor.ComputeConnectionMode == model.ComputePathKindRelay && executor.ComputeRelayPoolID > 0
-	relayReason := "relay_pool_not_selected"
-	if relayRequired {
-		relayReason = "relay_selected"
+	var candidates []protocol.TunnelRelayCandidate
+	var err error
+	if executor.OwnerUserID != 0 && executor.HasCapability(protocol.ComputeEdgeIngressCapability) {
+		candidates, err = tunnel.ComputeEdgeCandidates(ctx, executor.OwnerUserID, now)
+		if err != nil {
+			return nil, nil, nil, err
+		}
 	}
+	relayRequired := len(candidates) != 0
 	directive := &protocol.ComputeOnboardingDirective{
 		NodeID:        executor.ID,
 		RelayRequired: relayRequired,
-		RelayReason:   relayReason,
+		RelayReason:   "edge_ingress",
 		MaxRelayPaths: maxComputeRelayPaths,
 	}
 
 	if !relayRequired {
-		clearedRelays, err := repository.ClearComputeRelayAttachments(ctx, executor.ID)
+		clearedRelays, err := repository.ClearComputeEdgeAttachments(ctx, executor.ID)
 		if err != nil {
 			return nil, nil, nil, err
 		}
 		if len(clearedRelays) > 0 {
-			notifyComputeRelayTopologyChanged(ctx, clearedRelays, nil)
+			websocket.NotifyAgentConfigChanged(ctx)
 		}
 		return directive, nil, nil, nil
 	}
 
-	candidates, relaysByID, err := listEligibleComputeRelays(ctx, executor.ComputeRelayPoolID, now)
-	if err != nil {
-		return nil, nil, nil, err
-	}
 	directive.CandidateRelays = candidates
+	relaysByID := make(map[uint]protocol.TunnelRelayCandidate, len(candidates))
+	for _, candidate := range candidates {
+		relaysByID[candidate.ID] = candidate
+	}
 
-	attachments, err := repository.ListComputeRelayAttachmentsForNode(ctx, executor.ID)
+	attachments, err := repository.ListComputeEdgeAttachmentsForNode(ctx, executor.ID)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -83,7 +89,7 @@ func evaluateComputeOnboardingState(
 		if att.LeaseExpiresAt.Before(now) {
 			continue
 		}
-		relay, ok := relaysByID[att.RelayID]
+		relay, ok := relaysByID[protocol.EdgeAttachmentTargetBase+att.EdgeNodeID]
 		if !ok {
 			continue
 		}
@@ -92,12 +98,13 @@ func evaluateComputeOnboardingState(
 	return directive, relaysByID, attachments, nil
 }
 
-// NegotiateComputeRelays grants or updates Noise attachment leases directly between Compute and Relays.
+// NegotiateComputeRelays grants or updates Noise attachment leases between Compute and Edge.
 func NegotiateComputeRelays(
 	ctx context.Context,
 	executor *model.OpenFlareNode,
 	req protocol.ComputeRelayNegotiateRequest,
 ) (*protocol.ComputeRelayNegotiateResponse, error) {
+	ctx = db.WithPrimaryReads(ctx)
 	if executor == nil || executor.ID == 0 {
 		return nil, errInvalidNode
 	}
@@ -108,12 +115,12 @@ func NegotiateComputeRelays(
 	}
 	leaseTTLSeconds := resolveComputeRelayLeaseSeconds(ctx)
 	if !directive.RelayRequired || len(req.Desired) == 0 {
-		clearedRelays, err := repository.ClearComputeRelayAttachments(ctx, executor.ID)
+		clearedRelays, err := repository.ClearComputeEdgeAttachments(ctx, executor.ID)
 		if err != nil {
 			return nil, err
 		}
 		if len(clearedRelays) > 0 {
-			notifyComputeRelayTopologyChanged(ctx, clearedRelays, relaysByID)
+			websocket.NotifyAgentConfigChanged(ctx)
 		}
 		return &protocol.ComputeRelayNegotiateResponse{
 			LeaseTTLSeconds: int64(leaseTTLSeconds),
@@ -124,14 +131,14 @@ func NegotiateComputeRelays(
 		return nil, ErrInvalidRelayRequest
 	}
 
-	rows, grants, affectedRelays, err := buildNegotiatedRelayAttachments(executor.ID, req.Desired, existing, relaysByID, now, leaseTTLSeconds)
+	rows, grants, err := buildNegotiatedRelayAttachments(executor.ID, req.Desired, existing, relaysByID, now, leaseTTLSeconds)
 	if err != nil {
 		return nil, err
 	}
-	if err := repository.ReplaceComputeRelayAttachments(ctx, executor.ID, rows); err != nil {
+	if err := repository.ReplaceComputeEdgeAttachments(ctx, executor.ID, rows); err != nil {
 		return nil, err
 	}
-	notifyComputeRelayTopologyChanged(ctx, affectedRelays, relaysByID)
+	websocket.NotifyAgentConfigChanged(ctx)
 	return &protocol.ComputeRelayNegotiateResponse{
 		LeaseTTLSeconds: int64(leaseTTLSeconds),
 		Attachments:     grants,
@@ -141,26 +148,24 @@ func NegotiateComputeRelays(
 func buildNegotiatedRelayAttachments(
 	executorID uint,
 	desired []protocol.TunnelDesiredAttachment,
-	existing []model.ComputeRelayAttachment,
-	relaysByID map[uint]model.TunnelRelay,
+	existing []model.ComputeEdgeAttachment,
+	relaysByID map[uint]protocol.TunnelRelayCandidate,
 	now time.Time,
 	leaseTTLSeconds int,
-) ([]model.ComputeRelayAttachment, []protocol.ComputeRelayAttachmentGrant, []uint, error) {
-	existingByRelay := make(map[uint]model.ComputeRelayAttachment, len(existing))
-	affectedRelays := make([]uint, 0, len(desired)+len(existing))
+) ([]model.ComputeEdgeAttachment, []protocol.ComputeRelayAttachmentGrant, error) {
+	existingByRelay := make(map[uint]model.ComputeEdgeAttachment, len(existing))
 	for _, row := range existing {
-		existingByRelay[row.RelayID] = row
-		affectedRelays = append(affectedRelays, row.RelayID)
+		existingByRelay[protocol.EdgeAttachmentTargetBase+row.EdgeNodeID] = row
 	}
 
 	expiresAt := now.Add(time.Duration(leaseTTLSeconds) * time.Second)
 	seenRelay := make(map[uint]struct{}, len(desired))
-	rows := make([]model.ComputeRelayAttachment, 0, len(desired))
+	rows := make([]model.ComputeEdgeAttachment, 0, len(desired))
 	grants := make([]protocol.ComputeRelayAttachmentGrant, 0, len(desired))
 
 	for _, want := range desired {
 		if want.RelayID == 0 {
-			return nil, nil, nil, ErrInvalidRelayRequest
+			return nil, nil, ErrInvalidRelayRequest
 		}
 		if _, dup := seenRelay[want.RelayID]; dup {
 			continue
@@ -168,42 +173,45 @@ func buildNegotiatedRelayAttachments(
 		seenRelay[want.RelayID] = struct{}{}
 		transport := strings.ToLower(strings.TrimSpace(want.Transport))
 		if transport != "" && transport != model.TunnelTransportNoise {
-			return nil, nil, nil, ErrInvalidRelayRequest
+			return nil, nil, ErrInvalidRelayRequest
 		}
 		relay, ok := relaysByID[want.RelayID]
 		if !ok {
-			return nil, nil, nil, ErrInvalidRelayRequest
+			return nil, nil, ErrInvalidRelayRequest
 		}
 		sessionToken, err := reuseOrGenerateRelayToken(existingByRelay[relay.ID], now)
 		if err != nil {
-			return nil, nil, nil, err
+			return nil, nil, err
 		}
-		row := model.ComputeRelayAttachment{
+		row := model.ComputeEdgeAttachment{
 			ComputeNodeID:  executorID,
-			RelayID:        relay.ID,
-			ServiceName:    RelayServiceName(executorID),
+			EdgeNodeID:     relay.ID - protocol.EdgeAttachmentTargetBase,
+			ServiceName:    computeIngressServiceName(executorID, sessionToken),
 			Transport:      model.TunnelTransportNoise,
 			SessionToken:   sessionToken,
 			RTTMs:          int64(max(0, want.RTTMs)),
 			LeaseExpiresAt: expiresAt,
 		}
+		if prev := existingByRelay[relay.ID]; prev.SessionToken == sessionToken {
+			row.RelayVerified = prev.RelayVerified
+		}
 		rows = append(rows, row)
 		grants = append(grants, grantFromAttachment(row, relay))
-		affectedRelays = append(affectedRelays, relay.ID)
 	}
-	return rows, grants, affectedRelays, nil
+	return rows, grants, nil
 }
 
-func reuseOrGenerateRelayToken(prev model.ComputeRelayAttachment, now time.Time) (string, error) {
+func reuseOrGenerateRelayToken(prev model.ComputeEdgeAttachment, now time.Time) (string, error) {
 	if prev.SessionToken != "" && prev.LeaseExpiresAt.After(now) {
 		return prev.SessionToken, nil
 	}
 	return generateRandomComputeRelayToken()
 }
 
-// RelayServiceName returns the canonical Rathole service identifier for a Compute node.
-func RelayServiceName(computeNodeID uint) string {
-	return fmt.Sprintf("%s%d", model.ComputeRelayServicePrefix, computeNodeID)
+func computeIngressServiceName(nodeID uint, token string) string {
+	// A stale proof for a prior attachment must not verify the replacement.
+	digest := sha256.Sum256([]byte(token))
+	return fmt.Sprintf("%s%d_%x", model.ComputeRelayServicePrefix, nodeID, digest[:12])
 }
 
 // PersistEdgeComputeObservations validates and upserts probe/call path observations reported by an Edge node.
@@ -226,13 +234,9 @@ func PersistEdgeComputeObservations(
 		}
 		kind := strings.TrimSpace(rep.PathKind)
 		switch kind {
-		case model.ComputePathKindLocalUnix, model.ComputePathKindDirect, model.ComputePathKindRelay:
+		case model.ComputePathKindLocalUnix, model.ComputePathKindEdgeIngress, model.ComputePathKindEdgeMesh:
 		default:
 			continue
-		}
-		relayID := rep.RelayID
-		if kind != model.ComputePathKindRelay {
-			relayID = 0
 		}
 		source := strings.TrimSpace(rep.Source)
 		if source != "call" {
@@ -254,7 +258,6 @@ func PersistEdgeComputeObservations(
 			EdgeNodeID:     edge.ID,
 			ComputeNodeID:  rep.ComputeNodeID,
 			PathKind:       kind,
-			RelayID:        relayID,
 			Source:         source,
 			Outcome:        outcome,
 			DiagnosticCode: diag,
@@ -267,56 +270,7 @@ func PersistEdgeComputeObservations(
 	return repository.UpsertComputePathObservations(ctx, rows)
 }
 
-func listEligibleComputeRelays(ctx context.Context, poolID uint, now time.Time) ([]protocol.TunnelRelayCandidate, map[uint]model.TunnelRelay, error) {
-	relays, err := repository.ListAvailableRelaysByPool(ctx, poolID, now.Add(-onlineNodeWindow))
-	if err != nil {
-		return nil, nil, err
-	}
-	candidates := make([]protocol.TunnelRelayCandidate, 0, len(relays))
-	byID := make(map[uint]model.TunnelRelay, len(relays))
-	for i := range relays {
-		r := relays[i]
-		if !r.HasCapability(protocol.ComputeIngressCapability) {
-			continue
-		}
-		gateway := protocol.RelayGatewayEndpoint(r.GatewayAddr, r.PublicAddr, r.GatewayPort, r.GatewayTLS)
-		if gateway == nil {
-			continue
-		}
-		var supported []string
-		_ = json.Unmarshal([]byte(r.SupportedTransportsJSON), &supported)
-		if len(supported) > 0 && !slices.ContainsFunc(supported, func(t string) bool {
-			return strings.EqualFold(strings.TrimSpace(t), model.TunnelTransportNoise)
-		}) {
-			continue
-		}
-		byID[r.ID] = r
-		candidates = append(candidates, protocol.TunnelRelayCandidate{
-			ID:                  r.ID,
-			RelayID:             r.RelayID,
-			PoolID:              r.PoolID,
-			Name:                r.Name,
-			PublicAddr:          r.PublicAddr,
-			TransportPort:       r.TransportPort,
-			WSPort:              r.WSPort,
-			GatewayAddr:         gateway.Hostname(),
-			GatewayPort:         r.GatewayPort,
-			GatewayTLS:          r.GatewayTLS,
-			HealthPath:          protocol.RelayHealthPath,
-			SupportedTransports: []string{model.TunnelTransportNoise},
-			NoisePublicKey:      r.NoisePublicKey,
-			GeoName:             r.GeoName,
-			GeoLatitude:         cloneRelayCoord(r.GeoLatitude),
-			GeoLongitude:        cloneRelayCoord(r.GeoLongitude),
-			ZoneTag:             r.ZoneTag,
-			Weight:              r.Weight,
-			Draining:            r.Draining,
-		})
-	}
-	return candidates, byID, nil
-}
-
-func grantFromAttachment(att model.ComputeRelayAttachment, relay model.TunnelRelay) protocol.ComputeRelayAttachmentGrant {
+func grantFromAttachment(att model.ComputeEdgeAttachment, relay protocol.TunnelRelayCandidate) protocol.ComputeRelayAttachmentGrant {
 	return protocol.ComputeRelayAttachmentGrant{
 		RelayID:        relay.ID,
 		RelayPublicID:  relay.RelayID,
@@ -328,6 +282,8 @@ func grantFromAttachment(att model.ComputeRelayAttachment, relay model.TunnelRel
 		PublicAddr:     relay.PublicAddr,
 		TransportPort:  relay.TransportPort,
 		ExpiresAtUnix:  att.LeaseExpiresAt.Unix(),
+		Verified:       att.RelayVerified,
+		RTTMs:          att.RTTMs,
 	}
 }
 
@@ -345,33 +301,4 @@ func generateRandomComputeRelayToken() (string, error) {
 		return "", err
 	}
 	return "cmp_" + base64.RawURLEncoding.EncodeToString(buf), nil
-}
-
-func notifyComputeRelayTopologyChanged(ctx context.Context, relayIDs []uint, relaysByID map[uint]model.TunnelRelay) {
-	seen := make(map[uint]struct{}, len(relayIDs))
-	for _, relayID := range relayIDs {
-		if relayID == 0 {
-			continue
-		}
-		if _, dup := seen[relayID]; dup {
-			continue
-		}
-		seen[relayID] = struct{}{}
-		if relay, ok := relaysByID[relayID]; ok {
-			websocket.NotifyTunnelRelayChanged(ctx, relay.RelayID)
-			continue
-		}
-		if relay, err := repository.GetTunnelRelayByID(ctx, relayID); err == nil && relay != nil {
-			websocket.NotifyTunnelRelayChanged(ctx, relay.RelayID)
-		}
-	}
-	websocket.NotifyAgentConfigChanged(ctx)
-}
-
-func cloneRelayCoord(src *float64) *float64 {
-	if src == nil {
-		return nil
-	}
-	v := *src
-	return &v
 }

@@ -7,17 +7,17 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/Rain-kl/Wavelet/internal/apps/openflare/netintel"
-	"github.com/Rain-kl/Wavelet/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	"github.com/Rain-kl/OpenFlare/internal/model"
 )
 
 // NodeNetworkProfile captures an edge node's routing and line-product metadata for cold-start prediction.
 type NodeNetworkProfile struct {
 	NodeID            string
+	OwnerUserID       uint64
 	ASN               uint32
 	Country           string
 	Region            string
-	NetworkGroup      string
 	GeoLatitude       *float64
 	GeoLongitude      *float64
 	GeoSource         string
@@ -32,8 +32,8 @@ func BuildNodeNetworkProfile(node model.OpenFlareNode, observedAdj map[uint32][]
 	}
 	profile := NodeNetworkProfile{
 		NodeID:       strings.TrimSpace(node.NodeID),
+		OwnerUserID:  node.OwnerUserID,
 		ASN:          node.ASN,
-		NetworkGroup: strings.ToLower(strings.TrimSpace(node.NetworkGroup)),
 		GeoLatitude:  node.GeoLatitude,
 		GeoLongitude: node.GeoLongitude,
 		GeoSource:    strings.TrimSpace(node.GeoSource),

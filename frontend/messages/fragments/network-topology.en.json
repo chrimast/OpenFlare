@@ -4,10 +4,10 @@
     "snapshotTime": "Captured {time}",
     "loading": "Loading nodes and observed links...",
     "loadFailed": "Unable to load network topology.",
-    "search": "Search node, group, or address",
+    "search": "Search nodes, tunnels, or addresses",
     "filterKind": "Node role",
     "allNodes": "All roles",
-    "graph": "Graph",
+    "graph": "Topology map",
     "list": "Node list",
     "node": "Node",
     "nodeState": "Node status",
@@ -15,7 +15,6 @@
     "kind": {
       "controller": "Controller",
       "edge": "Edge node",
-      "relay": "Relay node",
       "connector": "Tunnel connector",
       "compute": "Compute instance"
     },
@@ -32,8 +31,7 @@
     },
     "access": {
       "verified_unix": "Verified via local Unix socket",
-      "verified_direct": "Verified via direct endpoint",
-      "verified_relay": "Verified via relay",
+      "verified_edge_ingress": "Verified via Edge ingress",
       "candidate": "Candidate paths ready, awaiting Edge verification",
       "no_candidate_paths": "No candidate paths available",
       "connection_failed": "Path connection failed",
@@ -42,8 +40,8 @@
     },
     "pathKind": {
       "local_unix": "Local Unix socket",
-      "direct": "Direct HTTP(S)",
-      "relay": "Relay"
+      "edge_ingress": "Edge ingress",
+      "ofc": "Edge Mesh"
     },
     "diagnostic": {
       "ok": "Healthy",
@@ -53,16 +51,16 @@
       "executor_not_ready": "Executor not ready"
     },
     "diagnosticHint": {
-      "no_candidate_paths": "No local Unix socket, direct endpoint, or active relay attachment is available to Edge. Verify executor startup flags and listener settings.",
-      "connection_failed": "Edge could not establish a working connection to Compute. Verify Unix socket permissions, direct listener reachability, or Relay Noise session status.",
-      "auth_failed": "Compute or Relay rejected call credentials. Verify node token consistency and system clock synchronization.",
+      "no_candidate_paths": "Check local socket and Edge ingress availability.",
+      "connection_failed": "Check Unix socket permissions, Mesh links, and Edge ingress sessions.",
+      "auth_failed": "Call authorization failed. Check node credentials and system clocks.",
       "executor_not_ready": "The network path is reachable, but the target Wasm deployment has not finished loading on the Compute executor."
     },
     "outcome": {
       "connected": "Reachable",
       "rejected": "Rejected",
       "executor_not_ready": "Executor not ready",
-      "upstream_unavailable": "Endpoint or relay unavailable",
+      "upstream_unavailable": "Upstream unavailable",
       "unexpected_reply": "Unexpected reply",
       "timeout": "Timed out",
       "unreachable": "Unreachable",
@@ -74,12 +72,10 @@
     "empty": "No network nodes registered.",
     "noMatches": "No nodes match the current filter.",
     "inspect": "Observation details",
-    "inspectHint": "Select a node or observed link to view measurements and run active diagnostics.",
-    "inspectUnconnectedCompute": "Inspect unreachable Compute instance",
     "linkObservation": "Link observation",
     "inspectTarget": "Inspect target node",
     "openNode": "Open node",
-    "unverifiedLinks": "Includes pending, stale, or failed links",
+    "unverifiedLinks": "Pending or expired",
     "zoomIn": "Zoom in",
     "zoomOut": "Zoom out",
     "fitView": "Fit view",
@@ -88,18 +84,17 @@
     "probe": "Diagnose connectivity",
     "probeRunning": "Diagnosing...",
     "noOnlineEdge": "No online Edge node available",
-    "computeProbeHint": "Verify reachability from the selected Edge across local Unix socket, direct HTTP(S), and relay paths without executing Wasm deployments.",
-    "tcpProbeHint": "Measure TCP round-trip latency to the relay transport port.",
+    "computeProbeHint": "Test the Unix socket from an Edge on the same host. The topology shows observed paths through remote Edges.",
+    "tcpProbeHint": "Measure TCP round-trip latency to the target port.",
     "icmpProbeHint": "Measure ICMP round-trip latency to the node address.",
-    "connectorProbeHint": "Tunnel connector status and latency reflect its relay session lease.",
+    "connectorProbeHint": "Connector status and latency come from its Edge session.",
     "noProbeAddress": "No probeable address configured for this node.",
     "probeFailed": "Diagnostic failed.",
     "probeResultFailed": "Unable to retrieve diagnostic results.",
-    "noComputePath": "No local Unix socket, direct endpoint, or active relay attachment is currently available.",
+    "noComputePath": "The selected Edge has no local Unix socket path to this instance.",
     "probeBusy": "The selected Edge node is running another diagnostic. Retry shortly.",
     "edgeDisconnected": "The origin Edge control channel is unavailable.",
     "edgeProbeTimeout": "The origin Edge node did not return probe results in time.",
-    "direct": "Direct HTTP(S)",
     "probeReplies": "{received} / {sent} replies",
     "showMeasurement": "Show in topology",
     "diagnoseLink": "Diagnose call path",
@@ -107,6 +102,17 @@
     "openTunnel": "Open tunnel",
     "heartbeatTime": "Heartbeat {time}",
     "heartbeat": "Heartbeat",
-    "streamDisconnected": "Live observations disconnected. Reconnecting."
+    "streamDisconnected": "Live observations disconnected. Reconnecting.",
+    "views": "Topology views",
+    "links": "Links",
+    "showHeartbeats": "Show controller heartbeats",
+    "resetLayout": "Reset node layout",
+    "resetFilters": "Clear filters",
+    "noLinks": "There are no links to display in this scope.",
+    "path": "Connection path",
+    "protocol": "Protocol or transport",
+    "linkStatus": "Link status",
+    "rtt": "Round-trip latency",
+    "observedAt": "Last observed"
   }
 }
