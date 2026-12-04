@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"path"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -23,7 +22,6 @@ import (
 	"Wavelet/pkg/util"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -60,9 +58,9 @@ type sourceIngestState struct {
 }
 
 type sourceCommitState struct {
-	Project *model.PagesProject
-	Source  *model.PagesProjectSource
-	Runtime *model.PagesProjectSourceRuntime
+	Project *store.PagesProject
+	Source  *store.PagesProjectSource
+	Runtime *store.PagesProjectSourceRuntime
 	Now     time.Time
 }
 
@@ -379,8 +377,8 @@ func findSourceDeployment(
 	projectID uint,
 	sourceIdentity string,
 	revision string,
-) (*model.PagesDeployment, error) {
-	return repository.GetPagesDeploymentBySourceRevision(ctx, projectID, sourceIdentity, revision)
+) (*store.PagesDeployment, error) {
+	return store.GetPagesDeploymentBySourceRevision(ctx, projectID, sourceIdentity, revision)
 }
 
 func commitSourceDeploymentWithTrigger(
@@ -396,38 +394,38 @@ func commitSourceDeploymentWithTrigger(
 	ingestResult ofupload.IngestResult,
 	hasIngest bool,
 	nextCheckNotBefore *time.Time,
-) (*model.PagesDeployment, bool, bool, error) {
+) (*store.PagesDeployment, bool, bool, error) {
 	if snapshot == nil || manifest == nil {
 		return nil, false, false, newInternalError(errPagesSourceSyncFailed)
 	}
 	if !validSourceDeploymentTrigger(triggerType) {
 		return nil, false, false, newValidationError(errPagesSourceActionInvalid)
 	}
-	var committed model.PagesDeployment
+	var committed store.PagesDeployment
 	reused := false
 	ingestReferenced := false
-	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		state, err := lockSourceCommitState(tx, snapshot)
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		state, err := lockSourceCommitState(txCtx, snapshot)
 		if err != nil {
 			return err
 		}
 		target, targetReused, err := resolveSourceDeploymentTx(
-			tx, state, revision, packageChecksum, detail, detailJSON, actor, triggerType,
+			txCtx, state, revision, packageChecksum, detail, detailJSON, actor, triggerType,
 			manifest, ingestResult, hasIngest,
 		)
 		if err != nil {
 			return err
 		}
-		if err := lockSourceDeploymentUploadsTx(tx, target, ingestResult, hasIngest); err != nil {
+		if err := lockSourceDeploymentUploadsTx(txCtx, target, ingestResult, hasIngest); err != nil {
 			return err
 		}
-		if err := ensureDeploymentEntry(tx, target.ID, state.Project.RootDir, state.Project.EntryFile); err != nil {
+		if err := ensureDeploymentEntry(txCtx, target.ID, state.Project.RootDir, state.Project.EntryFile); err != nil {
 			return err
 		}
 		if err := refreshSourceCommitLease(state, snapshot); err != nil {
 			return err
 		}
-		if err := activateSourceDeploymentTx(tx, state, target, revision, detailJSON, nextCheckNotBefore); err != nil {
+		if err := activateSourceDeploymentTx(txCtx, state, target, revision, detailJSON, nextCheckNotBefore); err != nil {
 			return err
 		}
 		committed = *target
@@ -441,16 +439,16 @@ func commitSourceDeploymentWithTrigger(
 	return &committed, reused, ingestReferenced, nil
 }
 
-func lockSourceCommitState(tx *gorm.DB, snapshot *sourceExecutionSnapshot) (*sourceCommitState, error) {
+func lockSourceCommitState(txCtx context.Context, snapshot *sourceExecutionSnapshot) (*sourceCommitState, error) {
 	state := &sourceCommitState{}
-	project, err := repository.LockPagesProjectByIDTx(tx, snapshot.ProjectID)
+	project, err := store.LockPagesProjectByIDTx(txCtx, snapshot.ProjectID)
 	if err != nil {
 		return nil, sourceFenceRecordError(err)
 	}
 	if project.ContentConfigVersion != snapshot.ContentConfigVersion {
 		return nil, errSourceFinalFence
 	}
-	source, err := repository.LockPagesProjectSourceByIDAndProjectIDTx(tx, snapshot.SourceID, snapshot.ProjectID)
+	source, err := store.LockPagesProjectSourceByIDAndProjectIDTx(txCtx, snapshot.SourceID, snapshot.ProjectID)
 	if err != nil {
 		return nil, sourceFenceRecordError(err)
 	}
@@ -459,7 +457,7 @@ func lockSourceCommitState(tx *gorm.DB, snapshot *sourceExecutionSnapshot) (*sou
 		source.SourceType != snapshot.SourceType {
 		return nil, errSourceFinalFence
 	}
-	runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, source.ID)
+	runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, source.ID)
 	if err != nil {
 		return nil, sourceFenceRecordError(err)
 	}
@@ -493,7 +491,7 @@ func sourceFenceRecordError(err error) error {
 }
 
 func resolveSourceDeploymentTx(
-	tx *gorm.DB,
+	txCtx context.Context,
 	state *sourceCommitState,
 	revision string,
 	packageChecksum string,
@@ -504,16 +502,10 @@ func resolveSourceDeploymentTx(
 	manifest *deploymentManifest,
 	ingestResult ofupload.IngestResult,
 	hasIngest bool,
-) (*model.PagesDeployment, bool, error) {
-	var target model.PagesDeployment
-	err := tx.Where(
-		"project_id = ? AND source_identity = ? AND source_revision = ?",
-		state.Project.ID,
-		state.Source.SourceIdentity,
-		revision,
-	).First(&target).Error
+) (*store.PagesDeployment, bool, error) {
+	target, err := store.GetPagesDeploymentBySourceRevision(txCtx, state.Project.ID, state.Source.SourceIdentity, revision)
 	if err == nil {
-		return &target, true, nil
+		return target, true, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, false, err
@@ -522,12 +514,12 @@ func resolveSourceDeploymentTx(
 		return nil, false, errSourceFinalFence
 	}
 	return createSourceDeploymentTx(
-		tx, state, revision, packageChecksum, detail, detailJSON, actor, triggerType, manifest, ingestResult,
+		txCtx, state, revision, packageChecksum, detail, detailJSON, actor, triggerType, manifest, ingestResult,
 	)
 }
 
 func createSourceDeploymentTx(
-	tx *gorm.DB,
+	txCtx context.Context,
 	state *sourceCommitState,
 	revision string,
 	packageChecksum string,
@@ -547,11 +539,11 @@ func createSourceDeploymentTx(
 	}
 	identity := state.Source.SourceIdentity
 	revisionValue := revision
-	target := &model.PagesDeployment{
+	target := &store.PagesDeployment{
 		ProjectID:        state.Project.ID,
-		DeploymentNumber: maxNumber + 1,
+		DeploymentNumber: number,
 		Checksum:         packageChecksum,
-		Status:           model.PagesDeploymentStatusUploaded,
+		Status:           store.PagesDeploymentStatusUploaded,
 		UploadID:         ingestResult.Upload.ID,
 		FileCount:        manifest.FileCount,
 		TotalSize:        manifest.TotalSize,
@@ -563,14 +555,15 @@ func createSourceDeploymentTx(
 		SourceMeta:       detailJSON,
 		TriggerType:      triggerType,
 	}
-	result := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(target)
-	if result.Error != nil {
-		return nil, false, result.Error
+	created, err := store.CreateDeployment(txCtx, target, true)
+	if err != nil {
+		return nil, false, err
 	}
-	if result.RowsAffected == 0 {
-		return reloadSourceDeploymentTx(tx, state.Project.ID, identity, revision)
+	if !created {
+		existing, err := store.GetPagesDeploymentBySourceRevision(txCtx, state.Project.ID, identity, revision)
+		return existing, true, err
 	}
-	if err := createSourceDeploymentFilesTx(tx, target.ID, manifest.Files); err != nil {
+	if err := store.CreateDeploymentFiles(txCtx, target.ID, manifest.Files); err != nil {
 		return nil, false, err
 	}
 	return target, false, nil
@@ -578,32 +571,6 @@ func createSourceDeploymentTx(
 
 func validSourceDeploymentTrigger(triggerType string) bool {
 	return triggerType == pagesSourceTriggerManualSync || triggerType == pagesSourceTriggerScheduledAutoUpdate
-}
-
-func reloadSourceDeploymentTx(
-	tx *gorm.DB,
-	projectID uint,
-	identity string,
-	revision string,
-) (*model.PagesDeployment, bool, error) {
-	var target model.PagesDeployment
-	err := tx.Where(
-		"project_id = ? AND source_identity = ? AND source_revision = ?",
-		projectID,
-		identity,
-		revision,
-	).First(&target).Error
-	return &target, true, err
-}
-
-func createSourceDeploymentFilesTx(tx *gorm.DB, deploymentID uint, files []model.PagesDeploymentFile) error {
-	if len(files) == 0 {
-		return nil
-	}
-	for index := range files {
-		files[index].DeploymentID = deploymentID
-	}
-	return tx.Create(&files).Error
 }
 
 func lockSourceDeploymentUploadsTx(
@@ -616,12 +583,8 @@ func lockSourceDeploymentUploadsTx(
 	if hasIngest && ingestResult.Upload.ID != 0 && ingestResult.Upload.ID != target.UploadID {
 		uploadIDs = append(uploadIDs, ingestResult.Upload.ID)
 	}
-	slices.Sort(uploadIDs)
-	var records []model.Upload
-	if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
-		Where("id IN ?", uploadIDs).
-		Order("id asc").
-		Find(&records).Error; err != nil {
+	records, err := upload.LockReservedUploads(txCtx, uploadIDs...)
+	if err != nil {
 		return err
 	}
 	for index := range records {
@@ -637,14 +600,14 @@ func lockSourceDeploymentUploadsTx(
 }
 
 func activateSourceDeploymentTx(
-	tx *gorm.DB,
+	txCtx context.Context,
 	state *sourceCommitState,
-	target *model.PagesDeployment,
+	target *store.PagesDeployment,
 	revision string,
 	detailJSON string,
 	nextCheckNotBefore *time.Time,
 ) error {
-	if err := switchActiveDeploymentTx(tx, state.Project, target, state.Now); err != nil {
+	if err := switchActiveDeploymentTx(txCtx, state.Project, target, state.Now); err != nil {
 		return err
 	}
 	finishedAt := sourceCommitNow()
@@ -657,8 +620,8 @@ func activateSourceDeploymentTx(
 		}
 		nextCheckAt = &next
 	}
-	rows, err := repository.UpdatePagesSourceRuntimeByActiveLeaseTx(
-		tx,
+	rows, err := store.UpdatePagesSourceRuntimeByActiveLease(
+		txCtx,
 		state.Runtime.SourceID,
 		state.Runtime.LeaseToken,
 		finishedAt,

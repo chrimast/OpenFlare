@@ -136,7 +136,7 @@ func (h *SourceActionHandler) Execute(ctx context.Context, payload []byte) (*tas
 		return nil, task.PermanentError(errPagesSourceActionInvalid)
 	}
 
-	source, err := repository.GetPagesProjectSourceByID(ctx, input.SourceID)
+	source, err := store.GetPagesProjectSourceByID(ctx, input.SourceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			task.AppendLog(ctx, "[resolve] Source no longer exists; skipping task")
@@ -200,7 +200,7 @@ func executeGitHubCheckAction(ctx context.Context, snapshot *sourceExecutionSnap
 
 func executeSourceSyncAction(
 	ctx context.Context,
-	source *model.PagesProjectSource,
+	source *store.PagesProjectSource,
 	snapshot *sourceExecutionSnapshot,
 	input SourceActionPayload,
 ) (*task.TaskResult, error) {
@@ -314,7 +314,7 @@ func dispatchSourceActionByProject(
 		return nil, newValidationError(errPagesSourceActionInvalid)
 	}
 
-	source, err := repository.GetPagesProjectSourceByProjectID(ctx, projectID)
+	source, err := store.GetPagesProjectSourceByProjectID(ctx, projectID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, newNotFoundError(errPagesSourceNotFound)
@@ -336,7 +336,7 @@ func dispatchSourceActionByProject(
 
 func validateSourceActionPreflight(
 	ctx context.Context,
-	source *model.PagesProjectSource,
+	source *store.PagesProjectSource,
 	action string,
 	targetRevision string,
 	confirmedRevision string,
@@ -366,7 +366,7 @@ func validateSourceActionPreflight(
 
 func dispatchSourceActionSnapshot(
 	ctx context.Context,
-	source model.PagesProjectSource,
+	source store.PagesProjectSource,
 	action string,
 	actor string,
 	targetRevision string,
@@ -384,7 +384,7 @@ func dispatchSourceActionSnapshot(
 
 func dispatchSourceActionSnapshotWithTrigger(
 	ctx context.Context,
-	source model.PagesProjectSource,
+	source store.PagesProjectSource,
 	action string,
 	actor string,
 	triggerType string,
@@ -414,14 +414,14 @@ func dispatchSourceActionSnapshotWithTrigger(
 		logger.ErrorF(ctx, "[PagesSource] dispatch action failed: project_id=%d source_id=%d action=%s error=%v", source.ProjectID, source.ID, action, err)
 		return nil, newInternalError(errPagesSourceTaskDispatchFailed)
 	}
-	execution, err := repository.GetTaskExecutionByTaskID(ctx, taskID)
+	execution, err := task.ExecutionID(ctx, taskID)
 	if err != nil {
 		logger.ErrorF(ctx, "[PagesSource] load dispatched execution failed: source_id=%d task_id=%s error=%v", source.ID, taskID, err)
 		return nil, newInternalError(errPagesSourceTaskDispatchFailed)
 	}
 	return &SourceActionReceipt{
 		TaskID:      taskID,
-		ExecutionID: strconv.FormatUint(execution.ID, 10),
+		ExecutionID: strconv.FormatUint(execution, 10),
 		Action:      action,
 	}, nil
 }

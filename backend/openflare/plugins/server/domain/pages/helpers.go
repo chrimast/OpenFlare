@@ -25,7 +25,6 @@ import (
 	"Wavelet/pkg/logger"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const (
@@ -43,13 +42,12 @@ const (
 	bytesPerMiB                  = 1024 * 1024
 	pagesExtractedSizeMultiplier = 4
 	pagesMinExtractedSizeBytes   = 100 * bytesPerMiB
-	pagesRowLockStrength         = "UPDATE"
 )
 
 var pagesSlugPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,126}[a-z0-9]$|^[a-z0-9]$`)
 
 type deploymentManifest struct {
-	Files     []model.PagesDeploymentFile
+	Files     []store.PagesDeploymentFile
 	FileCount int
 	TotalSize int64
 	EntryFile string
@@ -72,7 +70,7 @@ func isUniqueConstraintError(err error) bool {
 
 func resolvePagesLimits(ctx context.Context) pagesLimits {
 	packageMB := defaultPagesMaxPackageSizeMB
-	if value, err := repository.GetIntByKey(ctx, model.ConfigKeyPagesMaxPackageSizeMB); err == nil && value > 0 {
+	if value, err := appconfig.IntValue(ctx, model.ConfigKeyPagesMaxPackageSizeMB); err == nil && value > 0 {
 		packageMB = value
 	}
 	if packageMB > maxPagesMaxPackageSizeMB {
@@ -80,7 +78,7 @@ func resolvePagesLimits(ctx context.Context) pagesLimits {
 	}
 
 	historyCount := defaultPagesMaxHistoryCount
-	if value, err := repository.GetIntByKey(ctx, model.ConfigKeyPagesMaxHistoryCount); err == nil {
+	if value, err := appconfig.IntValue(ctx, model.ConfigKeyPagesMaxHistoryCount); err == nil {
 		historyCount = max(value, 0)
 	}
 
@@ -234,7 +232,7 @@ func safeTempSuffix(format pagesarchive.Format) string {
 	}
 }
 
-func pagesLegacyRelativeCandidates(project *model.PagesProject, deployment *model.PagesDeployment) []string {
+func pagesLegacyRelativeCandidates(project *store.PagesProject, deployment *store.PagesDeployment) []string {
 	if project == nil || deployment == nil {
 		return nil
 	}
@@ -298,7 +296,7 @@ func ingestPagesDeploymentPackageWithSource(
 	})
 }
 
-func removeDeploymentArtifact(ctx context.Context, projectID uint, deployment *model.PagesDeployment) {
+func removeDeploymentArtifact(ctx context.Context, projectID uint, deployment *store.PagesDeployment) {
 	if deployment == nil {
 		return
 	}
@@ -319,29 +317,21 @@ func removePagesUploadIfUnreferenced(ctx context.Context, projectID uint, upload
 	shouldRemove := false
 	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
 		if projectID != 0 {
-			if _, projectErr := repository.LockPagesProjectByIDTx(tx, projectID); projectErr != nil &&
+			if _, projectErr := store.LockPagesProjectByIDTx(txCtx, projectID); projectErr != nil &&
 				!errors.Is(projectErr, gorm.ErrRecordNotFound) {
 				return projectErr
 			}
 		}
 
-		var uploadRecord model.Upload
-		if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
-			Where("id = ?", uploadID).
-			First(&uploadRecord).Error; err != nil {
-			if errors.Is(err, gorm.ErrRecordNotFound) {
-				return nil
-			}
+		records, err := upload.LockReservedUploads(txCtx, uploadID)
+		if err != nil || len(records) == 0 {
 			return err
 		}
 		if uploadRecord.Type != ofupload.ReservedPagesDeploymentType {
 			return fmt.Errorf("pages 部署包上传类型不匹配: %s", uploadRecord.Type)
 		}
-
-		var references int64
-		if err := tx.Model(&model.PagesDeployment{}).
-			Where("upload_id = ? OR ofpd_upload_id = ?", uploadID, uploadID).
-			Count(&references).Error; err != nil {
+		referenced, err := store.HasUploadReference(txCtx, uploadID)
+		if err != nil || referenced {
 			return err
 		}
 		if references > 0 {
@@ -354,6 +344,20 @@ func removePagesUploadIfUnreferenced(ctx context.Context, projectID uint, upload
 		return err
 	}
 	return ofupload.Remove(ctx, uploadID)
+}
+
+func lockUsedPagesUpload(ctx context.Context, uploadID uint64) error {
+	records, err := upload.LockReservedUploads(ctx, uploadID)
+	if err != nil {
+		return err
+	}
+	if len(records) == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	if records[0].Status != model.UploadStatusUsed || records[0].Type != upload.ReservedPagesDeploymentType {
+		return newNotFoundError(errPagesPackageUploadMissing)
+	}
+	return nil
 }
 
 func inspectPagesPackage(packagePath string, format pagesarchive.Format, rootDir string, entryFile string, limits pagesLimits) (*deploymentManifest, error) {
@@ -371,14 +375,14 @@ func inspectPagesPackage(packagePath string, format pagesarchive.Format, rootDir
 		return nil, mapPagesArchiveError(err)
 	}
 	manifest := &deploymentManifest{
-		Files:     make([]model.PagesDeploymentFile, 0, len(archiveManifest.Files)),
+		Files:     make([]store.PagesDeploymentFile, 0, len(archiveManifest.Files)),
 		FileCount: archiveManifest.FileCount,
 		TotalSize: archiveManifest.TotalSize,
 		EntryFile: entryFile,
 		Format:    format,
 	}
 	for _, file := range archiveManifest.Files {
-		manifest.Files = append(manifest.Files, model.PagesDeploymentFile{
+		manifest.Files = append(manifest.Files, store.PagesDeploymentFile{
 			Path:     file.Path,
 			Size:     file.Size,
 			Checksum: file.Checksum,

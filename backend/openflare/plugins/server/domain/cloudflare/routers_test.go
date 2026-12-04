@@ -441,8 +441,8 @@ func TestCloudflareHandlersSanitizeDBErrorsAndAvoidNilPanics(t *testing.T) {
 	ctx, _ := setupCloudflareLogicDB(t)
 	db.SetDB(nil)
 
-	if _, err := repository.DNSAccountHasPointingRecords(ctx, 1); err == nil {
-		t.Fatal("DNSAccountHasPointingRecords(nil db) error = nil, want error")
+	if _, err := pointing.RemoveUnusedAccountConnection(ctx, 1); err == nil {
+		t.Fatal("RemoveUnusedAccountConnection(nil db) error = nil, want error")
 	}
 
 	gin.SetMode(gin.TestMode)

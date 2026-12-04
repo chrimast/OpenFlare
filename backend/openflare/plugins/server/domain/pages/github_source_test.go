@@ -22,7 +22,6 @@ import (
 	"Wavelet/openflare/share/githubrelease"
 
 	"github.com/hibiken/asynq"
-	"gorm.io/gorm"
 )
 
 type fakeGitHubReleaseClient struct {
@@ -56,7 +55,7 @@ func mustConfigureGitHubSourceWithoutDispatch(
 	ctx context.Context,
 	projectID uint,
 	input SourceUpdateInput,
-) (*model.PagesProjectSource, *model.PagesProjectSourceRuntime) {
+) (*store.PagesProjectSource, *store.PagesProjectSourceRuntime) {
 	t.Helper()
 	if err := validateGitHubSourceInput(input); err != nil {
 		t.Fatalf("validateGitHubSourceInput(%+v) error = %v, want nil", input, err)
@@ -74,7 +73,7 @@ func mustLoadPagesSource(
 	t *testing.T,
 	ctx context.Context,
 	projectID uint,
-) (*model.PagesProjectSource, *model.PagesProjectSourceRuntime) {
+) (*store.PagesProjectSource, *store.PagesProjectSourceRuntime) {
 	t.Helper()
 	var source model.PagesProjectSource
 	if err := repository.DB(ctx).Where("project_id = ?", projectID).First(&source).Error; err != nil {
@@ -685,7 +684,7 @@ func TestGitHubSyncActivatesWithMetadataRevisionAndPackageChecksum(t *testing.T)
 	if outcome == nil || outcome.Deployment == nil || outcome.Stale {
 		t.Fatalf("syncGitHubSource() = %+v, want active deployment", outcome)
 	}
-	deployment, err := repository.GetPagesDeploymentByID(ctx, outcome.Deployment.ID)
+	deployment, err := store.GetPagesDeploymentByID(ctx, outcome.Deployment.ID)
 	if err != nil {
 		t.Fatalf("GetPagesDeploymentByID(%d) error = %v, want nil", outcome.Deployment.ID, err)
 	}
@@ -884,7 +883,7 @@ func TestGitHubSyncRejectsStaleConfirmationWithoutChangingActive(t *testing.T) {
 	if err == nil || err.Error() != errPagesSourceConfirmationStale {
 		t.Errorf("syncGitHubSource(stale confirmation) error = %v, want %q", err, errPagesSourceConfirmationStale)
 	}
-	storedProject, loadErr := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, loadErr := store.GetPagesProjectByID(ctx, project.ID)
 	if loadErr != nil {
 		t.Fatalf("GetPagesProjectByID() error = %v, want nil", loadErr)
 	}

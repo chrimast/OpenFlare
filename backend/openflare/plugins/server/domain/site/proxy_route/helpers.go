@@ -586,39 +586,39 @@ func validatePagesRouteInput(ctx context.Context, projectID *uint) error {
 	if projectID == nil || *projectID == 0 {
 		return badRequestError(errProxyRoutePagesProjectReq)
 	}
-	project, err := repository.GetPagesProjectByID(ctx, *projectID)
-	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return notFoundError(errProxyRoutePagesNotFound, err)
-		}
+	return mapPagesRouteBindingError(pages.ValidateRouteBinding(ctx, *projectID))
+}
+
+func mapPagesRouteBindingError(err error) error {
+	switch {
+	case errors.Is(err, gorm.ErrRecordNotFound):
+		return notFoundError(errProxyRoutePagesNotFound, err)
+	case errors.Is(err, pages.ErrRouteProjectDisabled):
+		return badRequestError(errProxyRoutePagesDisabled)
+	case errors.Is(err, pages.ErrRouteProjectNoDeployment):
+		return badRequestError(errProxyRoutePagesNoDeploy)
+	default:
 		return err
 	}
-	if !project.Enabled {
-		return badRequestError(errProxyRoutePagesDisabled)
-	}
-	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
-		return badRequestError(errProxyRoutePagesNoDeploy)
-	}
-	return nil
 }
 
 func validateComputeRouteInput(ctx context.Context, projectID *uint) error {
 	if projectID == nil || *projectID == 0 {
 		return badRequestError(errProxyRouteComputeProjectRequired)
 	}
-	_, err := repository.GetComputeProject(ctx, *projectID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	_, err := cpcompute.GetProject(ctx, *projectID)
+	if errors.Is(err, cpcompute.ErrNotFound) {
 		return notFoundError(errProxyRouteComputeProjectNotFound, err)
 	}
 	return err
 }
 
-func lockComputeRegionForRoute(tx *gorm.DB, route *model.ProxyRoute) error {
-	if route.ComputeProjectID == nil || route.ComputeRegionID == 0 {
+func lockComputeRegionForRoute(ctx context.Context, route *model.ProxyRoute) error {
+	if route.ComputeProjectID == nil {
 		return nil
 	}
-	err := repository.LockComputeRegionForRouteTx(tx, *route.ComputeProjectID, route.ComputeRegionID)
-	if errors.Is(err, gorm.ErrRecordNotFound) {
+	err := cpcompute.LockRegionForRoute(ctx, *route.ComputeProjectID, route.ComputeRegionID)
+	if errors.Is(err, cpcompute.ErrNotFound) {
 		return badRequestError("invalidComputeRegion")
 	}
 	return err

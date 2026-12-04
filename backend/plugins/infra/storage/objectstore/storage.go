@@ -100,6 +100,24 @@ func PublishCacheInvalidation(ctx context.Context) {
 func startPubSubListener() {
 }
 
+// StopPubSubListener stops the Redis Pub/Sub subscription listener and allows re-initialization.
+func StopPubSubListener() {
+	pubSubMu.Lock()
+	cancel := pubSubCancel
+	done := pubSubDone
+	pubSubStarted = false
+	pubSubCancel = nil
+	pubSubDone = nil
+	pubSubMu.Unlock()
+
+	if cancel != nil {
+		cancel()
+		if done != nil {
+			<-done
+		}
+	}
+}
+
 func cachedConfigJSON() (string, bool) {
 	cacheMutex.RLock()
 	defer cacheMutex.RUnlock()
@@ -115,7 +133,7 @@ func Active(ctx context.Context) (Driver, Backend, error) {
 		return DriverS3, mockBackend, nil
 	}
 
-	pubSubOnce.Do(startPubSubListener)
+	ensurePubSubListener() //nolint:contextcheck // background pub/sub listener outlives caller request context
 
 	cacheMutex.RLock()
 	if time.Since(lastChecked) < configCacheTTL && activeBackend != nil {

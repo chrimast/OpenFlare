@@ -30,7 +30,7 @@ func setupWAFIPGroupTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.OpenFlareWAFIPGroup{},
-		&model.ConfigVersion{},
+		&fixtures.ConfigVersion{},
 	))
 
 	repository.SetDBForTest(sqliteDB)

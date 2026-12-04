@@ -69,7 +69,7 @@ var (
 	reconcilePagesSourceOrphans = ReconcilePagesOrphanUploads
 	dispatchPagesSourceAutoSync = func(
 		ctx context.Context,
-		source model.PagesProjectSource,
+		source store.PagesProjectSource,
 		targetRevision string,
 	) (*SourceActionReceipt, error) {
 		return dispatchSourceActionSnapshotWithTrigger(
@@ -158,7 +158,7 @@ func recoverExpiredPagesSourceLeases(
 	now time.Time,
 	summary *pagesSourceScanSummary,
 ) error {
-	candidates, err := repository.ListExpiredPagesSourceLeaseCandidates(
+	candidates, err := store.ListExpiredPagesSourceLeaseCandidates(
 		ctx,
 		now,
 		[]string{pagesSourceStatusChecking, pagesSourceStatusSyncing},
@@ -206,7 +206,7 @@ func scanDueGitHubSources(
 	now time.Time,
 	summary *pagesSourceScanSummary,
 ) error {
-	dueCount, err := repository.CountDueGitHubPagesSourceChecks(
+	dueCount, err := store.CountDueGitHubPagesSourceChecks(
 		ctx, now, PagesSourceTypeGitHubRelease, githubReleaseSelectorLatest,
 	)
 	if err != nil {
@@ -214,7 +214,7 @@ func scanDueGitHubSources(
 	}
 	summary.DueSources = int(dueCount)
 
-	candidates, err := repository.ListDueGitHubPagesSourceChecks(
+	candidates, err := store.ListDueGitHubPagesSourceChecks(
 		ctx, now, PagesSourceTypeGitHubRelease, githubReleaseSelectorLatest, pagesSourceScanBatchSize,
 	)
 	if err != nil {
@@ -231,7 +231,7 @@ func scanDueGitHubSources(
 	for _, candidate := range candidates {
 		scanOneDueGitHubSource(ctx, candidate, summary)
 	}
-	remainingDue, err := repository.CountDueGitHubPagesSourceChecks(
+	remainingDue, err := store.CountDueGitHubPagesSourceChecks(
 		ctx, now, PagesSourceTypeGitHubRelease, githubReleaseSelectorLatest,
 	)
 	if err != nil {
@@ -244,7 +244,7 @@ func scanDueGitHubSources(
 
 func scanOneDueGitHubSource(
 	ctx context.Context,
-	candidate model.PagesDueGitHubSourceCandidate,
+	candidate store.PagesDueGitHubSourceCandidate,
 	summary *pagesSourceScanSummary,
 ) {
 	snapshot, outcome, err := acquireSourceLease(
@@ -317,7 +317,7 @@ func recordPagesSourceProviderBackoff(
 	}
 
 	retryAt := domainError.retryAt
-	runtime, err := repository.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
+	runtime, err := store.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
 	if err != nil {
 		logger.WarnF(ctx, "[PagesSourceScan] load provider backoff deadline failed: source_id=%d error=%v", sourceID, err)
 	} else if runtime.NextCheckAt != nil {
@@ -358,7 +358,7 @@ func handleCheckedGitHubSource(
 		return
 	}
 
-	source := model.PagesProjectSource{
+	source := store.PagesProjectSource{
 		ID:            snapshot.SourceID,
 		ProjectID:     snapshot.ProjectID,
 		ConfigVersion: snapshot.SourceConfigVersion,
@@ -419,7 +419,7 @@ func recordPagesSourceAutoDispatchFailure(
 	if retryAt != nil && retryAt.After(next) {
 		next = retryAt.In(now.Location())
 	}
-	rows, err := repository.RecordPagesSourceAutoDispatchFailure(
+	rows, err := store.RecordPagesSourceAutoDispatchFailure(
 		ctx,
 		snapshot.SourceID,
 		snapshot.SourceConfigVersion,

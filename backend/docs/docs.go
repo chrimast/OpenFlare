@@ -4770,7 +4770,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.OpenFlareApplyLog"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog"
                                         }
                                     }
                                 }
@@ -4827,7 +4827,7 @@ const docTemplate = `{
                         "schema": {
                             "type": "array",
                             "items": {
-                                "$ref": "#/definitions/model.ComputeAssignment"
+                                "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Assignment"
                             }
                         }
                     },
@@ -5266,6 +5266,77 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/agent/compute/runtime-logs": {
+            "post": {
+                "security": [
+                    {
+                        "AgentTokenAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-agent"
+                ],
+                "summary": "转发边缘计算应用运行日志",
+                "parameters": [
+                    {
+                        "description": "最多 16 条应用输出",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "type": "array",
+                            "items": {
+                                "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputeRuntimeLog"
+                            }
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
                     "400": {
@@ -8691,6 +8762,40 @@ const docTemplate = `{
                         "description": "返回数量，默认 50，最大 100",
                         "name": "limit",
                         "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "跳过匹配结果数",
+                        "name": "offset",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "按应用名称搜索",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "configured",
+                            "stopped",
+                            "unpublished"
+                        ],
+                        "type": "string",
+                        "description": "部署状态",
+                        "name": "status",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "updated",
+                            "name",
+                            "created"
+                        ],
+                        "type": "string",
+                        "description": "排序方式",
+                        "name": "sort",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -8707,7 +8812,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/model.ComputeProject"
+                                                "$ref": "#/definitions/controlplane_compute.Project"
                                             }
                                         }
                                     }
@@ -8767,7 +8872,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.projectInput"
+                            "$ref": "#/definitions/controlplane_compute.projectInput"
                         }
                     }
                 ],
@@ -8783,7 +8888,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -8855,7 +8960,153 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            },
+            "delete": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    },
+                    {
+                        "AccessTokenAuth": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-compute"
+                ],
+                "summary": "删除边缘计算应用",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "项目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    },
+                    {
+                        "AccessTokenAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-compute"
+                ],
+                "summary": "修改边缘计算应用名称",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "项目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "应用名称",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/controlplane_compute.projectInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -8918,12 +9169,12 @@ const docTemplate = `{
                         "required": true
                     },
                     {
-                        "description": "运行包、当前修订号与可选执行区",
+                        "description": "运行包、当前修订号、可选执行区与可选计算节点列表",
                         "name": "body",
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.deployTargetInput"
+                            "$ref": "#/definitions/controlplane_compute.deployTargetInput"
                         }
                     }
                 ],
@@ -8939,7 +9190,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -9031,7 +9282,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/model.ComputeDeploymentView"
+                                                "$ref": "#/definitions/controlplane_compute.DeploymentView"
                                             }
                                         }
                                     }
@@ -9141,7 +9392,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeDeployment"
+                                            "$ref": "#/definitions/controlplane_compute.Deployment"
                                         }
                                     }
                                 }
@@ -9226,7 +9477,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeDeploymentView"
+                                            "$ref": "#/definitions/controlplane_compute.DeploymentView"
                                         }
                                     }
                                 }
@@ -9387,7 +9638,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_compute.revokeTarget"
+                            "$ref": "#/definitions/controlplane_compute.revokeTarget"
                         }
                     }
                 ],
@@ -9403,7 +9654,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.ComputeProject"
+                                            "$ref": "#/definitions/controlplane_compute.Project"
                                         }
                                     }
                                 }
@@ -9436,6 +9687,169 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/compute/{id}/runtime": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    },
+                    {
+                        "AccessTokenAuth": []
+                    }
+                ],
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-compute"
+                ],
+                "summary": "启动、停止或重启边缘计算应用",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "项目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "生命周期操作与当前发布意图修订号",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/controlplane_compute.runtimeInput"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/compute/{id}/runtime-logs": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    },
+                    {
+                        "AccessTokenAuth": []
+                    }
+                ],
+                "description": "SSE ready 事件表示订阅已建立，logs 事件包含计算节点、版本和 stdout 或 stderr 输出。",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "openflare-compute"
+                ],
+                "summary": "实时查看边缘计算应用运行日志",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "项目 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 日志流",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "429": {
+                        "description": "Too Many Requests",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -9504,6 +9918,67 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/dashboard/overview/events": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 和 hosts 只筛选 pressure。section-error 的数据为出错的事件名称。",
+                "produces": [
+                    "text/event-stream"
+                ],
+                "tags": [
+                    "openflare-dashboard"
+                ],
+                "summary": "订阅数据看板首页",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "请求压力统计范围（24 或 72 小时，默认 24）",
+                        "name": "hours",
+                        "in": "query"
+                    },
+                    {
+                        "type": "array",
+                        "items": {
+                            "type": "string"
+                        },
+                        "collectionFormat": "multi",
+                        "description": "请求压力域名筛选（重复传递 hosts）",
+                        "name": "hosts",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "SSE 数据看板事件流",
+                        "schema": {
+                            "type": "string"
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/dns-accounts": {
             "get": {
                 "security": [
@@ -9533,7 +10008,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/model.DNSAccount"
+                                                "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                             }
                                         }
                                     }
@@ -9591,7 +10066,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_tls.DNSAccountInput"
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input"
                         }
                     }
                 ],
@@ -9607,7 +10082,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.DNSAccount"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                         }
                                     }
                                 }
@@ -9705,6 +10180,79 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/dns-accounts/{id}/domains": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "description": "从 DNS 服务商实时查询，仅返回域名，不更新保存的账号作用域或验证状态",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-tls"
+                ],
+                "summary": "查询 DNS 账号的域名",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "DNS 账号 ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "按名称排序的域名",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "type": "string"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "参数错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "无权限或账号不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "域名查询失败",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/dns-accounts/{id}/refresh": {
             "post": {
                 "security": [
@@ -9740,7 +10288,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.DNSAccount"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                         }
                                     }
                                 }
@@ -9806,7 +10354,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_tls.DNSAccountInput"
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.Input"
                         }
                     }
                 ],
@@ -9822,7 +10370,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.DNSAccount"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_dns_account.View"
                                         }
                                     }
                                 }
@@ -14042,7 +14590,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/apps_openflare_pages.View"
+                                                "$ref": "#/definitions/controlplane_pages.View"
                                             }
                                         }
                                     }
@@ -14100,7 +14648,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.Input"
+                            "$ref": "#/definitions/controlplane_pages.Input"
                         }
                     }
                 ],
@@ -14116,7 +14664,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -14188,7 +14736,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/apps_openflare_pages.DeploymentFileView"
+                                                "$ref": "#/definitions/controlplane_pages.DeploymentFileView"
                                             }
                                         }
                                     }
@@ -14259,7 +14807,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -14389,7 +14937,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
+                                                "$ref": "#/definitions/controlplane_pages.DeploymentView"
                                             }
                                         }
                                     }
@@ -14470,7 +15018,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
+                                            "$ref": "#/definitions/controlplane_pages.DeploymentView"
                                         }
                                     }
                                 }
@@ -14537,7 +15085,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.UploadFromURLInput"
+                            "$ref": "#/definitions/controlplane_pages.UploadFromURLInput"
                         }
                     }
                 ],
@@ -14553,7 +15101,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
+                                            "$ref": "#/definitions/controlplane_pages.DeploymentView"
                                         }
                                     }
                                 }
@@ -14630,7 +15178,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -14765,7 +15313,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceView"
+                                            "$ref": "#/definitions/controlplane_pages.SourceView"
                                         }
                                     }
                                 }
@@ -14835,7 +15383,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
+                                            "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
                                         }
                                     }
                                 }
@@ -14911,7 +15459,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceView"
+                                            "$ref": "#/definitions/controlplane_pages.SourceView"
                                         }
                                     }
                                 }
@@ -14976,7 +15524,7 @@ const docTemplate = `{
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.SourceSyncInput"
+                            "$ref": "#/definitions/controlplane_pages.SourceSyncInput"
                         }
                     }
                 ],
@@ -14992,7 +15540,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
+                                            "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
                                         }
                                     }
                                 }
@@ -15064,7 +15612,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.SourceUpdateInput"
+                            "$ref": "#/definitions/controlplane_pages.SourceUpdateInput"
                         }
                     }
                 ],
@@ -15080,7 +15628,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.SourceUpdateResult"
+                                            "$ref": "#/definitions/controlplane_pages.SourceUpdateResult"
                                         }
                                     }
                                 }
@@ -15146,7 +15694,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/apps_openflare_pages.Input"
+                            "$ref": "#/definitions/controlplane_pages.Input"
                         }
                     }
                 ],
@@ -15162,7 +15710,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_pages.View"
+                                            "$ref": "#/definitions/controlplane_pages.View"
                                         }
                                     }
                                 }
@@ -25368,7 +25916,7 @@ const docTemplate = `{
                 "compute_releases": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.ComputeRelease"
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_compute.Release"
                     }
                 },
                 "compute_routes": {
@@ -25607,7 +26155,7 @@ const docTemplate = `{
                 "rows": {
                     "type": "array",
                     "items": {
-                        "$ref": "#/definitions/model.OpenFlareApplyLog"
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_publication.ApplyLog"
                     }
                 },
                 "total": {
@@ -27414,6 +27962,31 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputeRuntimeLog": {
+            "type": "object",
+            "required": [
+                "deployment_id"
+            ],
+            "properties": {
+                "deployment_id": {
+                    "type": "integer"
+                },
+                "message": {
+                    "type": "string",
+                    "maxLength": 1024
+                },
+                "stream": {
+                    "type": "string",
+                    "enum": [
+                        "stdout",
+                        "stderr"
+                    ]
+                },
+                "time_ms": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ConfigManifest": {
             "type": "object",
             "properties": {
@@ -28398,44 +28971,6 @@ const docTemplate = `{
                 }
             }
         },
-        "model.ComputeAssignment": {
-            "type": "object",
-            "properties": {
-                "active": {
-                    "type": "boolean"
-                },
-                "attempt": {
-                    "type": "integer"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "package_sha256": {
-                    "type": "string"
-                },
-                "package_size": {
-                    "type": "integer"
-                },
-                "project_id": {
-                    "type": "integer"
-                },
-                "revision": {
-                    "type": "integer"
-                },
-                "runtime": {
-                    "type": "string"
-                },
-                "source": {
-                    "type": "string"
-                },
-                "source_ref": {
-                    "type": "string"
-                }
-            }
-        },
         "model.ComputeBenchmark": {
             "type": "object",
             "properties": {
@@ -28898,50 +29433,6 @@ const docTemplate = `{
                 },
                 "weight_override": {
                     "type": "number"
-                }
-            }
-        },
-        "model.OpenFlareApplyLog": {
-            "type": "object",
-            "properties": {
-                "checksum": {
-                    "type": "string"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "engine": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "main_config_checksum": {
-                    "type": "string"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "node_id": {
-                    "type": "string"
-                },
-                "payload_checksum": {
-                    "type": "string"
-                },
-                "release_sequence": {
-                    "type": "integer"
-                },
-                "result": {
-                    "type": "string"
-                },
-                "route_config_checksum": {
-                    "type": "string"
-                },
-                "support_file_count": {
-                    "type": "integer"
-                },
-                "version": {
-                    "type": "string"
                 }
             }
         },

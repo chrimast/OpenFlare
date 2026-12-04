@@ -156,11 +156,11 @@ func resolveProjectIDFromRouteMap(route map[string]json.RawMessage) (uint, error
 	return 0, errors.New("invalid Pages configuration: missing pages_project_id")
 }
 
-func loadActivePagesProject(ctx context.Context, projectID uint, siteName string) (*model.PagesProject, *model.PagesDeployment, error) {
+func loadActivePagesProject(ctx context.Context, projectID uint, siteName string) (*store.PagesProject, *store.PagesDeployment, error) {
 	if siteName == "" {
 		siteName = "pages"
 	}
-	project, err := repository.GetPagesProjectByID(ctx, projectID)
+	project, err := store.GetPagesProjectByID(ctx, projectID)
 	if err != nil {
 		if errorsIsNotFound(err) {
 			return nil, nil, fmt.Errorf("invalid Pages configuration for route %s: Pages project was not found", siteName)
@@ -173,7 +173,7 @@ func loadActivePagesProject(ctx context.Context, projectID uint, siteName string
 	if project.ActiveDeploymentID == nil || *project.ActiveDeploymentID == 0 {
 		return nil, nil, fmt.Errorf("invalid Pages configuration for route %s: Pages project has no active deployment", siteName)
 	}
-	activeDeployment, err := repository.GetPagesDeploymentByID(ctx, *project.ActiveDeploymentID)
+	activeDeployment, err := store.GetPagesDeploymentByID(ctx, *project.ActiveDeploymentID)
 	if err != nil {
 		if errorsIsNotFound(err) {
 			return nil, nil, fmt.Errorf("invalid Pages configuration for route %s: active Pages deployment was not found", siteName)
@@ -190,8 +190,8 @@ func loadActivePagesProject(ctx context.Context, projectID uint, siteName string
 }
 
 func buildLivePagesDeployment(
-	project *model.PagesProject,
-	active *model.PagesDeployment,
+	project *store.PagesProject,
+	active *store.PagesDeployment,
 ) (*edgeconfig.PagesDeployment, error) {
 	rootDir, err := validateAndNormalizePagesRootDir(project.RootDir)
 	if err != nil {

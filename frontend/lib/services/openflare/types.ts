@@ -63,6 +63,7 @@ export interface NodeItem {
   compute_invoke_socket?: string;
   host_fingerprint?: string;
   compute_capacity?: ComputeCapacity;
+  compute_target_executor?: boolean;
   compute_capacity_at?: string;
 }
 
@@ -1274,14 +1275,6 @@ export interface WAFIPGroupAutoTestResult {
   tested_at: string;
 }
 
-export interface DashboardSummary {
-  total_nodes: number;
-  online_nodes: number;
-  offline_nodes: number;
-  pending_nodes: number;
-  unhealthy_nodes: number;
-}
-
 export interface DashboardTraffic {
   request_count: number;
   status_4xx_count?: number;
@@ -1289,14 +1282,6 @@ export interface DashboardTraffic {
   error_count: number;
   estimated_qps: number;
   reported_nodes: number;
-}
-
-export interface DashboardCapacity {
-  average_cpu_usage_percent: number;
-  average_memory_usage_percent: number;
-  high_cpu_nodes: number;
-  high_memory_nodes: number;
-  high_storage_nodes: number;
 }
 
 export interface DistributionItem {
@@ -1358,7 +1343,6 @@ export interface DashboardTrends {
   traffic_24h: TrafficTrendPoint[];
   capacity_24h: CapacityTrendPoint[];
   network_24h: NetworkTrendPoint[];
-  disk_io_24h: DiskIOTrendPoint[];
 }
 
 export interface DashboardNodeHealth {
@@ -1382,10 +1366,7 @@ export interface DashboardNodeHealth {
 }
 
 export interface DashboardOverview {
-  generated_at: string;
-  summary: DashboardSummary;
   traffic: DashboardTraffic;
-  capacity: DashboardCapacity;
   distributions: TrafficDistributions;
   country_latencies: DashboardCountryLatency[];
   trends: DashboardTrends;
@@ -1404,7 +1385,6 @@ export type CompactTrafficTrendPoint = [
 export type CompactCapacityTrendPoint = [string, number, number, number];
 /** [bucket, bytes_received, bytes_provided, reported_nodes] */
 export type CompactNetworkTrendPoint = [string, number, number, number];
-export type CompactDiskIOTrendPoint = [string, number, number, number];
 export type CompactDashboardNodeHealth = [
   number,
   string,
@@ -1426,25 +1406,38 @@ export type CompactDashboardNodeHealth = [
 ];
 
 export interface DashboardOverviewCompact {
-  generated_at: string;
-  summary: DashboardSummary;
   traffic: DashboardTraffic;
-  capacity: DashboardCapacity;
   distributions: {
     status_codes: CompactDistributionItem[];
     top_domains: CompactDistributionItem[];
     source_countries: CompactDistributionItem[];
   };
-  country_latencies?: Array<
-    DashboardCountryLatency | CompactDashboardCountryLatency
-  >;
-  trends: {
-    traffic_24h: CompactTrafficTrendPoint[];
-    capacity_24h: CompactCapacityTrendPoint[];
-    network_24h: CompactNetworkTrendPoint[];
-    disk_io_24h: CompactDiskIOTrendPoint[];
-  };
+  country_latencies: CompactDashboardCountryLatency[];
+  traffic_24h: CompactTrafficTrendPoint[];
+  capacity_24h: CompactCapacityTrendPoint[];
+  network_24h: CompactNetworkTrendPoint[];
   nodes: CompactDashboardNodeHealth[];
+}
+
+export interface DashboardPressure {
+  generated_at: string;
+  bucket_start: number;
+  bucket_seconds: number;
+  buckets: [requests: number, uniqueIPs: number][];
+  top_hosts: DistributionItem[];
+  top_ips: DistributionItem[];
+}
+
+export interface DashboardPressureCompact
+  extends Omit<DashboardPressure, 'top_hosts' | 'top_ips'> {
+  top_hosts: CompactDistributionItem[];
+  top_ips: CompactDistributionItem[];
+}
+
+export interface DashboardStreamHandlers {
+  onOverview: (overview: DashboardOverview) => void;
+  onPressure: (pressure: DashboardPressure) => void;
+  onError: (section?: 'overview' | 'pressure', reconnecting?: boolean) => void;
 }
 
 // ==================== Websites / TLS / DNS ====================
@@ -2752,12 +2745,39 @@ export interface SmartDNSPolicyFilters {
   node_ids: string[];
   countries: string[];
   tags: string[];
+  exclude?: Omit<SmartDNSPolicyFilters, 'exclude'>;
+}
+
+export interface SmartDNSFlowPredicate {
+  field:
+    | 'area'
+    | 'country'
+    | 'continent'
+    | 'region'
+    | 'qtype'
+    | 'ip'
+    | 'asn'
+    | 'asn_name'
+    | 'time';
+  operator?: 'contains' | 'regex';
+  values?: string[];
+  start?: string;
+  end?: string;
+  time_zone?: string;
+}
+
+export interface SmartDNSAnswerPool {
+  filters: SmartDNSPolicyFilters;
+  max_answers?: number;
+  ttl?: number;
+  overflow?: boolean;
 }
 
 export interface SmartDNSFlowSwitchCase {
   id: string;
   label: string;
   condition: string;
+  match?: SmartDNSFlowPredicate[];
 }
 
 export interface SmartDNSFlowNodeData {
@@ -2769,6 +2789,9 @@ export interface SmartDNSFlowNodeData {
   filters?: SmartDNSPolicyFilters;
   max_answers?: number;
   ttl?: number;
+  strict_pool?: boolean;
+  backup?: SmartDNSAnswerPool;
+  no_data?: boolean;
 }
 
 export interface SmartDNSFlowNode {

@@ -4,6 +4,7 @@
 package pages
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -228,15 +229,17 @@ func UpdateProjectHandler(c *gin.Context) {
 // @Failure 404 {object} response.Any "项目不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/pages/{id}/delete [post]
-func DeleteProjectHandler(c *gin.Context) {
-	id, ok := httpx.IDParam(c)
-	if !ok {
-		return
+func DeleteProjectHandler(countSiteRefs func(context.Context, uint) (int64, error)) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		id, ok := httpx.IDParam(c)
+		if !ok {
+			return
+		}
+		if err := DeleteProject(c.Request.Context(), id, countSiteRefs); handleLogicError(c, err) {
+			return
+		}
+		c.JSON(http.StatusOK, response.OKNil())
 	}
-	if err := DeleteProject(c.Request.Context(), id); handleLogicError(c, err) {
-		return
-	}
-	c.JSON(http.StatusOK, response.OKNil())
 }
 
 // GetSourceHandler 获取 Pages 项目的部署源。

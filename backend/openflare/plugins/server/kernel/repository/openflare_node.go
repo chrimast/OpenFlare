@@ -9,15 +9,12 @@ import (
 	"time"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 
 	"Wavelet/openflare/plugins/server/kernel/model"
 )
 
 const (
-	openFlareNodeStatusOnline   = "online"
-	openFlareApplyResultSuccess = "success"
-	ofcEndpointColumns          = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
+	ofcEndpointColumns = "node_id, ip, ofc_peer_port, ofc_peer_certificate"
 )
 
 // SingleOpenFlareOwner returns the only active administrator, when there is one.

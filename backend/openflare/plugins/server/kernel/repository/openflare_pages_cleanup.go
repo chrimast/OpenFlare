@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
@@ -17,7 +17,7 @@ const sqliteDialect = "sqlite"
 // before deleting a candidate.
 func ListPagesOrphanUploadCandidates(
 	ctx context.Context,
-	input model.PagesOrphanUploadCandidateQuery,
+	input PagesOrphanUploadCandidateQuery,
 ) ([]model.Upload, error) {
 	if input.SystemUserID == 0 || input.UploadType == "" || input.Marker == "" || input.CreatedBefore.IsZero() {
 		return nil, errors.New("invalid pages orphan upload candidate query")
@@ -42,7 +42,7 @@ func ListPagesOrphanUploadCandidates(
 		Where(markerPredicate, input.Marker).
 		Where("NOT EXISTS (SELECT 1 FROM " + deploymentTable + " WHERE ofpd_upload_id = " + uploadTable + ".id OR upload_id = " + uploadTable + ".id)").
 		Order(uploadTable + ".id ASC").
-		Limit(model.PagesOrphanUploadCandidateLimit).
+		Limit(PagesOrphanUploadCandidateLimit).
 		Find(&candidates).Error
 	if err != nil {
 		return nil, err
@@ -53,9 +53,9 @@ func ListPagesOrphanUploadCandidates(
 func pagesOrphanMarkerPredicate(dialect string) (string, error) {
 	switch dialect {
 	case "postgres":
-		return model.PagesOrphanMarkerPredicatePostgres, nil
+		return PagesOrphanMarkerPredicatePostgres, nil
 	case sqliteDialect:
-		return model.PagesOrphanMarkerPredicateSQLite, nil
+		return PagesOrphanMarkerPredicateSQLite, nil
 	default:
 		return "", errors.New("unsupported database dialect for Pages orphan cleanup")
 	}

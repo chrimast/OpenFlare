@@ -46,12 +46,12 @@ func setupPagesTestDB(t *testing.T) func() {
 		&model.Upload{},
 		&model.UploadStat{},
 		&model.TaskExecution{},
-		&model.PagesProject{},
-		&model.PagesDeployment{},
-		&model.PagesDeploymentFile{},
-		&model.PagesProjectSource{},
-		&model.PagesProjectSourceRuntime{},
-		&model.ConfigVersion{},
+		&store.PagesProject{},
+		&store.PagesDeployment{},
+		&store.PagesDeploymentFile{},
+		&store.PagesProjectSource{},
+		&store.PagesProjectSourceRuntime{},
+		&fixtures.ConfigVersion{},
 		&model.SystemConfig{},
 	))
 	require.NoError(t, sqliteDB.Create(&model.User{
@@ -234,7 +234,7 @@ func TestUpdateProjectValidatesActiveDeploymentEntry(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), errPagesEntryFileMissing)
 
-	stored, err := repository.GetPagesProjectByID(ctx, project.ID)
+	stored, err := store.GetPagesProjectByID(ctx, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "dist", stored.RootDir)
 	assert.Equal(t, "index.html", stored.EntryFile)
@@ -282,7 +282,7 @@ func TestUploadDeploymentStoresPackageInUploadFramework(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotZero(t, deployment.UploadID)
 
-	storedDeployment, err := repository.GetPagesDeploymentByID(ctx, deployment.ID)
+	storedDeployment, err := store.GetPagesDeploymentByID(ctx, deployment.ID)
 	require.NoError(t, err)
 	assert.NotZero(t, storedDeployment.UploadID)
 	assert.Empty(t, storedDeployment.ArtifactPath)
@@ -318,11 +318,11 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	artifactPath := filepath.Join(artifactDir, "legacy-checksum.zip")
 	require.NoError(t, os.WriteFile(artifactPath, testPagesZip(t, map[string]string{"index.html": "legacy"}), 0o644))
 
-	deployment := &model.PagesDeployment{
+	deployment := &store.PagesDeployment{
 		ProjectID:        project.ID,
 		DeploymentNumber: 1,
 		Checksum:         "legacy-checksum",
-		Status:           model.PagesDeploymentStatusUploaded,
+		Status:           store.PagesDeploymentStatusUploaded,
 		ArtifactPath:     artifactPath,
 		FileCount:        1,
 		TotalSize:        10,
@@ -350,7 +350,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 		CreatedBy:        "test",
 	}).Error)
 
-	packageObj, err := OpenDeploymentPackage(ctx, deployment.ID)
+	packageObj, err := OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
 	require.NoError(t, err)
 	defer packageObj.Body.Close()
 	assert.Equal(t, fmt.Sprintf("pages-deployment-%d.zip", deployment.ID), packageObj.FileName)
@@ -362,7 +362,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	require.Len(t, reader.File, 1)
 	assert.Equal(t, "index.html", reader.File[0].Name)
 
-	storedDeployment, err := repository.GetPagesDeploymentByID(ctx, deployment.ID)
+	storedDeployment, err := store.GetPagesDeploymentByID(ctx, deployment.ID)
 	require.NoError(t, err)
 	assert.NotZero(t, storedDeployment.UploadID)
 	assert.Empty(t, storedDeployment.ArtifactPath)
@@ -371,7 +371,7 @@ func TestOpenDeploymentPackageHydratesLegacyArtifactPath(t *testing.T) {
 	require.NoError(t, repository.DB(ctx).Model(&model.Upload{}).Count(&uploadCount).Error)
 	assert.Equal(t, int64(1), uploadCount)
 
-	packageObj2, err := OpenDeploymentPackage(ctx, deployment.ID)
+	packageObj2, err := OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
 	require.NoError(t, err)
 	defer packageObj2.Body.Close()
 	body2, err := io.ReadAll(packageObj2.Body)
@@ -401,7 +401,7 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 	_, err = ActivateDeployment(ctx, project.ID, deployment.ID)
 	require.NoError(t, err)
 
-	_, err = OpenDeploymentPackage(ctx, deployment.ID)
+	_, err = OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "active configuration")
 
@@ -416,18 +416,18 @@ func TestOpenDeploymentPackageRequiresActiveConfigSnapshot(t *testing.T) {
 		CreatedBy:        "test",
 	}).Error)
 
-	packageObj, err := OpenDeploymentPackage(ctx, deployment.ID)
+	packageObj, err := OpenDeploymentPackage(ctx, readTestActiveSnapshot, deployment.ID)
 	require.NoError(t, err)
 	defer packageObj.Body.Close()
 	assert.Equal(t, fmt.Sprintf("pages-deployment-%d.zip", deployment.ID), packageObj.FileName)
 
 	// Latest-by-project resolves the active package once the project is on active config.
-	depID, hash, err := GetProjectLatestPackageHash(ctx, project.ID)
+	depID, hash, err := GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	assert.Equal(t, deployment.ID, depID)
 	assert.NotEmpty(t, hash)
 
-	latestPkg, err := OpenProjectLatestPackage(ctx, project.ID)
+	latestPkg, err := OpenProjectLatestPackage(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	defer latestPkg.Body.Close()
 
@@ -456,7 +456,7 @@ func TestProjectLatestRejectsWhenNotOnActiveConfigOrNotActive(t *testing.T) {
 	require.NoError(t, err)
 
 	// No active main config → reject.
-	_, _, err = GetProjectLatestPackageHash(ctx, project.ID)
+	_, _, err = GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
 	require.Error(t, err)
 
 	require.NoError(t, repository.DB(ctx).Create(&model.ConfigVersion{
@@ -472,11 +472,11 @@ func TestProjectLatestRejectsWhenNotOnActiveConfigOrNotActive(t *testing.T) {
 	}).Error)
 
 	// Non-active historical deployment must not be downloadable.
-	_, err = OpenDeploymentPackage(ctx, d1.ID)
+	_, err = OpenDeploymentPackage(ctx, readTestActiveSnapshot, d1.ID)
 	require.Error(t, err)
 
 	// Active latest works.
-	_, hash, err := GetProjectLatestPackageHash(ctx, project.ID)
+	_, hash, err := GetProjectLatestPackageHash(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	assert.NotEmpty(t, hash)
 
@@ -526,7 +526,7 @@ func TestUploadDeploymentAcceptsTarGz(t *testing.T) {
 
 func TestSelectDeploymentsToPruneKeepsActiveAndNewest(t *testing.T) {
 	// ids 4(newest) ... 1(oldest); active is oldest id=1; keep=2 → keep {1,4}, prune {3,2}
-	deployments := []model.PagesDeployment{
+	deployments := []store.PagesDeployment{
 		{ID: 4, ProjectID: 1},
 		{ID: 3, ProjectID: 1},
 		{ID: 2, ProjectID: 1},
@@ -598,7 +598,7 @@ func TestPruneProjectDeploymentHistory(t *testing.T) {
 		ids = append(ids, deployment.ID)
 	}
 	// After 3 uploads with keep=2 and no active: only 2 newest remain.
-	deployments, err := repository.ListPagesDeployments(ctx, project.ID)
+	deployments, err := store.ListPagesDeployments(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, deployments, 2)
 	assert.Equal(t, ids[2], deployments[0].ID)
@@ -613,11 +613,11 @@ func TestPruneProjectDeploymentHistory(t *testing.T) {
 	})), "root")
 	require.NoError(t, err)
 
-	deployments, err = repository.ListPagesDeployments(ctx, project.ID)
+	deployments, err = store.ListPagesDeployments(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, deployments, 2, "must be at most N=2, not active+N newest")
 
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, storedProject.ActiveDeploymentID)
 	assert.Equal(t, ids[1], *storedProject.ActiveDeploymentID)
@@ -657,7 +657,7 @@ func TestHistoryCountOnePreservesFreshCandidateUntilActivation(t *testing.T) {
 		"index.html": "v2",
 	})), "user:1")
 	require.NoError(t, err)
-	deployments, err := repository.ListPagesDeployments(ctx, project.ID)
+	deployments, err := store.ListPagesDeployments(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, deployments, 2)
 
@@ -665,7 +665,7 @@ func TestHistoryCountOnePreservesFreshCandidateUntilActivation(t *testing.T) {
 		"index.html": "v3",
 	})), "user:1")
 	require.NoError(t, err)
-	deployments, err = repository.ListPagesDeployments(ctx, project.ID)
+	deployments, err = store.ListPagesDeployments(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, deployments, 2)
 	kept := map[uint]bool{}
@@ -681,7 +681,7 @@ func TestHistoryCountOnePreservesFreshCandidateUntilActivation(t *testing.T) {
 
 	_, err = ActivateDeployment(ctx, project.ID, newCandidate.ID)
 	require.NoError(t, err)
-	deployments, err = repository.ListPagesDeployments(ctx, project.ID)
+	deployments, err = store.ListPagesDeployments(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, deployments, 1)
 	assert.Equal(t, newCandidate.ID, deployments[0].ID)
@@ -714,7 +714,7 @@ func TestPruneUsesLockTimeNewestCandidateInsteadOfStaleCaller(t *testing.T) {
 	deleted, err := pruneProjectDeploymentHistoryOnce(ctx, project.ID, 1, staleCandidate.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 1, deleted)
-	deployments, err := repository.ListPagesDeployments(ctx, project.ID)
+	deployments, err := store.ListPagesDeployments(ctx, project.ID)
 	require.NoError(t, err)
 	require.Len(t, deployments, 2)
 	kept := map[uint]bool{}
@@ -749,11 +749,11 @@ func TestDeleteDeploymentAndProjectSoftDeleteUnreferencedArtifacts(t *testing.T)
 	require.NoError(t, repository.DB(ctx).First(&secondUpload, second.UploadID).Error)
 	assert.Equal(t, model.UploadStatusDeleted, secondUpload.Status)
 
-	require.NoError(t, DeleteProject(ctx, project.ID))
+	require.NoError(t, DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject))
 	var firstUpload model.Upload
 	require.NoError(t, repository.DB(ctx).First(&firstUpload, first.UploadID).Error)
 	assert.Equal(t, model.UploadStatusDeleted, firstUpload.Status)
-	_, err = repository.GetPagesProjectByID(ctx, project.ID)
+	_, err = store.GetPagesProjectByID(ctx, project.ID)
 	assert.Error(t, err)
 }
 
@@ -802,35 +802,35 @@ func TestOFPDReleaseRetentionAndIndependentClaims(t *testing.T) {
 	t.Cleanup(setupPagesTestDB(t))
 	ctx := t.Context()
 	conn := db.DB(ctx)
-	project := model.PagesProject{Name: "Delivery", Slug: "delivery", Enabled: true}
+	project := store.PagesProject{Name: "Delivery", Slug: "delivery", Enabled: true}
 	require.NoError(t, conn.Create(&project).Error)
-	previous := model.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 1, UploadID: 301, OFPDUploadID: 401}
-	next := model.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 2, UploadID: 302}
-	backfill := model.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 3, UploadID: 303}
-	for _, release := range []*model.PagesDeployment{&previous, &next, &backfill} {
+	previous := store.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 1, UploadID: 301, OFPDUploadID: 401}
+	next := store.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 2, UploadID: 302}
+	backfill := store.PagesDeployment{ProjectID: project.ID, DeploymentNumber: 3, UploadID: 303}
+	for _, release := range []*store.PagesDeployment{&previous, &next, &backfill} {
 		require.NoError(t, conn.Create(release).Error)
 	}
 	now := time.Now().UTC()
 	expires := now.Add(ofpdBuildLease)
-	require.NoError(t, repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		return repository.SwitchPagesDeploymentTx(tx, &project, &previous, now, now.Add(ofpdRetiredReadWindow))
+	require.NoError(t, db.WithinTx(ctx, func(txCtx context.Context) error {
+		return store.SwitchPagesDeploymentTx(txCtx, &project, &previous, now, now.Add(ofpdRetiredReadWindow))
 	}))
-	historical, err := repository.ClaimPagesOFPD(ctx, 0, now, expires, "backfill")
+	historical, err := store.ClaimPagesOFPD(ctx, 0, now, expires, "backfill")
 	require.NoError(t, err)
 	require.Equal(t, next.ID, historical.ID)
-	require.NoError(t, repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		return repository.SwitchPagesDeploymentTx(tx, &project, &backfill, now, now.Add(ofpdRetiredReadWindow))
+	require.NoError(t, db.WithinTx(ctx, func(txCtx context.Context) error {
+		return store.SwitchPagesDeploymentTx(txCtx, &project, &backfill, now, now.Add(ofpdRetiredReadWindow))
 	}))
-	online, err := repository.ClaimPagesOFPD(ctx, backfill.ID, now, expires, "online")
+	online, err := store.ClaimPagesOFPD(ctx, backfill.ID, now, expires, "online")
 	require.NoError(t, err)
 	require.Equal(t, backfill.ID, online.ID)
-	duplicate, err := repository.ClaimPagesOFPD(ctx, backfill.ID, now, expires, "duplicate")
+	duplicate, err := store.ClaimPagesOFPD(ctx, backfill.ID, now, expires, "duplicate")
 	require.NoError(t, err)
 	require.Nil(t, duplicate)
-	renewed, err := repository.RenewPagesOFPDClaim(ctx, backfill.ID, "online", now.Add(time.Minute), expires.Add(time.Minute))
+	renewed, err := store.RenewPagesOFPDClaim(ctx, backfill.ID, "online", now.Add(time.Minute), expires.Add(time.Minute))
 	require.NoError(t, err)
 	require.True(t, renewed)
-	attached, err := repository.AttachPagesOFPD(ctx, online, 402, "online", now, now.Add(ofpdRetiredReadWindow))
+	attached, err := store.AttachPagesOFPD(ctx, online, 402, "online", now, now.Add(ofpdRetiredReadWindow))
 	require.NoError(t, err)
 	require.True(t, attached)
 	view, err := GetProject(ctx, project.ID)
@@ -839,4 +839,41 @@ func TestOFPDReleaseRetentionAndIndependentClaims(t *testing.T) {
 	require.ErrorContains(t, DeleteDeployment(ctx, project.ID, previous.ID), errPagesDeleteRetainedDeploy)
 	require.NoError(t, conn.Model(&previous).Update("ofpd_retain_until", now.Add(-time.Second)).Error)
 	require.NoError(t, DeleteDeployment(ctx, project.ID, previous.ID))
+}
+
+func readTestActiveSnapshot(ctx context.Context) (string, error) {
+	var version fixtures.ConfigVersion
+	err := db.DB(ctx).Where("is_active = ? AND engine = ?", true, "pingora").First(&version).Error
+	if err != nil {
+		return "", err
+	}
+	return version.SnapshotJSON, nil
+}
+
+func TestPagesProjectDeletionRequiresRemovingSiteReference(t *testing.T) {
+	testdb.ForEachMigratedDB(t, func(t *testing.T, _ string, conn *gorm.DB) {
+		ctx := t.Context()
+		project := store.PagesProject{Name: "Pages", Slug: "pages"}
+		require.NoError(t, store.CreatePagesProjectRecord(ctx, &project))
+		deployment := store.PagesDeployment{
+			ProjectID: project.ID, DeploymentNumber: 1, Checksum: "archive", Status: store.PagesDeploymentStatusActive,
+		}
+		_, err := store.CreateDeployment(ctx, &deployment, false)
+		require.NoError(t, err)
+		require.NoError(t, store.UpdateProject(ctx, &project, map[string]any{"active_deployment_id": deployment.ID}))
+		require.NoError(t, db.WithinTx(ctx, func(txCtx context.Context) error {
+			if err := LockRouteBinding(txCtx, project.ID, true); err != nil {
+				return err
+			}
+			return db.DB(txCtx).Create(&model.ProxyRoute{
+				SiteName: "pages.example", UpstreamType: "pages", PagesProjectID: &project.ID,
+			}).Error
+		}))
+
+		err = DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject)
+		require.EqualError(t, err, errPagesDeleteReferenced)
+		require.NoError(t, conn.Where("pages_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
+		require.NoError(t, DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject))
+		require.ErrorIs(t, ValidateRouteBinding(ctx, project.ID), gorm.ErrRecordNotFound)
+	})
 }

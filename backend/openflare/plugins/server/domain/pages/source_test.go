@@ -57,7 +57,7 @@ func TestRevisionViewReadsLegacySourceDetailLabel(t *testing.T) {
 	}
 }
 
-func mustCreatePagesSourceProject(t *testing.T, ctx context.Context, slug string) *model.PagesProject {
+func mustCreatePagesSourceProject(t *testing.T, ctx context.Context, slug string) *store.PagesProject {
 	t.Helper()
 	view, err := CreateProject(ctx, Input{
 		Name:      "Source " + slug,
@@ -68,7 +68,7 @@ func mustCreatePagesSourceProject(t *testing.T, ctx context.Context, slug string
 	if err != nil {
 		t.Fatalf("CreateProject(%q) error = %v, want nil", slug, err)
 	}
-	project, err := repository.GetPagesProjectByID(ctx, view.ID)
+	project, err := store.GetPagesProjectByID(ctx, view.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", view.ID, err)
 	}
@@ -81,7 +81,7 @@ func mustConfigureRemoteSource(
 	projectID uint,
 	remoteURL string,
 	allowInsecure bool,
-) (*model.PagesProjectSource, *model.PagesProjectSourceRuntime) {
+) (*store.PagesProjectSource, *store.PagesProjectSourceRuntime) {
 	t.Helper()
 	_, err := UpdateSource(ctx, projectID, SourceUpdateInput{
 		SourceType:    PagesSourceTypeRemoteURL,
@@ -317,11 +317,11 @@ func TestDeleteSourceIsIdempotentAndKeepsDeploymentState(t *testing.T) {
 		"https://example.com/site.zip?token=delete-secret",
 		false,
 	)
-	deployment := &model.PagesDeployment{
+	deployment := &store.PagesDeployment{
 		ProjectID:        project.ID,
 		DeploymentNumber: 1,
 		Checksum:         strings.Repeat("c", 64),
-		Status:           model.PagesDeploymentStatusActive,
+		Status:           store.PagesDeploymentStatusActive,
 		CreatedBy:        "user:1",
 		SourceType:       "manual_upload",
 		TriggerType:      "manual_upload",
@@ -357,7 +357,7 @@ func TestDeleteSourceIsIdempotentAndKeepsDeploymentState(t *testing.T) {
 	if sourceCount != 0 || runtimeCount != 0 || deploymentCount != 1 {
 		t.Errorf("DeleteSource counts = source:%d runtime:%d deployment:%d, want 0, 0, 1", sourceCount, runtimeCount, deploymentCount)
 	}
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", project.ID, err)
 	}

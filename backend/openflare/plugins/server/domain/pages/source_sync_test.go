@@ -37,7 +37,7 @@ func setupPagesSourceSyncTest(t *testing.T) context.Context {
 func mustAcquireRemoteSyncLease(
 	t *testing.T,
 	ctx context.Context,
-	source *model.PagesProjectSource,
+	source *store.PagesProjectSource,
 ) *sourceExecutionSnapshot {
 	t.Helper()
 	snapshot, outcome, err := acquireSourceLease(ctx, source.ID, source.ConfigVersion, sourceActionSync)
@@ -58,7 +58,7 @@ func mustCreateActiveManualDeployment(
 	ctx context.Context,
 	projectID uint,
 	content string,
-) *model.PagesDeployment {
+) *store.PagesDeployment {
 	t.Helper()
 	view, err := UploadDeployment(
 		ctx,
@@ -72,7 +72,7 @@ func mustCreateActiveManualDeployment(
 	if _, err := ActivateDeploymentAs(ctx, projectID, view.ID, "user:1"); err != nil {
 		t.Fatalf("ActivateDeploymentAs(project=%d, deployment=%d) error = %v, want nil", projectID, view.ID, err)
 	}
-	deployment, err := repository.GetPagesDeploymentByID(ctx, view.ID)
+	deployment, err := store.GetPagesDeploymentByID(ctx, view.ID)
 	if err != nil {
 		t.Fatalf("GetPagesDeploymentByID(%d) error = %v, want nil", view.ID, err)
 	}
@@ -122,14 +122,14 @@ func TestSyncRemoteSourceAtomicallyActivatesAndReusesChecksum(t *testing.T) {
 	if first == nil || first.Stale || first.Reused || first.Deployment == nil {
 		t.Fatalf("syncRemoteSource(first) = %+v, want new active deployment", first)
 	}
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", project.ID, err)
 	}
 	if storedProject.ActiveDeploymentID == nil || *storedProject.ActiveDeploymentID != first.Deployment.ID {
 		t.Fatalf("project ActiveDeploymentID = %v, want %d", storedProject.ActiveDeploymentID, first.Deployment.ID)
 	}
-	deployment, err := repository.GetPagesDeploymentByID(ctx, first.Deployment.ID)
+	deployment, err := store.GetPagesDeploymentByID(ctx, first.Deployment.ID)
 	if err != nil {
 		t.Fatalf("GetPagesDeploymentByID(%d) error = %v, want nil", first.Deployment.ID, err)
 	}
@@ -137,7 +137,7 @@ func TestSyncRemoteSourceAtomicallyActivatesAndReusesChecksum(t *testing.T) {
 	if got, want := deployment.Checksum, hex.EncodeToString(expectedHash[:]); got != want {
 		t.Errorf("deployment Checksum = %q, want %q", got, want)
 	}
-	if got, want := deployment.Status, model.PagesDeploymentStatusActive; got != want {
+	if got, want := deployment.Status, store.PagesDeploymentStatusActive; got != want {
 		t.Errorf("deployment Status = %q, want %q", got, want)
 	}
 	if got, want := deployment.SourceType, PagesSourceTypeRemoteURL; got != want {
@@ -295,7 +295,7 @@ func TestSyncRemoteSourceFinalFenceCompensatesIngest(t *testing.T) {
 	if outcome == nil || !outcome.Stale || outcome.Deployment != nil {
 		t.Fatalf("syncRemoteSource(final fence) = %+v, want stale outcome without deployment", outcome)
 	}
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", project.ID, err)
 	}
@@ -353,7 +353,7 @@ func TestCommitSourceDeploymentRechecksLeaseAfterUploadLocks(t *testing.T) {
 	if err != nil || first == nil || first.Deployment == nil {
 		t.Fatalf("syncRemoteSource(seed) = (%+v, %v), want deployment", first, err)
 	}
-	deployment, err := repository.GetPagesDeploymentByID(ctx, first.Deployment.ID)
+	deployment, err := store.GetPagesDeploymentByID(ctx, first.Deployment.ID)
 	if err != nil {
 		t.Fatalf("GetPagesDeploymentByID(%d) error = %v, want nil", first.Deployment.ID, err)
 	}
@@ -364,7 +364,7 @@ func TestCommitSourceDeploymentRechecksLeaseAfterUploadLocks(t *testing.T) {
 	}
 	if err := repository.DB(ctx).Model(&model.PagesDeployment{}).
 		Where("id = ?", deployment.ID).
-		Update("status", model.PagesDeploymentStatusUploaded).Error; err != nil {
+		Update("status", store.PagesDeploymentStatusUploaded).Error; err != nil {
 		t.Fatalf("reset deployment status error = %v, want nil", err)
 	}
 
@@ -405,18 +405,18 @@ func TestCommitSourceDeploymentRechecksLeaseAfterUploadLocks(t *testing.T) {
 	if nowCalls != 2 {
 		t.Fatalf("sourceCommitNow calls = %d, want runtime-lock and post-upload checks", nowCalls)
 	}
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", project.ID, err)
 	}
 	if storedProject.ActiveDeploymentID != nil {
 		t.Errorf("ActiveDeploymentID after expiry recheck = %v, want nil", storedProject.ActiveDeploymentID)
 	}
-	storedDeployment, err := repository.GetPagesDeploymentByID(ctx, deployment.ID)
+	storedDeployment, err := store.GetPagesDeploymentByID(ctx, deployment.ID)
 	if err != nil {
 		t.Fatalf("GetPagesDeploymentByID(%d) after expiry error = %v, want nil", deployment.ID, err)
 	}
-	if got, want := storedDeployment.Status, model.PagesDeploymentStatusUploaded; got != want {
+	if got, want := storedDeployment.Status, store.PagesDeploymentStatusUploaded; got != want {
 		t.Errorf("deployment status after expiry recheck = %q, want %q", got, want)
 	}
 }
@@ -481,7 +481,7 @@ func assertPagesSyncFailureState(
 	wantDeploymentCount int64,
 ) {
 	t.Helper()
-	project, err := repository.GetPagesProjectByID(ctx, projectID)
+	project, err := store.GetPagesProjectByID(ctx, projectID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", projectID, err)
 	}
@@ -541,11 +541,11 @@ func TestCommitSourceDeploymentRejectsDeletedTargetUpload(t *testing.T) {
 	if err := repository.DB(ctx).Table("w_uploads").Create(uploadRecord).Error; err != nil {
 		t.Fatalf("create deleted upload error = %v, want nil", err)
 	}
-	deployment := &model.PagesDeployment{
+	deployment := &store.PagesDeployment{
 		ProjectID:        project.ID,
 		DeploymentNumber: 1,
 		Checksum:         revision,
-		Status:           model.PagesDeploymentStatusUploaded,
+		Status:           store.PagesDeploymentStatusUploaded,
 		UploadID:         uploadRecord.ID,
 		FileCount:        1,
 		TotalSize:        1,
@@ -589,7 +589,7 @@ func TestCommitSourceDeploymentRejectsDeletedTargetUpload(t *testing.T) {
 	if !errors.Is(err, errSourceFinalFence) {
 		t.Errorf("commitSourceDeployment(deleted upload) error = %v, want %v", err, errSourceFinalFence)
 	}
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", project.ID, err)
 	}

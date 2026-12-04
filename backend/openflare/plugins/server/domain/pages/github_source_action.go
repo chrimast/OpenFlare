@@ -201,8 +201,8 @@ func finishGitHubCheckNotModified(
 ) (string, string, error) {
 	var revision string
 	var status string
-	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		runtime, now, err := lockOwnedSourceRuntime(tx, snapshot)
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		runtime, now, err := lockOwnedSourceRuntime(txCtx, snapshot)
 		if err != nil {
 			return err
 		}
@@ -211,7 +211,7 @@ func finishGitHubCheckNotModified(
 		updates := githubCheckTerminalUpdates(snapshot, now, result.RetryAt)
 		updates["etag"] = result.ETag
 		updates[sourceRuntimeColumnSyncStatus] = status
-		return repository.UpdatePagesProjectSourceRuntimeTx(tx, runtime, updates)
+		return store.UpdatePagesProjectSourceRuntimeTx(txCtx, runtime, updates)
 	})
 	return revision, status, err
 }
@@ -223,8 +223,8 @@ func finishGitHubCheckTarget(
 	target *githubSourceTarget,
 ) (string, error) {
 	status := pagesSourceStatusIdle
-	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		runtime, now, err := lockOwnedSourceRuntime(tx, snapshot)
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		runtime, now, err := lockOwnedSourceRuntime(txCtx, snapshot)
 		if err != nil {
 			return err
 		}
@@ -234,7 +234,7 @@ func finishGitHubCheckTarget(
 		updates["last_seen_revision"] = target.Revision
 		updates["last_seen_detail"] = target.DetailJSON
 		updates[sourceRuntimeColumnSyncStatus] = status
-		return repository.UpdatePagesProjectSourceRuntimeTx(tx, runtime, updates)
+		return store.UpdatePagesProjectSourceRuntimeTx(txCtx, runtime, updates)
 	})
 	return status, err
 }
@@ -270,10 +270,10 @@ func nextCheckAfterGitHubResponse(
 }
 
 func lockOwnedSourceRuntime(
-	tx *gorm.DB,
+	txCtx context.Context,
 	snapshot *sourceExecutionSnapshot,
-) (*model.PagesProjectSourceRuntime, time.Time, error) {
-	runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, snapshot.SourceID)
+) (*store.PagesProjectSourceRuntime, time.Time, error) {
+	runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, snapshot.SourceID)
 	if err != nil {
 		return nil, time.Time{}, err
 	}
@@ -308,7 +308,7 @@ func failGitHubCheckLease(
 	} else {
 		updates[sourceRuntimeColumnNextCheckAt] = nil
 	}
-	rows, err := repository.UpdatePagesSourceRuntimeByActiveLease(
+	rows, err := store.UpdatePagesSourceRuntimeByActiveLease(
 		ctx, snapshot.SourceID, snapshot.LeaseToken, now, updates,
 	)
 	if err != nil {
@@ -337,7 +337,7 @@ func targetRuntimeStatus(
 }
 
 func preflightGitHubSyncConfirmation(ctx context.Context, sourceID uint, confirmedRevision string) error {
-	runtime, err := repository.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
+	runtime, err := store.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
 	if err != nil {
 		return err
 	}
@@ -672,7 +672,7 @@ func releaseGitHubSyncWithoutActivation(
 		sourceRuntimeColumnLeaseToken:     "",
 		sourceRuntimeColumnLeaseExpiresAt: nil,
 	}
-	rows, err := repository.UpdatePagesSourceRuntimeByActiveLease(
+	rows, err := store.UpdatePagesSourceRuntimeByActiveLease(
 		ctx, snapshot.SourceID, snapshot.LeaseToken, now, updates,
 	)
 	if err != nil {

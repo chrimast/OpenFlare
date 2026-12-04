@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
@@ -84,11 +84,11 @@ func TestListPagesOrphanUploadCandidatesFiltersAndLimits(t *testing.T) {
 			t.Fatalf("create filtered upload %d error = %v, want nil", upload.ID, err)
 		}
 	}
-	if err := gormDB.Create(&model.PagesDeployment{
+	if err := gormDB.Create(&PagesDeployment{
 		ProjectID:        1,
 		DeploymentNumber: 1,
 		Checksum:         "referenced",
-		Status:           model.PagesDeploymentStatusUploaded,
+		Status:           PagesDeploymentStatusUploaded,
 		UploadID:         referenced.ID,
 	}).Error; err != nil {
 		t.Fatalf("create referenced deployment error = %v, want nil", err)
@@ -103,7 +103,7 @@ func TestListPagesOrphanUploadCandidatesFiltersAndLimits(t *testing.T) {
 		t.Fatalf("corrupt upload metadata error = %v, want nil", err)
 	}
 
-	got, err := ListPagesOrphanUploadCandidates(ctx, model.PagesOrphanUploadCandidateQuery{
+	got, err := ListPagesOrphanUploadCandidates(ctx, PagesOrphanUploadCandidateQuery{
 		SystemUserID:  999,
 		UploadType:    "openflare_pages_deployment",
 		Marker:        "pages_deployment_v2",
@@ -112,8 +112,8 @@ func TestListPagesOrphanUploadCandidatesFiltersAndLimits(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ListPagesOrphanUploadCandidates() error = %v, want nil", err)
 	}
-	if len(got) != model.PagesOrphanUploadCandidateLimit {
-		t.Fatalf("ListPagesOrphanUploadCandidates() count = %d, want %d", len(got), model.PagesOrphanUploadCandidateLimit)
+	if len(got) != PagesOrphanUploadCandidateLimit {
+		t.Fatalf("ListPagesOrphanUploadCandidates() count = %d, want %d", len(got), PagesOrphanUploadCandidateLimit)
 	}
 	for index, candidate := range got {
 		wantID := uint64(index + 100)
@@ -136,7 +136,7 @@ func TestListPagesOrphanUploadCandidatesSkipsInvalidSQLiteJSON(t *testing.T) {
 		t.Fatalf("corrupt upload metadata error = %v, want nil", err)
 	}
 
-	got, err := ListPagesOrphanUploadCandidates(ctx, model.PagesOrphanUploadCandidateQuery{
+	got, err := ListPagesOrphanUploadCandidates(ctx, PagesOrphanUploadCandidateQuery{
 		SystemUserID:  999,
 		UploadType:    "openflare_pages_deployment",
 		Marker:        "pages_deployment_v2",

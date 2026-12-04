@@ -242,7 +242,7 @@ func TestScheduledAutoSyncPersistsExplicitDeploymentTrigger(t *testing.T) {
 	if err != nil || synced == nil || synced.Deployment == nil || synced.Stale {
 		t.Fatalf("syncGitHubSourceWithTrigger() = %+v, %v; want active deployment", synced, err)
 	}
-	deployment, err := repository.GetPagesDeploymentByID(ctx, synced.Deployment.ID)
+	deployment, err := store.GetPagesDeploymentByID(ctx, synced.Deployment.ID)
 	if err != nil {
 		t.Fatalf("GetPagesDeploymentByID(%d) error = %v", synced.Deployment.ID, err)
 	}
@@ -265,8 +265,8 @@ func TestPagesSourceScannerSerialBatchIsolation304AndActualBacklog(t *testing.T)
 	dueAt := now.Add(-time.Hour)
 
 	type fixture struct {
-		source     *model.PagesProjectSource
-		runtime    *model.PagesProjectSourceRuntime
+		source     *store.PagesProjectSource
+		runtime    *store.PagesProjectSourceRuntime
 		repository string
 	}
 	fixtures := make([]fixture, 0, 22)
@@ -368,7 +368,7 @@ func TestPagesSourceScannerSerialBatchIsolation304AndActualBacklog(t *testing.T)
 	previousDispatch := dispatchPagesSourceAutoSync
 	dispatchPagesSourceAutoSync = func(
 		_ context.Context,
-		source model.PagesProjectSource,
+		source store.PagesProjectSource,
 		revision string,
 	) (*SourceActionReceipt, error) {
 		if source.ID == fixtures[5].source.ID {

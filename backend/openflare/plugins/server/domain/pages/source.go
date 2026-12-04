@@ -120,7 +120,7 @@ type remoteSourceConfig struct {
 
 // GetSource returns the current persisted source or a manual discriminator.
 func GetSource(ctx context.Context, projectID uint) (*SourceView, error) {
-	if _, err := repository.GetPagesProjectByID(ctx, projectID); err != nil {
+	if _, err := store.GetPagesProjectByID(ctx, projectID); err != nil {
 		return nil, err
 	}
 	source, runtime, err := loadSourceByProject(ctx, projectID)
@@ -155,21 +155,21 @@ func UpdateSourceAs(
 	}
 
 	changed := false
-	var persistedSource model.PagesProjectSource
-	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
+	var persistedSource store.PagesProjectSource
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
 		var err error
 		switch strings.TrimSpace(input.SourceType) {
 		case PagesSourceTypeRemoteURL:
-			changed, err = updateRemoteSourceTx(tx, projectID, input)
+			changed, err = updateRemoteSourceTx(txCtx, projectID, input)
 		case PagesSourceTypeGitHubRelease:
-			changed, err = updateGitHubSourceTx(tx, projectID, input)
+			changed, err = updateGitHubSourceTx(txCtx, projectID, input)
 		default:
 			err = newValidationError(errPagesSourceTypeUnsupported)
 		}
 		if err != nil || !changed || strings.TrimSpace(input.SourceType) != PagesSourceTypeGitHubRelease {
 			return err
 		}
-		source, loadErr := repository.LockPagesProjectSourceByProjectIDTx(tx, projectID)
+		source, loadErr := store.LockPagesProjectSourceByProjectIDTx(txCtx, projectID)
 		if loadErr != nil {
 			return loadErr
 		}
@@ -197,11 +197,11 @@ func UpdateSourceAs(
 	return result, nil
 }
 
-func updateRemoteSourceTx(tx *gorm.DB, projectID uint, input SourceUpdateInput) (bool, error) {
-	if _, err := repository.LockPagesProjectByIDTx(tx, projectID); err != nil {
+func updateRemoteSourceTx(txCtx context.Context, projectID uint, input SourceUpdateInput) (bool, error) {
+	if _, err := store.LockPagesProjectByIDTx(txCtx, projectID); err != nil {
 		return false, err
 	}
-	existing, hasExisting, err := loadProjectSourceForUpdate(tx, projectID)
+	existing, hasExisting, err := loadProjectSourceForUpdate(txCtx, projectID)
 	if err != nil {
 		return false, err
 	}
@@ -210,15 +210,15 @@ func updateRemoteSourceTx(tx *gorm.DB, projectID uint, input SourceUpdateInput) 
 		return false, err
 	}
 	if !hasExisting {
-		return true, createRemoteSourceTx(tx, projectID, config)
+		return true, createRemoteSourceTx(txCtx, projectID, config)
 	}
-	return updateExistingRemoteSourceTx(tx, existing, config)
+	return updateExistingRemoteSourceTx(txCtx, existing, config)
 }
 
-func loadProjectSourceForUpdate(tx *gorm.DB, projectID uint) (*model.PagesProjectSource, bool, error) {
-	source, err := repository.LockPagesProjectSourceByProjectIDTx(tx, projectID)
+func loadProjectSourceForUpdate(txCtx context.Context, projectID uint) (*store.PagesProjectSource, bool, error) {
+	source, err := store.LockPagesProjectSourceByProjectIDTx(txCtx, projectID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return &model.PagesProjectSource{}, false, nil
+		return &store.PagesProjectSource{}, false, nil
 	}
 	if err != nil {
 		return nil, false, err
@@ -227,7 +227,7 @@ func loadProjectSourceForUpdate(tx *gorm.DB, projectID uint) (*model.PagesProjec
 }
 
 func buildRemoteSourceConfig(
-	_ *model.PagesProjectSource,
+	_ *store.PagesProjectSource,
 	_ bool,
 	input SourceUpdateInput,
 ) (remoteSourceConfig, error) {
@@ -246,8 +246,8 @@ func buildRemoteSourceConfig(
 	}, nil
 }
 
-func createRemoteSourceTx(tx *gorm.DB, projectID uint, config remoteSourceConfig) error {
-	source := &model.PagesProjectSource{
+func createRemoteSourceTx(txCtx context.Context, projectID uint, config remoteSourceConfig) error {
+	source := &store.PagesProjectSource{
 		ProjectID:            projectID,
 		SourceType:           PagesSourceTypeRemoteURL,
 		RemoteURL:            config.URL,
@@ -257,29 +257,29 @@ func createRemoteSourceTx(tx *gorm.DB, projectID uint, config remoteSourceConfig
 		ConfigVersion:        1,
 		SourceIdentity:       config.Identity,
 	}
-	if err := repository.CreatePagesProjectSourceTx(tx, source); err != nil {
+	if err := store.CreatePagesProjectSourceTx(txCtx, source); err != nil {
 		return err
 	}
-	return repository.CreatePagesProjectSourceRuntimeTx(tx, &model.PagesProjectSourceRuntime{
+	return store.CreatePagesProjectSourceRuntimeTx(txCtx, &store.PagesProjectSourceRuntime{
 		SourceID:   source.ID,
 		SyncStatus: pagesSourceStatusIdle,
 	})
 }
 
 func updateExistingRemoteSourceTx(
-	tx *gorm.DB,
-	existing *model.PagesProjectSource,
+	txCtx context.Context,
+	existing *store.PagesProjectSource,
 	config remoteSourceConfig,
 ) (bool, error) {
 	if !remoteSourceConfigChanged(existing, config) {
 		return false, nil
 	}
-	runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, existing.ID)
+	runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, existing.ID)
 	if err != nil {
 		return false, err
 	}
 	identityChanged := existing.SourceIdentity != config.Identity
-	if err := repository.UpdatePagesProjectSourceTx(tx, existing, map[string]any{
+	if err := store.UpdatePagesProjectSourceTx(txCtx, existing, map[string]any{
 		"source_type":                 PagesSourceTypeRemoteURL,
 		"remote_url":                  config.URL,
 		"allow_insecure":              config.AllowInsecure,
@@ -294,10 +294,10 @@ func updateExistingRemoteSourceTx(
 	}); err != nil {
 		return false, err
 	}
-	return true, resetRuntimeAfterSourceUpdate(tx, runtime, identityChanged)
+	return true, resetRuntimeAfterSourceUpdate(txCtx, runtime, identityChanged)
 }
 
-func remoteSourceConfigChanged(existing *model.PagesProjectSource, config remoteSourceConfig) bool {
+func remoteSourceConfigChanged(existing *store.PagesProjectSource, config remoteSourceConfig) bool {
 	return existing.SourceType != PagesSourceTypeRemoteURL ||
 		existing.RemoteURL != config.URL ||
 		existing.AllowInsecure != config.AllowInsecure ||
@@ -311,25 +311,25 @@ func remoteSourceConfigChanged(existing *model.PagesProjectSource, config remote
 
 // DeleteSource idempotently switches a project back to manual mode.
 func DeleteSource(ctx context.Context, projectID uint) (*SourceView, error) {
-	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		if _, err := repository.LockPagesProjectByIDTx(tx, projectID); err != nil {
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		if _, err := store.LockPagesProjectByIDTx(txCtx, projectID); err != nil {
 			return err
 		}
-		source, err := repository.LockPagesProjectSourceByProjectIDTx(tx, projectID)
+		source, err := store.LockPagesProjectSourceByProjectIDTx(txCtx, projectID)
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
 		if err != nil {
 			return err
 		}
-		if _, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, source.ID); err != nil &&
+		if _, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, source.ID); err != nil &&
 			!errors.Is(err, gorm.ErrRecordNotFound) {
 			return err
 		}
-		if err := repository.DeletePagesProjectSourceRuntimeBySourceIDTx(tx, source.ID); err != nil {
+		if err := store.DeletePagesProjectSourceRuntimeBySourceIDTx(txCtx, source.ID); err != nil {
 			return err
 		}
-		return repository.DeletePagesProjectSourceTx(tx, source)
+		return store.DeletePagesProjectSourceTx(txCtx, source)
 	})
 	if err != nil {
 		return nil, err
@@ -406,11 +406,11 @@ func remoteSourceIdentity(parsed *url.URL) string {
 	return hex.EncodeToString(sum[:])
 }
 
-func loadSourceByProject(ctx context.Context, projectID uint) (*model.PagesProjectSource, *model.PagesProjectSourceRuntime, error) {
-	return repository.GetPagesProjectSourceAndRuntimeByProjectID(ctx, projectID)
+func loadSourceByProject(ctx context.Context, projectID uint) (*store.PagesProjectSource, *store.PagesProjectSourceRuntime, error) {
+	return store.GetPagesProjectSourceAndRuntimeByProjectID(ctx, projectID)
 }
 
-func buildSourceView(source *model.PagesProjectSource, runtime *model.PagesProjectSourceRuntime) (*SourceView, error) {
+func buildSourceView(source *store.PagesProjectSource, runtime *store.PagesProjectSourceRuntime) (*SourceView, error) {
 	if source == nil || runtime == nil {
 		return nil, newNotFoundError(errPagesSourceNotFound)
 	}
@@ -481,7 +481,7 @@ func unmarshalSourceDetail(raw string, detail *sourceDetail) error {
 	return json.Unmarshal([]byte(raw), detail)
 }
 
-func resetRuntimeAfterSourceUpdate(tx *gorm.DB, runtime *model.PagesProjectSourceRuntime, identityChanged bool) error {
+func resetRuntimeAfterSourceUpdate(txCtx context.Context, runtime *store.PagesProjectSourceRuntime, identityChanged bool) error {
 	updates := map[string]any{
 		sourceRuntimeColumnLeaseToken:     "",
 		sourceRuntimeColumnLeaseExpiresAt: nil,
@@ -500,10 +500,10 @@ func resetRuntimeAfterSourceUpdate(tx *gorm.DB, runtime *model.PagesProjectSourc
 	} else {
 		updates[sourceRuntimeColumnSyncStatus] = normalizedSourceRuntimeStatus(runtime)
 	}
-	return repository.UpdatePagesProjectSourceRuntimeTx(tx, runtime, updates)
+	return store.UpdatePagesProjectSourceRuntimeTx(txCtx, runtime, updates)
 }
 
-func normalizedSourceRuntimeStatus(runtime *model.PagesProjectSourceRuntime) string {
+func normalizedSourceRuntimeStatus(runtime *store.PagesProjectSourceRuntime) string {
 	if runtime == nil {
 		return pagesSourceStatusIdle
 	}

@@ -29,11 +29,11 @@ func TestRebindSnapshotPagesToCurrentActive(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	old := &model.PagesDeployment{
+	old := &store.PagesDeployment{
 		ProjectID:        project.ID,
 		DeploymentNumber: 1,
 		Checksum:         "old-checksum",
-		Status:           model.PagesDeploymentStatusUploaded,
+		Status:           store.PagesDeploymentStatusUploaded,
 		FileCount:        1,
 	}
 	require.NoError(t, repository.DB(ctx).Create(old).Error)
@@ -41,7 +41,7 @@ func TestRebindSnapshotPagesToCurrentActive(t *testing.T) {
 		ProjectID:        project.ID,
 		DeploymentNumber: 2,
 		Checksum:         "new-checksum",
-		Status:           model.PagesDeploymentStatusActive,
+		Status:           store.PagesDeploymentStatusActive,
 		FileCount:        1,
 	}
 	require.NoError(t, repository.DB(ctx).Create(active).Error)

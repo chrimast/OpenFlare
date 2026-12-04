@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package config_version
+package publication
 
 import (
 	"context"
@@ -37,8 +37,8 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 		&model.OpenFlarePoWPolicy{},
 		&model.Zone{},
 		&model.ZoneDomain{},
-		&model.ConfigVersion{},
-		&model.EdgeSnapshotState{},
+		&store.ConfigVersionRow{},
+		&store.SnapshotState{},
 		&model.OpenFlareWAFRuleGroup{},
 		&model.OpenFlareAttackGroup{},
 		&model.OpenFlareWAFWhitelistEntry{},

@@ -74,7 +74,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 		t.Fatalf("create active ConfigVersion error = %v", err)
 	}
 
-	got, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	got, err := GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	if err != nil {
 		t.Fatalf("GetProjectLatestPackageMetadata(%d) error = %v", project.ID, err)
 	}
@@ -94,7 +94,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	}
 	_, err = (&ofpdBackfillHandler{}).Execute(ctx, nil)
 	require.NoError(t, err)
-	origin, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	origin, err := GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	require.NotNil(t, origin.OFPD)
 	require.Equal(t, ofpd.Version, origin.OFPD.Version)
@@ -108,7 +108,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	foreignCatalog, err := DescribePagesDelivery(ctx, 202, "v-package-metadata", []uint{project.ID})
 	require.NoError(t, err)
 	require.Empty(t, foreignCatalog.Projects)
-	allowed, err := repository.PagesProjectOwnedBy(ctx, 202, project.ID)
+	allowed, err := store.PagesProjectOwnedBy(ctx, 202, project.ID)
 	require.NoError(t, err)
 	require.False(t, allowed)
 	grant, err := PresignPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag)
@@ -127,7 +127,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	verifyOFPD()
 
 	etag := strconv.Quote(got.Hash)
-	span, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
+	span, err := OpenPinnedProjectPackage(ctx, readTestActiveSnapshot, project.ID, etag, "bytes=4-11")
 	require.NoError(t, err)
 	partial, err := io.ReadAll(span.Body)
 	require.NoError(t, err)
@@ -137,7 +137,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.Equal(t, fmt.Sprintf("bytes 4-11/%d", len(packageBytes)), span.ContentRange)
 	require.Equal(t, etag, span.ETag)
 
-	invalid, err := OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=0-3,8-11")
+	invalid, err := OpenPinnedProjectPackage(ctx, readTestActiveSnapshot, project.ID, etag, "bytes=0-3,8-11")
 	require.ErrorIs(t, err, ErrPackageRangeInvalid)
 	require.Equal(t, fmt.Sprintf("bytes */%d", len(packageBytes)), invalid.ContentRange)
 
@@ -147,9 +147,9 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.NoError(t, err)
 	_, err = ActivateDeployment(ctx, project.ID, next.ID)
 	require.NoError(t, err)
-	_, err = OpenPinnedProjectPackage(ctx, project.ID, etag, "bytes=4-11")
+	_, err = OpenPinnedProjectPackage(ctx, readTestActiveSnapshot, project.ID, etag, "bytes=4-11")
 	require.ErrorIs(t, err, ErrPackageVersionMismatch)
-	current, err := GetProjectLatestPackageMetadata(ctx, project.ID)
+	current, err := GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	require.Greater(t, current.ReleaseSequence, origin.ReleaseSequence)
 	require.Nil(t, current.OFPD)
@@ -157,7 +157,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 
 	// A slow conversion can outlive the old retirement timer. Its current
 	// serving version remains readable and protected from history pruning.
-	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
+	require.NoError(t, db.DB(ctx).Model(&store.PagesDeployment{}).Where("id = ?", deployment.ID).
 		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
 	_, err = pruneProjectDeploymentHistoryOnce(ctx, project.ID, 1, 0)
 	require.NoError(t, err)
@@ -166,7 +166,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 
 	_, err = (&ofpdBackfillHandler{}).Execute(ctx, nil)
 	require.NoError(t, err)
-	current, err = GetProjectLatestPackageMetadata(ctx, project.ID)
+	current, err = GetProjectLatestPackageMetadata(ctx, readTestActiveSnapshot, project.ID)
 	require.NoError(t, err)
 	require.Equal(t, next.ID, current.OFPDRelease.DeploymentID)
 	require.Equal(t, current.ReleaseSequence, current.OFPDRelease.ReleaseSequence)
@@ -175,12 +175,12 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.Len(t, catalog.Retiring, 1)
 	require.Equal(t, deployment.ID, catalog.Retiring[0].DeploymentID)
 	verifyOFPD()
-	require.NoError(t, db.DB(ctx).Model(&model.PagesDeployment{}).Where("id = ?", deployment.ID).
+	require.NoError(t, db.DB(ctx).Model(&store.PagesDeployment{}).Where("id = ?", deployment.ID).
 		Update("ofpd_retain_until", time.Now().Add(-time.Minute)).Error)
 	_, err = OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)
 	require.ErrorIs(t, err, ErrOFPDUnavailable)
 
-	unownedProject := &model.PagesProject{
+	unownedProject := &store.PagesProject{
 		OwnerUserID: 0, Name: "unowned-pages", Slug: "unowned-pages", Enabled: true,
 		ActiveDeploymentID: &next.ID,
 	}
@@ -189,7 +189,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	require.NoError(t, err)
 	require.Empty(t, unownedCatalog.Projects)
 	require.Empty(t, unownedCatalog.Retiring)
-	unownedAllowed, err := repository.PagesProjectOwnedBy(ctx, 0, unownedProject.ID)
+	unownedAllowed, err := store.PagesProjectOwnedBy(ctx, 0, unownedProject.ID)
 	require.NoError(t, err)
 	require.False(t, unownedAllowed)
 }

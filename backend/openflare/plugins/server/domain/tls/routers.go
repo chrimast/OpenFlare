@@ -360,18 +360,44 @@ func RotateCompromisedCertificateHandler(c *gin.Context) {
 // @Tags openflare-tls
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.DNSAccount} "DNS 账号列表"
+// @Success 200 {object} response.Any{data=[]dnsaccount.View} "DNS 账号列表"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/dns-accounts [get]
 func GetDNSAccounts(c *gin.Context) {
-	accounts, err := ListDNSAccounts(c.Request.Context())
+	accounts, err := dnsaccount.List(c.Request.Context())
 	if handleDNSAccountError(c, err) {
 		return
 	}
 	c.JSON(http.StatusOK, response.OK(accounts))
+}
+
+// ListDNSAccountDomainsHandler 查询 DNS 服务商当前为该账号列出的域名。
+// @Summary 查询 DNS 账号的域名
+// @Description 从 DNS 服务商实时查询，仅返回域名，不更新保存的账号作用域或验证状态
+// @Tags openflare-tls
+// @Produce json
+// @Security SessionCookie
+// @Param id path int true "DNS 账号 ID"
+// @Success 200 {object} response.Any{data=[]string} "按名称排序的域名"
+// @Failure 400 {object} response.Any "参数错误"
+// @Failure 401 {object} response.Any "未登录"
+// @Failure 404 {object} response.Any "无权限或账号不存在"
+// @Failure 500 {object} response.Any "域名查询失败"
+// @Router /api/v1/d/dns-accounts/{id}/domains [get]
+func ListDNSAccountDomainsHandler(c *gin.Context) {
+	id, ok := httpx.IDParam(c)
+	if !ok {
+		return
+	}
+	names, err := dnsaccount.ListDomains(c.Request.Context(), id)
+	if handleDNSAccountError(c, err) {
+		return
+	}
+	c.Header("Cache-Control", "no-store")
+	c.JSON(http.StatusOK, response.OK(names))
 }
 
 // CreateDNSAccountHandler 创建 DNS 账号。
@@ -381,19 +407,19 @@ func GetDNSAccounts(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param request body tls.DNSAccountInput true "DNS 账号参数"
-// @Success 200 {object} response.Any{data=model.DNSAccount} "创建成功的 DNS 账号"
+// @Param request body dnsaccount.Input true "DNS 账号参数"
+// @Success 200 {object} response.Any{data=dnsaccount.View} "创建成功的 DNS 账号"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/dns-accounts [post]
 func CreateDNSAccountHandler(c *gin.Context) {
-	var input DNSAccountInput
+	var input dnsaccount.Input
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	account, err := CreateDNSAccount(c.Request.Context(), input)
+	account, err := dnsaccount.Create(c.Request.Context(), input)
 	if handleDNSAccountError(c, err) {
 		return
 	}
@@ -408,8 +434,8 @@ func CreateDNSAccountHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "DNS 账号 ID"
-// @Param request body tls.DNSAccountInput true "DNS 账号参数"
-// @Success 200 {object} response.Any{data=model.DNSAccount} "更新后的 DNS 账号"
+// @Param request body dnsaccount.Input true "DNS 账号参数"
+// @Success 200 {object} response.Any{data=dnsaccount.View} "更新后的 DNS 账号"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -420,11 +446,11 @@ func UpdateDNSAccountHandler(c *gin.Context) {
 	if !ok {
 		return
 	}
-	var input DNSAccountInput
+	var input dnsaccount.Input
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	account, err := UpdateDNSAccount(c.Request.Context(), id, input)
+	account, err := dnsaccount.Update(c.Request.Context(), id, input)
 	if handleDNSAccountError(c, err) {
 		return
 	}
@@ -437,7 +463,7 @@ func UpdateDNSAccountHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "DNS 账号 ID"
-// @Success 200 {object} response.Any{data=model.DNSAccount} "验证状态和作用域"
+// @Success 200 {object} response.Any{data=dnsaccount.View} "验证状态和作用域"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"

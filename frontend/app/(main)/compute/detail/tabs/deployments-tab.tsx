@@ -1,12 +1,10 @@
 'use client';
 
-import { useState } from 'react';
-import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { Play, Plus } from 'lucide-react';
+import { useQuery } from '@tanstack/react-query';
+import { Play } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 
 import {
-  ConfirmDialog,
   DataTableFrame,
   EmptyStateWithBorder,
   ErrorInline,
@@ -24,11 +22,10 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table';
+import { NodeTagService, nodeTagQueryKey } from '@/lib/services/openflare';
 import {
   ComputeService,
   computeDeploymentsKey,
-  computeProjectKey,
-  computeQueryKey,
   type ComputeDeployment,
   type ComputeProject,
 } from '@/lib/services/openflare/compute';
@@ -36,61 +33,47 @@ import { formatDateTime, getErrorMessage } from '@/lib/utils';
 import { formatBytes } from '@/lib/utils/metrics';
 
 import { useComputePages } from '../../components/compute-data';
-import { ComputeRegionSelect } from '../../components/compute-region-select';
-import { DeploymentDialog } from '../../components/deployment-dialog';
 
-export function DeploymentsTab({ project }: { project: ComputeProject }) {
+export function DeploymentsTab({
+  project,
+  onDeploy,
+}: {
+  project: ComputeProject;
+  onDeploy: (version: ComputeDeployment) => void;
+}) {
   const t = useTranslations('compute');
   const common = useTranslations('common');
-  const client = useQueryClient();
-  const [importOpen, setImportOpen] = useState(false);
-  const [publish, setPublish] = useState<ComputeDeployment>();
-  const [region, setRegion] = useState(0);
+  const targets = project.targets ?? [];
+  const tagsQuery = useQuery({
+    queryKey: nodeTagQueryKey,
+    queryFn: () => NodeTagService.list(),
+    enabled: targets.some((target) => target.region_id !== 0),
+  });
+  const regionName = (regionId: number) =>
+    regionId === 0
+      ? t('mainRegion')
+      : (tagsQuery.data?.find((tag) => tag.id === regionId)?.name ??
+        `#${regionId}`);
   const query = useComputePages(
     computeDeploymentsKey(project.id),
     (before) => ComputeService.listDeployments(project.id, before),
-    project.targets?.length ? 3000 : 10000,
+    targets.length ? 3000 : 10000,
   );
-  const deploy = useMutation({
-    mutationFn: (id: number) => ComputeService.deploy(project, id, region),
-    onSuccess: (updated) => {
-      client.setQueryData(computeProjectKey(project.id), updated);
-      void client.invalidateQueries({ queryKey: computeQueryKey });
-      setPublish(undefined);
-    },
-    onError: () => {
-      void client.invalidateQueries({
-        queryKey: computeProjectKey(project.id),
-      });
-    },
-  });
   const deployments = query.data?.pages.flat() ?? [];
   const now = Math.max(query.dataUpdatedAt, 0);
 
   return (
-    <div className='flex flex-col gap-4'>
-      <div className='flex flex-wrap items-center justify-between gap-2'>
-        <h2 className='text-sm font-semibold'>{t('deployments')}</h2>
-        <Button
-          size='sm'
-          onClick={() => {
-            deploy.reset();
-            setImportOpen(true);
-          }}
-        >
-          <Plus data-icon='inline-start' />
-          {t('import')}
-        </Button>
-      </div>
+    <section
+      aria-labelledby='deployment-history'
+      className='flex flex-col gap-2'
+    >
+      <h2 id='deployment-history' className='text-sm font-semibold'>
+        {t('deploymentHistory')}
+      </h2>
       {query.isError && (
         <ErrorInline
           message={getErrorMessage(query.error, common('loadFailed'))}
           onRetry={() => void query.refetch()}
-        />
-      )}
-      {!publish && deploy.isError && (
-        <ErrorInline
-          message={getErrorMessage(deploy.error, t('actionFailed'))}
         />
       )}
       {query.isLoading ? (
@@ -130,9 +113,10 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                       replica.ready_until &&
                       Date.parse(replica.ready_until) > now,
                   ).length ?? 0;
-                const deployed = project.targets?.some(
+                const versionTargets = targets.filter(
                   (target) => target.deployment_id === version.id,
                 );
+                const deployed = versionTargets.length > 0;
                 const state = version.package_retired
                   ? 'packageRetired'
                   : serving > 0
@@ -141,7 +125,10 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                       ? 'rollingDeployment'
                       : 'stored';
                 return (
-                  <TableRow key={version.id}>
+                  <TableRow
+                    key={version.id}
+                    className={deployed ? 'bg-muted/35' : undefined}
+                  >
                     <TableCell>
                       <div className='font-mono'>#{version.id}</div>
                       <div
@@ -162,17 +149,26 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                       </div>
                     </TableCell>
                     <TableCell>
-                      <StatusBadge
-                        tone={
-                          serving > 0
-                            ? 'success'
-                            : deployed
-                              ? 'info'
-                              : 'neutral'
-                        }
-                      >
-                        {t(state)}
-                      </StatusBadge>
+                      <div className='flex flex-col items-start gap-1'>
+                        <StatusBadge
+                          tone={
+                            serving > 0
+                              ? 'success'
+                              : deployed
+                                ? 'info'
+                                : 'neutral'
+                          }
+                        >
+                          {t(state)}
+                        </StatusBadge>
+                        {versionTargets.length > 0 && (
+                          <span className='text-xs text-muted-foreground wrap-anywhere'>
+                            {versionTargets
+                              .map((target) => regionName(target.region_id))
+                              .join(' · ')}
+                          </span>
+                        )}
+                      </div>
                     </TableCell>
                     <TableCell className='tabular-nums'>{serving}</TableCell>
                     <TableCell>{formatDateTime(version.created_at)}</TableCell>
@@ -181,15 +177,8 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
                         <ListActionButton
                           icon={Play}
                           label={t('deployPackage')}
-                          disabled={deploy.isPending || version.package_retired}
-                          loading={
-                            deploy.isPending && deploy.variables === version.id
-                          }
-                          onClick={() => {
-                            deploy.reset();
-                            setRegion(0);
-                            setPublish(version);
-                          }}
+                          disabled={version.package_retired}
+                          onClick={() => onDeploy(version)}
                         />
                       </ListActions>
                     </TableCell>
@@ -204,38 +193,6 @@ export function DeploymentsTab({ project }: { project: ComputeProject }) {
           <EmptyStateWithBorder description={t('emptyDeployments')} />
         )
       )}
-      {importOpen && (
-        <DeploymentDialog
-          project={project}
-          onClose={() => setImportOpen(false)}
-        />
-      )}
-      {publish && (
-        <ConfirmDialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !deploy.isPending) setPublish(undefined);
-          }}
-          title={t('deployPackage')}
-          description={t('deployPackageDescription', { version: publish.id })}
-          tone='default'
-          confirmLabel={t('deployPackage')}
-          loading={deploy.isPending}
-          onConfirm={() => deploy.mutate(publish.id)}
-        >
-          <ComputeRegionSelect
-            id='compute-deploy-region'
-            region={region}
-            onChange={setRegion}
-            disabled={deploy.isPending}
-          />
-          {deploy.isError && (
-            <ErrorInline
-              message={getErrorMessage(deploy.error, t('actionFailed'))}
-            />
-          )}
-        </ConfirmDialog>
-      )}
-    </div>
+    </section>
   );
 }

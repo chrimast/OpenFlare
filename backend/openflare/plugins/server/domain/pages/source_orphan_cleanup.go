@@ -16,7 +16,6 @@ import (
 	"Wavelet/pkg/logger"
 
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 const pagesOrphanUploadIsolation = 2 * time.Hour
@@ -89,7 +88,7 @@ func ReconcilePagesOrphanUploads(
 			ctx,
 			candidate,
 			marker,
-			systemUser.ID,
+			systemUserID,
 			cutoff,
 		)
 		if err != nil {
@@ -166,20 +165,18 @@ func reconcilePagesOrphanUploadCandidate(
 }
 
 func lockPagesOrphanCleanupScope(
-	ctx context.Context,
-	tx *gorm.DB,
+	txCtx context.Context,
 	uploadID uint64,
 	marker pagesOrphanMarker,
 ) (pagesOrphanCleanupOutcome, bool, error) {
-	var project model.PagesProject
-	if _, err := lockOptionalPagesCleanupRecord(tx, &project, "id = ?", marker.ProjectID); err != nil {
+	if _, err := store.LockPagesProjectByIDTx(txCtx, marker.ProjectID); err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return pagesOrphanCleanupSkipped, false, err
 	}
 	if marker.SourceID == nil {
 		return pagesOrphanCleanupSkipped, true, nil
 	}
 
-	source, err := repository.LockPagesProjectSourceByIDTx(tx, *marker.SourceID)
+	source, err := store.LockPagesProjectSourceByIDTx(txCtx, *marker.SourceID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return pagesOrphanCleanupSkipped, true, nil
 	}
@@ -187,7 +184,7 @@ func lockPagesOrphanCleanupScope(
 		return pagesOrphanCleanupSkipped, false, err
 	}
 	if source.ProjectID != marker.ProjectID {
-		logger.WarnF(ctx,
+		logger.WarnF(txCtx,
 			"[PagesSource] orphan upload source ownership mismatch: upload_id=%d project_id=%d source_id=%d source_project_id=%d",
 			uploadID,
 			marker.ProjectID,
@@ -197,7 +194,7 @@ func lockPagesOrphanCleanupScope(
 		return pagesOrphanCleanupInvalidMarker, false, nil
 	}
 
-	runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, source.ID)
+	runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, source.ID)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return pagesOrphanCleanupSkipped, false, err
 	}
@@ -211,22 +208,21 @@ func lockPagesOrphanCleanupScope(
 }
 
 func reconcileLockedPagesOrphanUpload(
-	ctx context.Context,
-	tx *gorm.DB,
+	txCtx context.Context,
 	uploadID uint64,
 	marker pagesOrphanMarker,
 	systemUserID uint64,
 	cutoff time.Time,
 ) (pagesOrphanCleanupOutcome, bool, error) {
-	var lockedUpload model.Upload
-	found, err := lockOptionalPagesCleanupRecord(tx, &lockedUpload, "id = ?", uploadID)
-	if err != nil || !found {
+	uploads, err := upload.LockReservedUploads(txCtx, uploadID)
+	if err != nil || len(uploads) == 0 {
 		return pagesOrphanCleanupSkipped, false, err
 	}
 
+	lockedUpload := uploads[0]
 	lockedMarker, err := parsePagesOrphanMarker(lockedUpload.Metadata)
 	if err != nil {
-		logger.WarnF(ctx, "[PagesSource] orphan upload marker changed or invalid: upload_id=%d error=%v", uploadID, err)
+		logger.WarnF(txCtx, "[PagesSource] orphan upload marker changed or invalid: upload_id=%d error=%v", uploadID, err)
 		return pagesOrphanCleanupInvalidMarker, true, nil
 	}
 	if lockedUpload.Status != model.UploadStatusUsed ||
@@ -236,39 +232,19 @@ func reconcileLockedPagesOrphanUpload(
 		return pagesOrphanCleanupSkipped, true, nil
 	}
 	if lockedMarker.ProjectID != marker.ProjectID || !sameOptionalPagesSourceID(lockedMarker.SourceID, marker.SourceID) {
-		logger.WarnF(ctx, "[PagesSource] orphan upload marker changed during reconciliation: upload_id=%d", uploadID)
+		logger.WarnF(txCtx, "[PagesSource] orphan upload marker changed during reconciliation: upload_id=%d", uploadID)
 		return pagesOrphanCleanupInvalidMarker, true, nil
 	}
 
-	var references int64
-	if err := tx.Model(&model.PagesDeployment{}).
-		Where("upload_id = ? OR ofpd_upload_id = ?", lockedUpload.ID, lockedUpload.ID).
-		Count(&references).Error; err != nil {
+	referenced, err := store.HasUploadReference(txCtx, uploadID)
+	if err != nil {
 		return pagesOrphanCleanupSkipped, true, err
 	}
-	if references > 0 {
+	if referenced {
 		return pagesOrphanCleanupReferenced, true, nil
 	}
 
 	return pagesOrphanCleanupReconciled, true, nil
-}
-
-func lockOptionalPagesCleanupRecord(
-	tx *gorm.DB,
-	value any,
-	query string,
-	args ...any,
-) (bool, error) {
-	err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
-		Where(query, args...).
-		First(value).Error
-	if err == nil {
-		return true, nil
-	}
-	if errors.Is(err, gorm.ErrRecordNotFound) {
-		return false, nil
-	}
-	return false, err
 }
 
 func parsePagesOrphanMarker(metadata model.UploadMetadata) (pagesOrphanMarker, error) {

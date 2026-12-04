@@ -47,7 +47,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 		if previous.Engine != engineOpenResty || payload.Engine != enginePingora {
 			return nil, newAgentConflictError(errNodeEngineChanged)
 		}
-		release, releaseErr := repository.GetActivePingoraConfigVersion(ctx)
+		release, releaseErr := publication.ActiveSiteRelease(ctx, "pingora")
 		if releaseErr != nil && !isActiveConfigNotFound(releaseErr) {
 			return nil, releaseErr
 		}
@@ -66,8 +66,46 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	}, nil
 }
 
+func runtimeState(record *model.OpenFlareNode) cpnode.RuntimeState {
+	return cpnode.RuntimeState{
+		Status:                    record.Status,
+		OpenrestyStatus:           record.OpenrestyStatus,
+		Name:                      record.Name,
+		IP:                        record.IP,
+		ASN:                       record.ASN,
+		ASNOrg:                    record.ASNOrg,
+		GeoName:                   record.GeoName,
+		GeoSource:                 record.GeoSource,
+		Version:                   record.Version,
+		ExtVersion:                record.ExtVersion,
+		Engine:                    record.Engine,
+		ContractVersion:           record.ContractVersion,
+		CapabilitiesJSON:          record.CapabilitiesJSON,
+		HostFingerprint:           record.HostFingerprint,
+		ComputeInvokeSocket:       record.ComputeInvokeSocket,
+		OFCPeerPort:               record.OFCPeerPort,
+		TunnelIngressLivePort:     record.TunnelIngressLivePort,
+		OFCPeerCertificate:        record.OFCPeerCertificate,
+		OFCPeerLinksJSON:          record.OFCPeerLinksJSON,
+		OFCPeerLinksAt:            record.OFCPeerLinksAt,
+		OpenrestyMessage:          record.OpenrestyMessage,
+		OpenrestyConnections:      record.OpenrestyConnections,
+		CurrentVersion:            record.CurrentVersion,
+		LastError:                 record.LastError,
+		UpdateRequested:           record.UpdateRequested,
+		UpdateChannel:             record.UpdateChannel,
+		UpdateTag:                 record.UpdateTag,
+		RestartOpenrestyRequested: record.RestartOpenrestyRequested,
+		GeoLatitude:               record.GeoLatitude,
+		GeoLongitude:              record.GeoLongitude,
+		LastSeenAt:                record.LastSeenAt,
+		ComputeCapacityJSON:       record.ComputeCapacityJSON,
+		ComputeCapacityAt:         record.ComputeCapacityAt,
+	}
+}
+
 func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareNode) error {
-	replaced, err := repository.UpdateOpenFlareNodeRuntime(ctx, current, previous, collectHeartbeatChanges(previous, current))
+	replaced, err := cpnode.SaveRuntime(ctx, current.ID, current.AccessToken, runtimeState(previous), runtimeState(current))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return newAgentConflictError(errNodeEngineChanged)
 	}
@@ -210,7 +248,8 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	}
 	recordComputeMetrics(ctx, authNode, payload.ComputeMetrics, reportedAt)
 	if len(payload.ComputePathObservations) > 0 {
-		if obsErr := compute.PersistEdgeComputeObservations(ctx, authNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
+		obsNode := cpobs.EdgeObservationNode{ID: authNode.ID, OwnerUserID: authNode.OwnerUserID}
+		if obsErr := cpobs.PersistEdgeComputeObservations(ctx, obsNode, payload.ComputePathObservations, reportedAt); obsErr != nil {
 			logger.ErrorF(ctx, "persist compute path observations for edge %s: %v", authNode.NodeID, obsErr)
 		}
 	}
@@ -222,7 +261,7 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	ctx = withOFCPolicy(ctx, authNode)
 	refreshOFCTopology(ctx, authNode)
 	if authNode.HasCapability(protocol.ComputeExecutorCapability) {
-		if err := repository.ReconcileComputeTargets(ctx, authNode); err != nil {
+		if err := cpcompute.ReconcileNodeTargets(ctx, computeExecutorFromNode(authNode)); err != nil {
 			return nil, err
 		}
 	}
@@ -237,12 +276,27 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	return result, nil
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
-	build := compute.BuildComputeRouting
-	if rolling {
-		build = compute.BuildRollingComputeRouting
+func edgeRoutingContextFromNode(n *model.OpenFlareNode) cpnode.EdgeRoutingContext {
+	if n == nil {
+		return cpnode.EdgeRoutingContext{}
 	}
-	releases, routes, probes, err := build(ctx, authNode)
+	return cpnode.EdgeRoutingContext{
+		ID:                    n.ID,
+		NodeID:                n.NodeID,
+		OwnerUserID:           n.OwnerUserID,
+		HostFingerprint:       n.HostFingerprint,
+		OFCPeerPort:           n.OFCPeerPort,
+		HasComputeEdgeIngress: n.HasCapability(protocol.ComputeEdgeIngressCapability),
+		HasEdgeMeshCompute:    n.HasCapability(protocol.EdgeMeshComputeCapability),
+	}
+}
+
+func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
+	build := publication.BuildComputeRouting
+	if rolling {
+		build = publication.BuildRollingComputeRouting
+	}
+	releases, routes, probes, err := build(ctx, edgeRoutingContextFromNode(authNode))
 	if err != nil {
 		logger.ErrorF(ctx, "describe Compute routing for edge %s: %v", authNode.NodeID, err)
 		return
@@ -280,7 +334,7 @@ func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlare
 }
 
 // ReportApplyLog records an agent apply result.
-func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*model.OpenFlareApplyLog, error) {
+func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*publication.ApplyLog, error) {
 	now := time.Now()
 	payload = normalizeApplyLogPayload(payload)
 	if payload.NodeID == "" {
@@ -293,43 +347,7 @@ func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*mod
 		return nil, newAgentValidationError(errInvalidApplyResult)
 	}
 
-	latest, err := repository.GetLatestOpenFlareApplyLogByNodeID(ctx, payload.NodeID)
-	if err != nil {
-		return nil, err
-	}
-	if payload.Engine != enginePingora && sameEngineApplyLog(latest, payload.Engine) &&
-		model.IsRepeatSuccessApplyLog(latest, payload.Version, payload.Checksum, payload.Result) {
-		previous, err := repository.UpdateOpenFlareNodeFromApplyResult(ctx, payload.NodeID, payload.Result, payload.Version, payload.Message, now)
-		if err != nil {
-			return nil, err
-		}
-		listener.EmitNodeConnectionChanged(ctx, previous, previous.Status, nodeStatusOnline, now)
-		return latest, nil
-	}
-
-	log := &model.OpenFlareApplyLog{
-		NodeID:              payload.NodeID,
-		Version:             payload.Version,
-		Result:              payload.Result,
-		Message:             payload.Message,
-		Checksum:            payload.Checksum,
-		MainConfigChecksum:  payload.MainConfigChecksum,
-		RouteConfigChecksum: payload.RouteConfigChecksum,
-		SupportFileCount:    payload.SupportFileCount,
-		Engine:              payload.Engine,
-		ReleaseSequence:     payload.ReleaseSequence,
-		PayloadChecksum:     payload.PayloadChecksum,
-		CreatedAt:           now,
-	}
-
-	previous, err := repository.CreateOpenFlareApplyLogAndUpdateNode(ctx, log, payload.Result, payload.Version, payload.Message)
-	if err != nil {
-		return nil, err
-	}
-	if previous != nil {
-		listener.EmitNodeConnectionChanged(ctx, previous, previous.Status, nodeStatusOnline, now)
-	}
-	return log, nil
+	return publication.RecordApplyLog(ctx, payload, now)
 }
 
 // ValidateDiscoveryToken delegates to the node package discovery token helper

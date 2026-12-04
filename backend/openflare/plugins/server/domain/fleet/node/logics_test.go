@@ -272,8 +272,8 @@ func seedActiveConfigVersion(t *testing.T, ctx context.Context) {
 	t.Helper()
 	conn := repository.DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.AutoMigrate(&model.ConfigVersion{}))
-	require.NoError(t, conn.Create(&model.ConfigVersion{
+	require.NoError(t, conn.AutoMigrate(&fixtures.ConfigVersion{}))
+	require.NoError(t, conn.Create(&fixtures.ConfigVersion{
 		Version:        "20260618-001",
 		SnapshotJSON:   `{}`,
 		RenderedConfig: `server {}`,
@@ -303,7 +303,7 @@ func TestRequestForceSyncRequiresActiveConfig(t *testing.T) {
 	ctx := context.Background()
 	conn := repository.DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.AutoMigrate(&model.ConfigVersion{}))
+	require.NoError(t, conn.AutoMigrate(&fixtures.ConfigVersion{}))
 
 	created, err := CreateNode(ctx, Input{Name: "edge-sync-active"})
 	require.NoError(t, err)

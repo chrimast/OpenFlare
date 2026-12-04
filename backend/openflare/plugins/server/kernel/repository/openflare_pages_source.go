@@ -1,11 +1,13 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package store
 
 import (
 	"context"
 	"time"
+
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -21,7 +23,7 @@ func WithPagesTx(ctx context.Context, fn func(tx *gorm.DB) error) error {
 }
 
 // GetPagesProjectSourceByID loads a project source by primary key.
-func GetPagesProjectSourceByID(ctx context.Context, id uint) (*model.PagesProjectSource, error) {
+func GetPagesProjectSourceByID(ctx context.Context, id uint) (*PagesProjectSource, error) {
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return nil, err
@@ -34,7 +36,7 @@ func GetPagesProjectSourceByID(ctx context.Context, id uint) (*model.PagesProjec
 }
 
 // GetPagesProjectSourceByProjectID loads the unique source for a project.
-func GetPagesProjectSourceByProjectID(ctx context.Context, projectID uint) (*model.PagesProjectSource, error) {
+func GetPagesProjectSourceByProjectID(ctx context.Context, projectID uint) (*PagesProjectSource, error) {
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return nil, err
@@ -51,7 +53,7 @@ func GetPagesProjectSourceByIDAndConfigVersion(
 	ctx context.Context,
 	id uint,
 	configVersion int,
-) (*model.PagesProjectSource, error) {
+) (*PagesProjectSource, error) {
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return nil, err
@@ -67,7 +69,7 @@ func GetPagesProjectSourceByIDAndConfigVersion(
 func GetPagesProjectSourceRuntimeBySourceID(
 	ctx context.Context,
 	sourceID uint,
-) (*model.PagesProjectSourceRuntime, error) {
+) (*PagesProjectSourceRuntime, error) {
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return nil, err
@@ -83,7 +85,7 @@ func GetPagesProjectSourceRuntimeBySourceID(
 func GetPagesProjectSourceAndRuntimeByProjectID(
 	ctx context.Context,
 	projectID uint,
-) (*model.PagesProjectSource, *model.PagesProjectSourceRuntime, error) {
+) (*PagesProjectSource, *PagesProjectSourceRuntime, error) {
 	source, err := GetPagesProjectSourceByProjectID(ctx, projectID)
 	if err != nil {
 		return nil, nil, err
@@ -96,68 +98,68 @@ func GetPagesProjectSourceAndRuntimeByProjectID(
 }
 
 // CreatePagesProjectSourceTx creates a source row inside an existing transaction.
-func CreatePagesProjectSourceTx(tx *gorm.DB, source *model.PagesProjectSource) error {
-	return tx.Create(source).Error
+func CreatePagesProjectSourceTx(txCtx context.Context, source *PagesProjectSource) error {
+	return db.DB(txCtx).Create(source).Error
 }
 
 // CreatePagesProjectSourceRuntimeTx creates a runtime row inside an existing transaction.
-func CreatePagesProjectSourceRuntimeTx(tx *gorm.DB, runtime *model.PagesProjectSourceRuntime) error {
-	return tx.Create(runtime).Error
+func CreatePagesProjectSourceRuntimeTx(txCtx context.Context, runtime *PagesProjectSourceRuntime) error {
+	return db.DB(txCtx).Create(runtime).Error
 }
 
 // UpdatePagesProjectSourceTx applies partial updates to a source inside a transaction.
-func UpdatePagesProjectSourceTx(tx *gorm.DB, source *model.PagesProjectSource, updates map[string]any) error {
+func UpdatePagesProjectSourceTx(txCtx context.Context, source *PagesProjectSource, updates map[string]any) error {
 	if len(updates) == 0 {
 		return nil
 	}
-	return tx.Model(source).Updates(updates).Error
+	return db.DB(txCtx).Model(source).Updates(updates).Error
 }
 
 // UpdatePagesProjectSourceRuntimeTx applies partial updates to a runtime inside a transaction.
 func UpdatePagesProjectSourceRuntimeTx(
-	tx *gorm.DB,
-	runtime *model.PagesProjectSourceRuntime,
+	txCtx context.Context,
+	runtime *PagesProjectSourceRuntime,
 	updates map[string]any,
 ) error {
 	if len(updates) == 0 {
 		return nil
 	}
-	return tx.Model(runtime).Updates(updates).Error
+	return db.DB(txCtx).Model(runtime).Updates(updates).Error
 }
 
 // UpdatePagesProjectSourceRuntimeFieldTx updates a single column on a runtime row.
 func UpdatePagesProjectSourceRuntimeFieldTx(
-	tx *gorm.DB,
-	runtime *model.PagesProjectSourceRuntime,
+	txCtx context.Context,
+	runtime *PagesProjectSourceRuntime,
 	column string,
 	value any,
 ) error {
-	return tx.Model(runtime).Update(column, value).Error
+	return db.DB(txCtx).Model(runtime).Update(column, value).Error
 }
 
 // DeletePagesProjectSourceRuntimeBySourceIDTx deletes runtime rows for a source.
-func DeletePagesProjectSourceRuntimeBySourceIDTx(tx *gorm.DB, sourceID uint) error {
-	return tx.Where("source_id = ?", sourceID).Delete(&model.PagesProjectSourceRuntime{}).Error
+func DeletePagesProjectSourceRuntimeBySourceIDTx(txCtx context.Context, sourceID uint) error {
+	return db.DB(txCtx).Where("source_id = ?", sourceID).Delete(&PagesProjectSourceRuntime{}).Error
 }
 
 // DeletePagesProjectSourceTx deletes a source row inside a transaction.
-func DeletePagesProjectSourceTx(tx *gorm.DB, source *model.PagesProjectSource) error {
-	return tx.Delete(source).Error
+func DeletePagesProjectSourceTx(txCtx context.Context, source *PagesProjectSource) error {
+	return db.DB(txCtx).Delete(source).Error
 }
 
 // LockPagesProjectByIDTx locks a project row for update.
-func LockPagesProjectByIDTx(tx *gorm.DB, id uint) (*model.PagesProject, error) {
-	var project model.PagesProject
-	if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).First(&project, id).Error; err != nil {
+func LockPagesProjectByIDTx(txCtx context.Context, id uint) (*PagesProject, error) {
+	var project PagesProject
+	if err := db.DB(txCtx).Clauses(clause.Locking{Strength: pagesRowLockStrength}).First(&project, id).Error; err != nil {
 		return nil, err
 	}
 	return &project, nil
 }
 
 // LockPagesProjectSourceByProjectIDTx locks the source for a project.
-func LockPagesProjectSourceByProjectIDTx(tx *gorm.DB, projectID uint) (*model.PagesProjectSource, error) {
-	var source model.PagesProjectSource
-	if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
+func LockPagesProjectSourceByProjectIDTx(txCtx context.Context, projectID uint) (*PagesProjectSource, error) {
+	var source PagesProjectSource
+	if err := db.DB(txCtx).Clauses(clause.Locking{Strength: pagesRowLockStrength}).
 		Where("project_id = ?", projectID).
 		First(&source).Error; err != nil {
 		return nil, err
@@ -166,9 +168,9 @@ func LockPagesProjectSourceByProjectIDTx(tx *gorm.DB, projectID uint) (*model.Pa
 }
 
 // LockPagesProjectSourceByIDTx locks a source by id.
-func LockPagesProjectSourceByIDTx(tx *gorm.DB, sourceID uint) (*model.PagesProjectSource, error) {
-	var source model.PagesProjectSource
-	if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
+func LockPagesProjectSourceByIDTx(txCtx context.Context, sourceID uint) (*PagesProjectSource, error) {
+	var source PagesProjectSource
+	if err := db.DB(txCtx).Clauses(clause.Locking{Strength: pagesRowLockStrength}).
 		Where("id = ?", sourceID).
 		First(&source).Error; err != nil {
 		return nil, err
@@ -178,12 +180,12 @@ func LockPagesProjectSourceByIDTx(tx *gorm.DB, sourceID uint) (*model.PagesProje
 
 // LockPagesProjectSourceByIDAndProjectIDTx locks a source matching both identifiers.
 func LockPagesProjectSourceByIDAndProjectIDTx(
-	tx *gorm.DB,
+	txCtx context.Context,
 	sourceID uint,
 	projectID uint,
-) (*model.PagesProjectSource, error) {
-	var source model.PagesProjectSource
-	if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
+) (*PagesProjectSource, error) {
+	var source PagesProjectSource
+	if err := db.DB(txCtx).Clauses(clause.Locking{Strength: pagesRowLockStrength}).
 		Where("id = ? AND project_id = ?", sourceID, projectID).
 		First(&source).Error; err != nil {
 		return nil, err
@@ -193,25 +195,16 @@ func LockPagesProjectSourceByIDAndProjectIDTx(
 
 // LockPagesProjectSourceRuntimeBySourceIDTx locks runtime for a source.
 func LockPagesProjectSourceRuntimeBySourceIDTx(
-	tx *gorm.DB,
+	txCtx context.Context,
 	sourceID uint,
-) (*model.PagesProjectSourceRuntime, error) {
-	var runtime model.PagesProjectSourceRuntime
-	if err := tx.Clauses(clause.Locking{Strength: pagesRowLockStrength}).
+) (*PagesProjectSourceRuntime, error) {
+	var runtime PagesProjectSourceRuntime
+	if err := db.DB(txCtx).Clauses(clause.Locking{Strength: pagesRowLockStrength}).
 		Where("source_id = ?", sourceID).
 		First(&runtime).Error; err != nil {
 		return nil, err
 	}
 	return &runtime, nil
-}
-
-// GetPagesProjectSourceByIDTx loads a source by id without locking.
-func GetPagesProjectSourceByIDTx(tx *gorm.DB, sourceID uint) (*model.PagesProjectSource, error) {
-	var source model.PagesProjectSource
-	if err := tx.Where("id = ?", sourceID).First(&source).Error; err != nil {
-		return nil, err
-	}
-	return &source, nil
 }
 
 // TryAcquirePagesSourceRuntimeLease conditionally claims an idle/expired lease when config matches.
@@ -244,7 +237,7 @@ func RenewPagesSourceRuntimeLease(
 ) (int64, error) {
 	result := DB(ctx).Model(&model.PagesProjectSourceRuntime{}).
 		Where("source_id = ? AND lease_token = ? AND lease_expires_at > ?", sourceID, token, now).
-		Updates(map[string]any{colLeaseExpiresAt: expiresAt})
+		Update("lease_expires_at", expiresAt)
 	return result.RowsAffected, result.Error
 }
 
@@ -349,7 +342,7 @@ func ListExpiredPagesSourceLeaseCandidates(
 	ctx context.Context,
 	now time.Time,
 	syncStatuses []string,
-) ([]model.PagesExpiredSourceLeaseCandidate, error) {
+) ([]PagesExpiredSourceLeaseCandidate, error) {
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return nil, err
@@ -390,8 +383,8 @@ func ListDueGitHubPagesSourceChecks(
 	sourceType string,
 	releaseSelector string,
 	limit int,
-) ([]model.PagesDueGitHubSourceCandidate, error) {
-	var candidates []model.PagesDueGitHubSourceCandidate
+) ([]PagesDueGitHubSourceCandidate, error) {
+	var candidates []PagesDueGitHubSourceCandidate
 	err := dueGitHubPagesSourceQuery(ctx, now, sourceType, releaseSelector).
 		Select("source.id AS source_id, source.config_version").
 		Order("runtime.next_check_at ASC").
@@ -424,7 +417,7 @@ func GetPagesDeploymentBySourceRevision(
 	projectID uint,
 	sourceIdentity string,
 	revision string,
-) (*model.PagesDeployment, error) {
+) (*PagesDeployment, error) {
 	conn, err := pagesDB(ctx)
 	if err != nil {
 		return nil, err

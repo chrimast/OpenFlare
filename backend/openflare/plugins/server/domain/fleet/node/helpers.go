@@ -296,6 +296,7 @@ func buildNodeView(node *model.OpenFlareNode) *View {
 		UpdateRequested:           node.UpdateRequested,
 		NodeType:                  node.NodeType,
 		ComputeInvokeSocket:       node.ComputeInvokeSocket,
+		ComputeTargetExecutor:     cpnode.IsComputeTargetExecutor(node.Engine, node.NodeType, node.IsQuarantined(), node.HasCapability(protocol.ComputeExecutorCapability)),
 		HostFingerprint:           node.HostFingerprint,
 		QuarantinedAt:             node.QuarantinedAt,
 		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),

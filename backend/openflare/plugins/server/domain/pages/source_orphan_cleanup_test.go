@@ -243,7 +243,7 @@ func TestPagesOrphanCleanupAndDeploymentCommitInterleavings(t *testing.T) {
 			ProjectID:        project.ID,
 			DeploymentNumber: 1,
 			Checksum:         "deployment-first",
-			Status:           model.PagesDeploymentStatusUploaded,
+			Status:           store.PagesDeploymentStatusUploaded,
 			UploadID:         candidate.ID,
 		}).Error; err != nil {
 			t.Fatalf("create deployment reference error = %v, want nil", err)
@@ -300,7 +300,7 @@ func cleanupOutcomeTotal(summary PagesOrphanCleanupSummary) int {
 	return summary.Reconciled + summary.Referenced + summary.LeaseBusy + summary.InvalidMarker + summary.Skipped + summary.Failed
 }
 
-func createPagesOrphanProject(t *testing.T, ctx context.Context, slug string) *model.PagesProject {
+func createPagesOrphanProject(t *testing.T, ctx context.Context, slug string) *store.PagesProject {
 	t.Helper()
 	project := &model.PagesProject{Name: slug, Slug: slug, Enabled: true}
 	if err := repository.DB(ctx).Create(project).Error; err != nil {
@@ -309,9 +309,9 @@ func createPagesOrphanProject(t *testing.T, ctx context.Context, slug string) *m
 	return project
 }
 
-func createPagesOrphanSource(t *testing.T, ctx context.Context, projectID uint) *model.PagesProjectSource {
+func createPagesOrphanSource(t *testing.T, ctx context.Context, projectID uint) *store.PagesProjectSource {
 	t.Helper()
-	source := &model.PagesProjectSource{
+	source := &store.PagesProjectSource{
 		ProjectID:      projectID,
 		SourceType:     PagesSourceTypeRemoteURL,
 		ConfigVersion:  1,

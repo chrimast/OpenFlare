@@ -43,7 +43,7 @@ func commitSourceDeployment(
 	ingestResult ofupload.IngestResult,
 	hasIngest bool,
 	nextCheckNotBefore *time.Time,
-) (*model.PagesDeployment, bool, bool, error) {
+) (*store.PagesDeployment, bool, bool, error) {
 	return commitSourceDeploymentWithTrigger(
 		ctx, snapshot, revision, packageChecksum, detail, detailJSON, actor,
 		pagesSourceTriggerManualSync, manifest, ingestResult, hasIngest, nextCheckNotBefore,

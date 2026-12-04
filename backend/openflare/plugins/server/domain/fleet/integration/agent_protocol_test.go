@@ -37,10 +37,10 @@ func setupProtocolTestEnv(t *testing.T) (*gin.Engine, func()) {
 		&model.OpenFlareNode{},
 		&model.OpenFlarePerformancePolicy{},
 		&model.SystemConfig{},
-		&model.OpenFlareApplyLog{},
+		&fixtures.OpenFlareApplyLog{},
 		&model.OpenFlareNodeSystemProfile{},
 		&model.OpenFlareHealthEvent{},
-		&model.ConfigVersion{},
+		&fixtures.ConfigVersion{},
 		&model.Tunnel{},
 		&model.TunnelConnector{},
 		&model.TunnelAttachment{},
@@ -148,7 +148,7 @@ func TestAgentFlaredProtocol(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		require.NoError(t, db.DB(ctx).Create(&model.ConfigVersion{
+		require.NoError(t, db.DB(ctx).Create(&fixtures.ConfigVersion{
 			Version: "20260618-001", Engine: "pingora", ReleaseSequence: 1, IsActive: true,
 			PayloadChecksum: "digest-fixture",
 		}).Error)
@@ -166,7 +166,7 @@ func TestAgentFlaredProtocol(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rec.Code)
 
 		resp := requireAPIOK(t, rec)
-		var applyLog model.OpenFlareApplyLog
+		var applyLog fixtures.OpenFlareApplyLog
 		unmarshalAPIData(t, resp.Data, &applyLog)
 		assert.Equal(t, edge.NodeID, applyLog.NodeID)
 		assert.Equal(t, "success", applyLog.Result)

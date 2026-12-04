@@ -18,7 +18,14 @@ import {
 } from '@/lib/services/openflare/compute';
 import { getErrorMessage } from '@/lib/utils';
 
-import { useComputePages } from '../../components/compute-data';
+import {
+  computeExecutorsKey,
+  useComputePages,
+} from '../../components/compute-data';
+import {
+  normalizeComputeMetricBuckets,
+  summarizeComputeMetricBuckets,
+} from '../components/compute-detail-utils';
 
 export function ExecutionMetrics({
   projectId,
@@ -43,7 +50,7 @@ export function ExecutionMetrics({
     ),
   );
   const nodes = useQuery({
-    queryKey: ['openflare', 'compute-executors'],
+    queryKey: computeExecutorsKey,
     queryFn: () => NodeService.listNodes(),
   });
   const execution = useQuery({
@@ -57,42 +64,8 @@ export function ExecutionMetrics({
     ],
     queryFn: () => ComputeService.getMetrics(projectId, hours, version, node),
   });
-  const reported = execution.data;
-  const interval = hours === 1 ? 300 : 3600;
-  const rows = reported?.length
-    ? Array.from(
-        {
-          length:
-            Math.round(
-              (reported.at(-1)!.bucket_epoch - reported[0].bucket_epoch) /
-                interval,
-            ) + 1,
-        },
-        (_, index) => {
-          const epoch = reported[0].bucket_epoch + interval * index;
-          return (
-            reported.find((row) => row.bucket_epoch === epoch) ?? {
-              bucket_epoch: epoch,
-              executions: 0,
-              failures: 0,
-              cancelled: 0,
-              cpu_micros: 0,
-              elapsed_micros: 0,
-            }
-          );
-        },
-      )
-    : [];
-  const total = rows.reduce(
-    (totals, row) => ({
-      calls: totals.calls + row.executions,
-      errors: totals.errors + row.failures,
-      cancelled: totals.cancelled + row.cancelled,
-      cpu: totals.cpu + row.cpu_micros,
-      elapsed: totals.elapsed + row.elapsed_micros,
-    }),
-    { calls: 0, errors: 0, cancelled: 0, cpu: 0, elapsed: 0 },
-  );
+  const rows = normalizeComputeMetricBuckets(execution.data, hours);
+  const total = summarizeComputeMetricBuckets(rows);
   const count = new Intl.NumberFormat(locale);
   const milliseconds = new Intl.NumberFormat(locale, {
     style: 'unit',
@@ -109,14 +82,8 @@ export function ExecutionMetrics({
     [t('executionCount'), count.format(total.calls)],
     [t('executionErrors'), count.format(total.errors)],
     [t('executionCancelled'), count.format(total.cancelled)],
-    [
-      t('meanCPU'),
-      milliseconds.format(total.cpu / (1000 * (total.calls || 1))),
-    ],
-    [
-      t('meanElapsed'),
-      milliseconds.format(total.elapsed / (1000 * (total.calls || 1))),
-    ],
+    [t('meanCPU'), milliseconds.format(total.meanCpuMs)],
+    [t('meanElapsed'), milliseconds.format(total.meanElapsedMs)],
   ];
   const selector = 'h-9 min-w-0 rounded-md border bg-background px-2';
 

@@ -89,7 +89,7 @@ func acquireSourceLease(
 	now := time.Now()
 	expiresAt := now.Add(leaseDuration)
 
-	rows, err := repository.TryAcquirePagesSourceRuntimeLease(ctx, sourceID, expectedConfigVersion, now, map[string]any{
+	rows, err := store.TryAcquirePagesSourceRuntimeLease(ctx, sourceID, expectedConfigVersion, now, map[string]any{
 		sourceRuntimeColumnLeaseToken:     token,
 		sourceRuntimeColumnLeaseExpiresAt: expiresAt,
 		sourceRuntimeColumnSyncStatus:     status,
@@ -121,29 +121,29 @@ func loadSourceExecutionSnapshot(
 	token string,
 ) (*sourceExecutionSnapshot, error) {
 	var snapshot sourceExecutionSnapshot
-	err := repository.WithPagesTx(ctx, func(tx *gorm.DB) error {
-		source, err := repository.GetPagesProjectSourceByIDTx(tx, sourceID)
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		source, err := store.GetPagesProjectSourceByID(txCtx, sourceID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errSourceLeaseSnapshotStale
 			}
 			return err
 		}
-		project, err := repository.LockPagesProjectByIDTx(tx, source.ProjectID)
+		project, err := store.LockPagesProjectByIDTx(txCtx, source.ProjectID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errSourceLeaseSnapshotStale
 			}
 			return err
 		}
-		source, err = repository.LockPagesProjectSourceByIDTx(tx, sourceID)
+		source, err = store.LockPagesProjectSourceByIDTx(txCtx, sourceID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errSourceLeaseSnapshotStale
 			}
 			return err
 		}
-		runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, source.ID)
+		runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, source.ID)
 		if err != nil {
 			if errors.Is(err, gorm.ErrRecordNotFound) {
 				return errSourceLeaseSnapshotStale
@@ -195,7 +195,7 @@ func inspectSourceLeaseMiss(
 	expectedConfigVersion int,
 	now time.Time,
 ) (sourceLeaseOutcome, error) {
-	source, err := repository.GetPagesProjectSourceByID(ctx, sourceID)
+	source, err := store.GetPagesProjectSourceByID(ctx, sourceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return sourceLeaseStale, nil
@@ -205,7 +205,7 @@ func inspectSourceLeaseMiss(
 	if source.ConfigVersion != expectedConfigVersion {
 		return sourceLeaseStale, nil
 	}
-	runtime, err := repository.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
+	runtime, err := store.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return sourceLeaseStale, nil
@@ -243,7 +243,7 @@ func renewSourceLease(ctx context.Context, snapshot *sourceExecutionSnapshot, du
 	}
 	now := time.Now()
 	expiresAt := now.Add(duration)
-	rows, err := repository.RenewPagesSourceRuntimeLease(ctx, snapshot.SourceID, snapshot.LeaseToken, now, expiresAt)
+	rows, err := store.RenewPagesSourceRuntimeLease(ctx, snapshot.SourceID, snapshot.LeaseToken, now, expiresAt)
 	if err != nil {
 		return false, err
 	}
@@ -260,7 +260,7 @@ func failSourceLease(ctx context.Context, snapshot *sourceExecutionSnapshot, mes
 	}
 	message = safeSourceRuntimeError(message)
 	now := time.Now()
-	_, err := repository.UpdatePagesSourceRuntimeByActiveLease(
+	_, err := store.UpdatePagesSourceRuntimeByActiveLease(
 		ctx,
 		snapshot.SourceID,
 		snapshot.LeaseToken,
@@ -287,7 +287,7 @@ func safeSourceRuntimeError(message string) string {
 }
 
 func sourceLeaseIsBusy(ctx context.Context, sourceID uint) (bool, error) {
-	runtime, err := repository.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
+	runtime, err := store.GetPagesProjectSourceRuntimeBySourceID(ctx, sourceID)
 	if err != nil {
 		return false, err
 	}
@@ -317,7 +317,7 @@ func recoverExpiredSourceLease(
 		sourceRuntimeColumnLeaseExpiresAt: nil,
 		sourceRuntimeColumnNextCheckAt:    nextCheckAt,
 	}
-	rows, err := repository.RecoverExpiredPagesSourceRuntimeLease(
+	rows, err := store.RecoverExpiredPagesSourceRuntimeLease(
 		ctx, sourceID, token, expiresAt, status, now, updates,
 	)
 	if err != nil {
@@ -328,22 +328,22 @@ func recoverExpiredSourceLease(
 
 // fenceAndNormalizeRuntime invalidates in-flight work while preserving safe
 // seen/applied cursors. The caller must already hold the source row lock.
-func fenceAndNormalizeRuntime(tx *gorm.DB, sourceID uint) error {
-	runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, sourceID)
+func fenceAndNormalizeRuntime(txCtx context.Context, sourceID uint) error {
+	runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, sourceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
 		}
 		return err
 	}
-	return repository.UpdatePagesProjectSourceRuntimeTx(tx, runtime, map[string]any{
+	return store.UpdatePagesProjectSourceRuntimeTx(txCtx, runtime, map[string]any{
 		sourceRuntimeColumnLeaseToken:     "",
 		sourceRuntimeColumnLeaseExpiresAt: nil,
 		sourceRuntimeColumnSyncStatus:     normalizedSourceRuntimeStatus(runtime),
 	})
 }
 
-func sourceHasSameReleaseReplacement(runtime *model.PagesProjectSourceRuntime) bool {
+func sourceHasSameReleaseReplacement(runtime *store.PagesProjectSourceRuntime) bool {
 	if runtime == nil || runtime.LastSeenRevision == "" || runtime.LastSeenRevision == runtime.LastAppliedRevision {
 		return false
 	}

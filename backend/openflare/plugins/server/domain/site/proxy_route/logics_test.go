@@ -27,7 +27,6 @@ func setupProxyRouteTestDB(t *testing.T) func() {
 		&model.Zone{},
 		&model.ZoneDomain{},
 		&model.TLSCertificate{},
-		&model.PagesProject{},
 	))
 	repository.SetDBForTest(sqliteDB)
 	return func() { repository.SetDBForTest(nil) }
@@ -91,9 +90,8 @@ func TestCreateProxyRouteHTTPSRequiresCoveringCertificate(t *testing.T) {
 }
 
 func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
-	cleanup := setupProxyRouteTestDB(t)
-	defer cleanup()
-	ctx := context.Background()
+	conn := testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
 	domain := createZoneDomain(t, ctx, "pages.example.com", nil)
 	activeDeploymentID := uint(99)
 	project := &model.PagesProject{
@@ -108,12 +106,12 @@ func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
 		SiteName:       "pages",
 		ZoneDomainIDs:  []uint{domain.ID},
 		UpstreamType:   edgeconfig.UpstreamTypePages,
-		PagesProjectID: &project.ID,
+		PagesProjectID: &projectID,
 		Enabled:        true,
 	})
 	require.NoError(t, err)
 	require.NotNil(t, view.PagesProjectID)
-	assert.Equal(t, project.ID, *view.PagesProjectID)
+	assert.Equal(t, projectID, *view.PagesProjectID)
 
 	require.NoError(t, repository.DB(ctx).Delete(&model.PagesProject{}, project.ID).Error)
 	route := &model.ProxyRoute{UpstreamType: proxyRouteUpstreamTypePages, PagesProjectID: &project.ID}
@@ -124,14 +122,13 @@ func TestPagesRouteLocksAndRevalidatesTargetProject(t *testing.T) {
 }
 
 func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
-	cleanup := setupProxyRouteTestDB(t)
-	defer cleanup()
-	ctx := context.Background()
+	testdb.OpenMigratedSQLite(t)
+	ctx := t.Context()
 	missingProjectID := uint(404)
 	route := &model.ProxyRoute{UpstreamType: "direct"}
 
-	err := repository.WithProxyRouteTx(ctx, func(tx *gorm.DB) error {
-		return lockPagesProjectsForRouteMutation(tx, missingProjectID, route)
+	err := db.WithinTx(ctx, func(txCtx context.Context) error {
+		return lockPagesProjectsForRouteMutation(txCtx, missingProjectID, route)
 	})
 	require.NoError(t, err)
 }
@@ -139,13 +136,13 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 func TestComputeRouteBindsProjectWithoutOrigin(t *testing.T) {
 	t.Cleanup(setupProxyRouteTestDB(t))
 	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}))
-	project := &model.ComputeProject{Name: "compute"}
-	require.NoError(t, repository.CreateComputeProject(ctx, project))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}))
+	project, err := cpcompute.CreateProject(ctx, 1, "compute")
+	require.NoError(t, err)
 	domain := createZoneDomain(t, ctx, "function.example.com", nil)
 	input := Input{SiteName: "function", ZoneDomainIDs: []uint{domain.ID}, Enabled: true,
 		UpstreamType: edgeconfig.UpstreamTypeCompute, OriginURL: "http://origin.example.com"}
-	_, err := CreateProxyRoute(ctx, input)
+	_, err = CreateProxyRoute(ctx, input)
 	require.EqualError(t, err, errProxyRouteComputeProjectRequired)
 	input.ComputeProjectID = &project.ID
 	view, err := CreateProxyRoute(ctx, input)

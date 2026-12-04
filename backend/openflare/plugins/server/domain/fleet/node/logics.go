@@ -126,6 +126,7 @@ type View struct {
 	IsQuarantined             bool                   `json:"is_quarantined"`
 	Monitoring                *MonitoringView        `json:"monitoring,omitempty"`
 	ComputeCapacity           *model.ComputeCapacity `json:"compute_capacity,omitempty"`
+	ComputeTargetExecutor     bool                   `json:"compute_target_executor,omitempty"`
 	ComputeCapacityAt         *time.Time             `json:"compute_capacity_at,omitempty"`
 	ComputeInvokeSocket       string                 `json:"compute_invoke_socket,omitempty"`
 	HostFingerprint           string                 `json:"host_fingerprint,omitempty"`
@@ -158,7 +159,7 @@ func buildNodeViews(ctx context.Context, nodes []model.OpenFlareNode, now time.T
 	for _, node := range nodes {
 		nodeIDs = append(nodeIDs, node.NodeID)
 	}
-	latestLogs, err := repository.GetLatestOpenFlareApplyLogsByNodeIDs(ctx, nodeIDs)
+	latestLogs, err := publication.LatestApplyLogs(ctx, nodeIDs)
 	if err != nil {
 		return nil, err
 	}
@@ -509,7 +510,7 @@ func RequestForceSync(ctx context.Context, id uint) (*View, error) {
 	if engine != enginePingora {
 		return nil, newConflictError(errNodeForceSyncFailed)
 	}
-	_, err = repository.GetActivePingoraConfigMetadata(ctx)
+	_, err = publication.ActiveSiteMetadata(ctx)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[Node] load active configuration for force sync failed: %v", err)

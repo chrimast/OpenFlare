@@ -3,6 +3,19 @@ import type {
   SmartDNSFlowNode,
 } from '@/lib/services/openflare';
 
+export const answerLimits = {
+  max_answers: { min: 1, max: 16 },
+  ttl: { min: 10, max: 86400 },
+};
+
+export function isValidAnswerSetting(
+  key: keyof typeof answerLimits,
+  value: number,
+) {
+  const { min, max } = answerLimits[key];
+  return Number.isInteger(value) && value >= min && value <= max;
+}
+
 export function createDefaultFlowGraph(strategy = 'smart'): SmartDNSFlowGraph {
   const isLB = strategy === 'load_balance';
   return {
@@ -25,7 +38,8 @@ export function createDefaultFlowGraph(strategy = 'smart'): SmartDNSFlowGraph {
             {
               id: 'case-cn',
               label: 'Mainland China',
-              condition: "client.country == 'CN'",
+              condition: '',
+              match: [{ field: 'country', values: ['CN'] }],
             },
             {
               id: 'case-default',
@@ -46,6 +60,7 @@ export function createDefaultFlowGraph(strategy = 'smart'): SmartDNSFlowGraph {
             ? { latency: 0, load: 1, geo: 0 }
             : { latency: 0.65, load: 0.25, geo: 0.1 },
           use_tag_weights: true,
+          strict_pool: true,
           filters: {
             node_ids: [],
             countries: [],
@@ -64,6 +79,7 @@ export function createDefaultFlowGraph(strategy = 'smart'): SmartDNSFlowGraph {
             ? { latency: 0, load: 1, geo: 0 }
             : { latency: 0.55, load: 0.3, geo: 0.15 },
           use_tag_weights: true,
+          strict_pool: true,
           filters: {
             node_ids: [],
             countries: [],

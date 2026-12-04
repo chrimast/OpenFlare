@@ -287,7 +287,7 @@ func TestSourceConfigAndProjectContentChangesFenceLease(t *testing.T) {
 	if renewed {
 		t.Error("renewSourceLease(after content update) = true, want false")
 	}
-	storedProject, err := repository.GetPagesProjectByID(ctx, project.ID)
+	storedProject, err := store.GetPagesProjectByID(ctx, project.ID)
 	if err != nil {
 		t.Fatalf("GetPagesProjectByID(%d) error = %v, want nil", project.ID, err)
 	}
@@ -326,7 +326,7 @@ func TestSourceRuntimeUsesOnlySixDocumentedStates(t *testing.T) {
 		t.Errorf("unique source states = %d, want %d", got, want)
 	}
 
-	updateRuntime := &model.PagesProjectSourceRuntime{
+	updateRuntime := &store.PagesProjectSourceRuntime{
 		LastSeenRevision:    strings.Repeat("a", 64),
 		LastAppliedRevision: strings.Repeat("b", 64),
 		LastSeenDetail:      `{"release_id":"new"}`,
@@ -335,7 +335,7 @@ func TestSourceRuntimeUsesOnlySixDocumentedStates(t *testing.T) {
 	if got, want := normalizedSourceRuntimeStatus(updateRuntime), pagesSourceStatusUpdateAvailable; got != want {
 		t.Errorf("normalizedSourceRuntimeStatus(update) = %q, want %q", got, want)
 	}
-	attentionRuntime := &model.PagesProjectSourceRuntime{
+	attentionRuntime := &store.PagesProjectSourceRuntime{
 		LastSeenRevision:    strings.Repeat("a", 64),
 		LastAppliedRevision: strings.Repeat("b", 64),
 		LastSeenDetail:      `{"release_id":"same"}`,
@@ -344,7 +344,7 @@ func TestSourceRuntimeUsesOnlySixDocumentedStates(t *testing.T) {
 	if got, want := normalizedSourceRuntimeStatus(attentionRuntime), pagesSourceStatusAttention; got != want {
 		t.Errorf("normalizedSourceRuntimeStatus(attention) = %q, want %q", got, want)
 	}
-	if got, want := normalizedSourceRuntimeStatus(&model.PagesProjectSourceRuntime{}), pagesSourceStatusIdle; got != want {
+	if got, want := normalizedSourceRuntimeStatus(&store.PagesProjectSourceRuntime{}), pagesSourceStatusIdle; got != want {
 		t.Errorf("normalizedSourceRuntimeStatus(idle) = %q, want %q", got, want)
 	}
 }

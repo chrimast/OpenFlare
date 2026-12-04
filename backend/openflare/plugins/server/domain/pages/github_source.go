@@ -212,11 +212,11 @@ func unsafeGitHubInputRune(character rune) bool {
 		(character >= '\u2066' && character <= '\u2069')
 }
 
-func updateGitHubSourceTx(tx *gorm.DB, projectID uint, input SourceUpdateInput) (bool, error) {
-	if _, err := repository.LockPagesProjectByIDTx(tx, projectID); err != nil {
+func updateGitHubSourceTx(txCtx context.Context, projectID uint, input SourceUpdateInput) (bool, error) {
+	if _, err := store.LockPagesProjectByIDTx(txCtx, projectID); err != nil {
 		return false, err
 	}
-	existing, hasExisting, err := loadProjectSourceForUpdate(tx, projectID)
+	existing, hasExisting, err := loadProjectSourceForUpdate(txCtx, projectID)
 	if err != nil {
 		return false, err
 	}
@@ -225,27 +225,27 @@ func updateGitHubSourceTx(tx *gorm.DB, projectID uint, input SourceUpdateInput) 
 		return false, err
 	}
 	if !hasExisting {
-		return true, createGitHubSourceTx(tx, projectID, config)
+		return true, createGitHubSourceTx(txCtx, projectID, config)
 	}
 	if !githubSourceConfigChanged(existing, config) {
 		return false, nil
 	}
-	runtime, err := repository.LockPagesProjectSourceRuntimeBySourceIDTx(tx, existing.ID)
+	runtime, err := store.LockPagesProjectSourceRuntimeBySourceIDTx(txCtx, existing.ID)
 	if err != nil {
 		return false, err
 	}
 	identityChanged := existing.SourceIdentity != config.SourceIdentity
-	if err := repository.UpdatePagesProjectSourceTx(tx, existing, githubSourceUpdates(config, existing.ConfigVersion+1)); err != nil {
+	if err := store.UpdatePagesProjectSourceTx(txCtx, existing, githubSourceUpdates(config, existing.ConfigVersion+1)); err != nil {
 		return false, err
 	}
-	if err := resetRuntimeAfterGitHubUpdate(tx, runtime, config, identityChanged); err != nil {
+	if err := resetRuntimeAfterGitHubUpdate(txCtx, runtime, config, identityChanged); err != nil {
 		return false, err
 	}
 	return true, nil
 }
 
-func createGitHubSourceTx(tx *gorm.DB, projectID uint, config githubSourceConfig) error {
-	source := &model.PagesProjectSource{
+func createGitHubSourceTx(txCtx context.Context, projectID uint, config githubSourceConfig) error {
+	source := &store.PagesProjectSource{
 		ProjectID:            projectID,
 		SourceType:           PagesSourceTypeGitHubRelease,
 		GitHubRepository:     config.Repository,
@@ -257,15 +257,15 @@ func createGitHubSourceTx(tx *gorm.DB, projectID uint, config githubSourceConfig
 		ConfigVersion:        1,
 		SourceIdentity:       config.SourceIdentity,
 	}
-	if err := repository.CreatePagesProjectSourceTx(tx, source); err != nil {
+	if err := store.CreatePagesProjectSourceTx(txCtx, source); err != nil {
 		return err
 	}
-	runtime := &model.PagesProjectSourceRuntime{SourceID: source.ID, SyncStatus: pagesSourceStatusIdle}
+	runtime := &store.PagesProjectSourceRuntime{SourceID: source.ID, SyncStatus: pagesSourceStatusIdle}
 	if config.Selector == githubReleaseSelectorLatest {
 		next := nextGitHubCheckAt(time.Now(), source.ID, config.CheckInterval)
 		runtime.NextCheckAt = &next
 	}
-	return repository.CreatePagesProjectSourceRuntimeTx(tx, runtime)
+	return store.CreatePagesProjectSourceRuntimeTx(txCtx, runtime)
 }
 
 func githubSourceUpdates(config githubSourceConfig, version int) map[string]any {
@@ -284,7 +284,7 @@ func githubSourceUpdates(config githubSourceConfig, version int) map[string]any 
 	}
 }
 
-func githubSourceConfigChanged(existing *model.PagesProjectSource, config githubSourceConfig) bool {
+func githubSourceConfigChanged(existing *store.PagesProjectSource, config githubSourceConfig) bool {
 	return existing.SourceType != PagesSourceTypeGitHubRelease || existing.RemoteURL != "" ||
 		existing.AllowInsecure || existing.GitHubRepository != config.Repository ||
 		existing.ReleaseSelector != config.Selector || existing.ReleaseTag != config.Tag ||
@@ -293,12 +293,12 @@ func githubSourceConfigChanged(existing *model.PagesProjectSource, config github
 }
 
 func resetRuntimeAfterGitHubUpdate(
-	tx *gorm.DB,
-	runtime *model.PagesProjectSourceRuntime,
+	txCtx context.Context,
+	runtime *store.PagesProjectSourceRuntime,
 	config githubSourceConfig,
 	identityChanged bool,
 ) error {
-	if err := resetRuntimeAfterSourceUpdate(tx, runtime, identityChanged); err != nil {
+	if err := resetRuntimeAfterSourceUpdate(txCtx, runtime, identityChanged); err != nil {
 		return err
 	}
 	var nextCheckAt any
@@ -306,7 +306,7 @@ func resetRuntimeAfterGitHubUpdate(
 		next := nextGitHubCheckAt(time.Now(), runtime.SourceID, config.CheckInterval)
 		nextCheckAt = &next
 	}
-	return repository.UpdatePagesProjectSourceRuntimeFieldTx(tx, runtime, "next_check_at", nextCheckAt)
+	return store.UpdatePagesProjectSourceRuntimeFieldTx(txCtx, runtime, "next_check_at", nextCheckAt)
 }
 
 func nextGitHubCheckAt(now time.Time, sourceID uint, intervalMinutes int) time.Time {
@@ -321,7 +321,7 @@ func markInitialCheckDispatchFailed(ctx context.Context, sourceID uint, configVe
 		sourceRuntimeColumnSyncStatus: pagesSourceStatusFailed,
 		sourceRuntimeColumnLastError:  errPagesSourceInitialCheckWarning,
 	}
-	source, err := repository.GetPagesProjectSourceByIDAndConfigVersion(ctx, sourceID, configVersion)
+	source, err := store.GetPagesProjectSourceByIDAndConfigVersion(ctx, sourceID, configVersion)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.ErrorF(ctx, "[PagesSource] load initial check source snapshot failed: source_id=%d error=%v", sourceID, err)
@@ -333,7 +333,7 @@ func markInitialCheckDispatchFailed(ctx context.Context, sourceID uint, configVe
 		updates["next_check_at"] = &next
 	}
 	now := time.Now()
-	if _, err := repository.MarkPagesSourceInitialCheckDispatchFailed(ctx, sourceID, configVersion, now, updates); err != nil {
+	if _, err := store.MarkPagesSourceInitialCheckDispatchFailed(ctx, sourceID, configVersion, now, updates); err != nil {
 		logger.ErrorF(ctx, "[PagesSource] mark initial check dispatch failure: source_id=%d error=%v", sourceID, err)
 	}
 }
