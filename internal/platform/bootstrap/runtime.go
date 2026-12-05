@@ -8,6 +8,9 @@ import (
 
 	admin_push "github.com/Rain-kl/OpenFlare/internal/apps/admin/push"
 	admin_status "github.com/Rain-kl/OpenFlare/internal/apps/admin/status"
+	"github.com/Rain-kl/OpenFlare/internal/apps/cap"
+	"github.com/Rain-kl/OpenFlare/internal/apps/health"
+	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	ofgeoip "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/logwriter"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
@@ -18,16 +21,19 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/smartdns"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/cache/ram"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 func preheatConfigCache(ctx context.Context) {
-	if err := ram.Refresh(ctx, repository.ConfigCacheType, "", repository.ConfigLoader{}); err != nil {
-		logger.ErrorF(ctx, "[Bootstrap] preheating cache type %s failed: %v", repository.ConfigCacheType, err)
+	if err := ram.Refresh(ctx, settings.ConfigCacheType, "", settings.ConfigLoader{}); err != nil {
+		logger.ErrorF(ctx, "[Bootstrap] preheating cache type %s failed: %v", settings.ConfigCacheType, err)
 	}
 }
 
@@ -42,6 +48,16 @@ func initSharedSubsystems(ctx context.Context) {
 	if err := admin_push.SyncEvents(ctx); err != nil {
 		logger.ErrorF(ctx, "[Bootstrap] sync push events failed: %v", err)
 	}
+	lifecycle.OnShutdownPhase("cache invalidation listeners", lifecycle.PhaseInfra, func(context.Context) error {
+		settings.StopSystemConfigCacheListener()
+		cap.StopRuntimeSettingsListener()
+		upload.StopUploadMetaCacheListener()
+		upload.StopAccessCacheListener()
+		objectstore.StopPubSubListener()
+		identity.StopAuthSourceCacheListener()
+		oauth.StopOauthCacheListener()
+		return nil
+	})
 }
 
 func initAPISubsystems(ctx context.Context) {
@@ -54,11 +70,14 @@ func initAPISubsystems(ctx context.Context) {
 	lifecycle.OnShutdown("live edge snapshot", publication.StartRefreshLoop(ctx))
 	lifecycle.OnShutdown("node connections", node.StartConnectionMonitor(ctx))
 	logwriter.Init(ctx)
-	if repository.IsNetworkQualityEnabled(ctx) {
+	lifecycle.OnShutdownPhase("netquality passive collector", lifecycle.PhaseFlush, netquality.StopPassiveCollector)
+	lifecycle.OnShutdown("openflare analytics", logwriter.Stop)
+	if settings.IsNetworkQualityEnabled(ctx) {
 		netquality.StartPassiveCollector(ctx)
 	}
-	smartdns.StartSnapshotLoop(ctx)
+	lifecycle.OnShutdown("smartdns snapshot loop", smartdns.StartSnapshotLoop(ctx))
 	smartdns.StartEmbeddedRunner(ctx)
 	admin_status.RegisterBatchWriterStatsProvider(logwriter.WriterStats)
+	health.RegisterBatchWriterStatsProvider(logwriter.WriterStats)
 	ping.StartScheduler(ctx)
 }

@@ -15,7 +15,7 @@ import (
 
 // ApplyNodeGeoFromIP resolves geographic metadata for node when geo is not manually locked.
 // City-level coordinates from NetIntel MMDB take precedence and replace legacy country centroids.
-func ApplyNodeGeoFromIP(ctx context.Context, node *model.OpenFlareNode, rawIP string) {
+func ApplyNodeGeoFromIP(ctx context.Context, node *cpnode.OpenFlareNode, rawIP string) {
 	if node == nil {
 		return
 	}
@@ -88,7 +88,7 @@ func formatNodeGeoName(city, countryName, countryISO string) string {
 	return countryISO
 }
 
-func applyCountryCentroid(node *model.OpenFlareNode, isoCode, name string) bool {
+func applyCountryCentroid(node *cpnode.OpenFlareNode, isoCode, name string) bool {
 	if lat, lon, ok := pkggeoip.CountryCentroidByISO(isoCode); ok {
 		node.GeoLatitude = cloneFloat(lat)
 		node.GeoLongitude = cloneFloat(lon)

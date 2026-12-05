@@ -29,7 +29,7 @@ func setupWAFIPGroupTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFIPGroup{},
 		&fixtures.ConfigVersion{},
 	))
 
@@ -120,13 +120,13 @@ func TestChangedWAFIPGroupsForAgentDiscoversGraphReferences(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    "graph runtime group",
 		Type:    "manual",
 		Enabled: true,
 		IPList:  `["192.0.2.88"]`,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFGraphIPGroup(t, ctx, ipGroup.ID)
 
 	groups, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)
@@ -159,13 +159,13 @@ func TestChangedWAFIPGroupsForAgentRejectsOversizedSnapshotBeforeChecksumDelta(t
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    strings.Repeat("x", protocol.MaxWAFIPGroupSnapshotBytes),
 		Type:    "manual",
 		Enabled: true,
 		IPList:  `[]`,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
 	agentGroup, err := buildAgentWAFIPGroup(ipGroup)
 	require.NoError(t, err)
 
@@ -181,13 +181,13 @@ func TestChangedWAFIPGroupsForAgentReturnsChecksumDelta(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    "agent runtime group",
 		Type:    "manual",
 		Enabled: true,
 		IPList:  `["203.0.113.44"]`,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFIPGroup(t, ctx, ipGroup.ID)
 
 	groups, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)
@@ -203,7 +203,7 @@ func TestChangedWAFIPGroupsForAgentReturnsChecksumDelta(t *testing.T) {
 	assert.Empty(t, same)
 
 	ipGroup.IPList = `["203.0.113.45"]`
-	require.NoError(t, repository.UpdateOpenFlareWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, ipGroup))
 
 	delta, err := ChangedWAFIPGroupsForAgent(ctx, nil, map[string]string{groupKey: groups[0].Checksum})
 	require.NoError(t, err)
@@ -218,15 +218,15 @@ func TestChangedWAFIPGroupsForAgentDisabledGroupClearsIPList(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	ipGroup := &model.OpenFlareWAFIPGroup{
+	ipGroup := &cpsecurity.WAFIPGroup{
 		Name:    "disabled group",
 		Type:    "manual",
 		Enabled: true,
 		IPList:  `["203.0.113.10"]`,
 	}
-	require.NoError(t, repository.CreateOpenFlareWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.CreateWAFIPGroup(ctx, ipGroup))
 	ipGroup.Enabled = false
-	require.NoError(t, repository.UpdateOpenFlareWAFIPGroup(ctx, ipGroup))
+	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, ipGroup))
 	seedActiveConfigWithWAFIPGroup(t, ctx, ipGroup.ID)
 
 	groups, err := ChangedWAFIPGroupsForAgent(ctx, nil, nil)

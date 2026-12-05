@@ -9,12 +9,15 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/google/uuid"
 )
 
@@ -164,7 +167,7 @@ func GetTask(ctx context.Context, taskID string) (*ProbeTaskState, error) {
 
 // ListTracerouteHistory returns paginated historical traceroute records with decoded hops and AS paths.
 func ListTracerouteHistory(ctx context.Context, query TracerouteHistoryQuery) (*TracerouteHistoryPage, error) {
-	rows, total, err := repository.ListOpenFlareTracerouteRecords(ctx, model.TracerouteRecordQuery{
+	rows, total, err := networkquality.ListOpenFlareTracerouteRecords(ctx, networkquality.TracerouteRecordQuery{
 		Page:        query.Page,
 		PageSize:    query.PageSize,
 		NodeID:      strings.TrimSpace(query.NodeID),
@@ -210,21 +213,21 @@ func ListTracerouteHistory(ctx context.Context, query TracerouteHistoryQuery) (*
 	}, nil
 }
 
-func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.OpenFlareNode, error) {
-	var candidates []model.OpenFlareNode
+func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]cpnode.OpenFlareNode, error) {
+	var candidates []cpnode.OpenFlareNode
 	var err error
 	cleanIDs := cleanNodeIDSlice(requestedIDs)
 	if len(cleanIDs) > 0 {
-		candidates, err = repository.ListOpenFlareNodesByNodeIDs(ctx, cleanIDs)
+		candidates, err = cpnode.ListNodesByNodeIDs(ctx, cleanIDs)
 	} else {
-		candidates, err = repository.ListOpenFlareNodes(ctx)
+		candidates, err = cpnode.ListNodes(ctx)
 	}
 	if err != nil {
 		return nil, err
 	}
 
 	now := time.Now().UTC()
-	selected := make([]model.OpenFlareNode, 0, min(len(candidates), maxDispatchNodes))
+	selected := make([]cpnode.OpenFlareNode, 0, min(len(candidates), maxDispatchNodes))
 	for i := range candidates {
 		n := candidates[i]
 		if n.IsQuarantined() {
@@ -236,7 +239,7 @@ func selectDispatchNodes(ctx context.Context, requestedIDs []string) ([]model.Op
 		if len(cleanIDs) == 0 && n.Status != "online" && (n.LastSeenAt == nil || now.Sub(*n.LastSeenAt) > onlineNodeWindow) {
 			continue
 		}
-		if repository.IsNetworkQualityEnabled(ctx) && n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
+		if settings.IsNetworkQualityEnabled(ctx) && n.ASN == 0 && strings.TrimSpace(n.IP) != "" {
 			netintel.EnrichNodeASN(&n)
 		}
 		selected = append(selected, n)

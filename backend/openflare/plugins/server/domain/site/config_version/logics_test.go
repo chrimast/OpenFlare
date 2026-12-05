@@ -33,17 +33,17 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.ProxyRoute{},
-		&model.OpenFlarePoWPolicy{},
-		&model.Zone{},
-		&model.ZoneDomain{},
+		&fixtures.ProxyRoute{},
+		&fixtures.OpenFlarePoWPolicy{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
 		&store.ConfigVersionRow{},
 		&store.SnapshotState{},
-		&model.OpenFlareWAFRuleGroup{},
-		&model.OpenFlareAttackGroup{},
-		&model.OpenFlareWAFWhitelistEntry{},
-		&model.OpenFlareWAFRuleGroupBinding{},
-		&model.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFRuleGroup{},
+		&fixtures.OpenFlareAttackGroup{},
+		&fixtures.OpenFlareWAFWhitelistEntry{},
+		&fixtures.OpenFlareWAFRuleGroupBinding{},
+		&fixtures.OpenFlareWAFIPGroup{},
 		&model.SystemConfig{},
 	))
 
@@ -54,7 +54,7 @@ func setupConfigVersionTestDB(t *testing.T) func() {
 	}
 }
 
-func createSnapshotZoneDomains(t *testing.T, ctx context.Context, route *model.ProxyRoute, domains ...string) {
+func createSnapshotZoneDomains(t *testing.T, ctx context.Context, route *cpsite.ProxyRoute, domains ...string) {
 	t.Helper()
 	zone := &model.Zone{Domain: fmt.Sprintf("zone-%d.example", route.ID)}
 	require.NoError(t, repository.DB(ctx).Create(zone).Error)
@@ -149,21 +149,21 @@ func TestBuildSnapshotWAFDocumentUsesNormalizedSiteNames(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName:  "example.com",
 		OriginURL: "http://origin.example.com:8080",
 		Upstreams: `["http://origin.example.com:8080"]`,
 		Enabled:   true,
 	}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "example.com", "www.example.com")
 
 	require.NoError(t, waf.EnsureDefaultRuleGroup(ctx))
-	globalGroup, err := repository.GetGlobalOpenFlareWAFRuleGroup(ctx)
+	globalGroup, err := cpsecurity.GetGlobalWAFRuleGroup(ctx)
 	require.NoError(t, err)
 
 	customGroup := createSnapshotRule(t, ctx, "pow-group", waf.DefaultRuleGraph())
-	require.NoError(t, repository.ReplaceOpenFlareWAFRuleGroupBindings(ctx, customGroup.ID, []uint{route.ID}))
+	require.NoError(t, cpsecurity.ReplaceWAFRuleGroupBindings(ctx, customGroup.ID, []uint{route.ID}))
 
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)
@@ -200,17 +200,17 @@ func TestBuildCurrentConfigBundleEnablesGlobalPoWWithoutExplicitBinding(t *testi
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName:  "pow-global.example.com",
 		OriginURL: "http://origin.example.com:8080",
 		Upstreams: `["http://origin.example.com:8080"]`,
 		Enabled:   true,
 	}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "pow-global.example.com")
 
 	require.NoError(t, waf.EnsureDefaultRuleGroup(ctx))
-	globalGroup, err := repository.GetGlobalOpenFlareWAFRuleGroup(ctx)
+	globalGroup, err := cpsecurity.GetGlobalWAFRuleGroup(ctx)
 	require.NoError(t, err)
 	graphJSON, err := json.Marshal(snapshotPoWGraph())
 	require.NoError(t, err)

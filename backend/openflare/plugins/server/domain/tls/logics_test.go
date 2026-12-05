@@ -48,11 +48,11 @@ func setupTLSTestDB(t *testing.T) func() {
 	require.NoError(t, err)
 	sqlDB.SetMaxOpenConns(1)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.TLSCertificate{},
-		&model.Zone{},
-		&model.ZoneDomain{},
-		&model.DNSAccount{},
-		&model.AcmeAccount{},
+		&fixtures.TLSCertificate{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
+		&fixtures.DNSAccount{},
+		&fixtures.AcmeAccount{},
 		&model.TaskExecution{}, // 异步任务执行记录也需要 migrate
 	))
 
@@ -123,7 +123,7 @@ func TestCreateCertificateEncryptsPrivateKey(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	stored, err := repository.GetTLSCertificateByID(ctx, certificate.ID)
+	stored, err := cpcert.GetCertificateByID(ctx, certificate.ID)
 	require.NoError(t, err)
 	assert.NotEqual(t, keyPEM, stored.KeyPEM)
 	assert.Contains(t, stored.KeyPEM, credential.Prefix)

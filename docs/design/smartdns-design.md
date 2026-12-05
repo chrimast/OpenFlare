@@ -8,8 +8,8 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 * **控制面与数据面解耦**：SmartDNS 控制面（`internal/apps/openflare/smartdns`）与独立 Rust 权威服务端（`components/dns/`）均不直接读取 `netquality` 或 `pkg/netintel` 的底层表结构，而是统一经由防腐契约 `internal/apps/openflare/qualityapi.Provider` 获取预测结果与 `CompactQualitySnapshot`；Rust 侧对应定义为 `components/dns/src/quality.rs::QualityOracle`。包依赖隔离由 `internal/apps/openflare/smartdns/imports_test.go` 在单测中强制检查。
 * **快照编译与离线容灾**：
-  * `SnapshotManager` 将在线且未隔离的节点（含 tags、容量上限、当前负载）、启用中的调度策略（含编译态 JDM JSON）、`target_mode = smartdns` 的域名路由映射及紧凑质量快照 `CompactQualitySnapshot` 聚合为带单调递增版本号与强 `ETag` 的 `DNSSnapshotEnvelope`；
-  * 任何节点、策略或指向变更均经领域事件 `listener.EmitSmartDNSSnapshotDirty` 触发 250 ms 防抖重建，并通过 `/api/v1/dns-agent/ws` 推送 `dns:snapshot_changed` 唤醒各实例增量/ETag 拉取（同时保持默认 10 秒快照检查与心跳上行）；
+  * 发布模块的 `DNSSnapshotManager` 从节点模块读取 Edge 地址、状态、标签和容量，再从可观测模块读取最近五分钟的负载。快照一并包含已启用策略、SmartDNS 域名路由和紧凑质量快照 `CompactQualitySnapshot`，以 `DNSSnapshotEnvelope` 发布版本和强 `ETag`。解析时排除离线或隔离节点。
+  * 节点、策略或指向变更触发 250 ms 防抖重建。发布内容改变后通过 `/api/v1/dns-agent/ws` 推送 `dns:snapshot_changed`，通知实例用 ETag 拉取。默认每 10 秒检查一次快照；
   * 独立 `openflare-dns` 实例将最近一次有效快照持久化至 `--cache-dir/last-snapshot.bin`，控制面短暂不可达时仍可持续响应权威查询。
 
 ---
@@ -27,7 +27,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 
 ## 3. 双端同源的 JDM 编排与 4 阶段选点算法
 
-控制面 Go（`smartdns/scoring.go`、`embedded_go_dns.go`）与数据面 Rust（`components/dns/src/engine.rs`）共享同一套 JDM 输出语义与 4 阶段选点算法：
+Go 策略模块（`internal/controlplane/dns/smartdns`）负责策略保存、JDM 编译和求值。内嵌 DNS 与模拟器调用同一套 Go 选点逻辑。Rust 数据面（`components/dns/src/engine.rs`）读取同一快照形态并实现对应的 JDM 语义和四阶段选点算法。
 
 1. **条件过滤与策略执行**：依据匹配规则的 `filters`（`node_ids`、`countries`、`tags`）筛选在线且未隔离的候选节点，并支持 `smart` 与 `load_balance` 两种主模式。
 2. **多维度评分模型**：
@@ -44,5 +44,7 @@ OpenFlare SmartDNS 结合控制面多源网络质量矩阵、节点负载容量�
 ---
 
 ## 4. 可观测性汇总与存储路由
+
+SmartDNS 模块管理实例注册、令牌、隔离及更新回执。HTTP 层验证请求头并交给实例模块处理，WebSocket 订阅令牌轮换、隔离及删除后的断开通知。
 
 独立 `openflare-dns` 实例通过周期心跳上报 QPS、P50/P95/P99 分位延迟（`hdrhistogram` 16 分片无锁直方图统计）、查询状态计数、缓存命中率、快照版本与 CPU/内存占比；控制面写入 `logstore.Observability.InsertDNSMetricSnapshot`，遵循项目统一双库路由进入 ClickHouse 或 PostgreSQL/SQLite 的 `of_dns_metric_snapshots` 表。

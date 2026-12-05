@@ -21,7 +21,7 @@ import (
 )
 
 // RegisterWithAccessToken registers an agent on a reserved node token.
-func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*protocol.RegisterNodeResponse, error) {
+func RegisterWithAccessToken(ctx context.Context, authNode *cpnode.OpenFlareNode, payload protocol.NodePayload) (*protocol.RegisterNodeResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	payload.ComputeCapacity = nil
 	payload = normalizeNodePayload(payload)
@@ -31,7 +31,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	if err := validateNodePayload(payload); err != nil {
 		return nil, err
 	}
-	record, err := repository.GetOpenFlareNodeByAccessToken(ctx, authNode.AccessToken)
+	record, err := cpnode.GetNodeByAccessToken(ctx, authNode.AccessToken)
 	if err != nil {
 		return nil, err
 	}
@@ -66,7 +66,7 @@ func RegisterWithAccessToken(ctx context.Context, authNode *model.OpenFlareNode,
 	}, nil
 }
 
-func runtimeState(record *model.OpenFlareNode) cpnode.RuntimeState {
+func runtimeState(record *cpnode.OpenFlareNode) cpnode.RuntimeState {
 	return cpnode.RuntimeState{
 		Status:                    record.Status,
 		OpenrestyStatus:           record.OpenrestyStatus,
@@ -104,7 +104,7 @@ func runtimeState(record *model.OpenFlareNode) cpnode.RuntimeState {
 	}
 }
 
-func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareNode) error {
+func persistNodeRuntime(ctx context.Context, previous, current *cpnode.OpenFlareNode) error {
 	replaced, err := cpnode.SaveRuntime(ctx, current.ID, current.AccessToken, runtimeState(previous), runtimeState(current))
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return newAgentConflictError(errNodeEngineChanged)
@@ -114,10 +114,10 @@ func persistNodeRuntime(ctx context.Context, previous, current *model.OpenFlareN
 	}
 	RefreshAccessTokenCache(ctx, current)
 	reportedAt := *current.LastSeenAt
-	listener.EmitNodeConnectionChanged(ctx, current, replaced.Status, current.Status, reportedAt)
+	listener.EmitNodeConnectionChanged(ctx, cpnode.StatusRef(current), replaced.Status, current.Status, reportedAt)
 	if replaced.LastSeenAt != nil && !replaced.LastSeenAt.IsZero() &&
-		(current.NodeType == "" || current.NodeType == model.OpenFlareEdgeNodeType) {
-		listener.EmitNodeHealthChanged(ctx, current, normalizeOpenrestyStatus(replaced.OpenrestyStatus), current.OpenrestyStatus, reportedAt)
+		(current.NodeType == "" || current.NodeType == cpnode.OpenFlareEdgeNodeType) {
+		listener.EmitNodeHealthChanged(ctx, cpnode.StatusRef(current), normalizeOpenrestyStatus(replaced.OpenrestyStatus), current.OpenrestyStatus, reportedAt)
 	}
 	return nil
 }
@@ -135,7 +135,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	if err != nil {
 		return nil, err
 	}
-	ownerID, err := repository.SingleOpenFlareOwner(ctx)
+	ownerID, err := identity.SingleActiveAdminID(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 		nodeName = nodeID
 	}
 
-	record := &model.OpenFlareNode{
+	record := &cpnode.OpenFlareNode{
 		OwnerUserID:      ownerID,
 		NodeID:           nodeID,
 		Name:             nodeName,
@@ -159,25 +159,33 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 	}
 	applyNodeRuntime(ctx, record, payload, false)
 
-	created := true
-	if registrationKey != "" {
-		record, created, err = repository.CreateOrGetOpenFlareDiscoveryNode(ctx, record)
-		if err == nil && (record.NodeType != nodeTypeEdge || subtle.ConstantTimeCompare([]byte(record.AccessToken), []byte(accessToken)) != 1) {
-			return nil, newAgentConflictError(errRegistrationCredentialChanged)
-		}
-	} else {
-		err = repository.CreateOpenFlareNodeWithTags(ctx, record, nil)
+	input := cpnode.DiscoveredEdge{
+		OwnerUserID: ownerID, NodeID: nodeID, AccessToken: accessToken,
+		Runtime: runtimeState(record), Retryable: registrationKey != "",
 	}
+	var created bool
+	err = cptunnel.WithTunnelPortLock(func() error {
+		var registerErr error
+		created, registerErr = cpnode.RegisterDiscoveredEdge(ctx, input, cptunnel.IngressAvailable)
+		return registerErr
+	})
 	if err != nil {
 		if isUniqueConstraintError(err) {
 			return nil, newAgentConflictError(errNodeIDConflict)
 		}
 		return nil, err
 	}
+	record, err = cpnode.GetNodeByNodeID(db.WithPrimaryReads(ctx), nodeID)
+	if err != nil {
+		return nil, err
+	}
+	if record.NodeType != nodeTypeEdge || subtle.ConstantTimeCompare([]byte(record.AccessToken), []byte(accessToken)) != 1 {
+		return nil, newAgentConflictError(errRegistrationCredentialChanged)
+	}
 	RefreshAccessTokenCache(ctx, record)
 	listener.EmitNodeRegistered(ctx, record.NodeID)
 	if created {
-		listener.EmitNodeConnectionChanged(ctx, record, "pending", record.Status, *record.LastSeenAt)
+		listener.EmitNodeConnectionChanged(ctx, cpnode.StatusRef(record), "pending", record.Status, *record.LastSeenAt)
 	}
 	return &protocol.RegisterNodeResponse{
 		NodeID:      record.NodeID,
@@ -188,18 +196,22 @@ func RegisterWithDiscovery(ctx context.Context, payload protocol.NodePayload, re
 
 func newDiscoveryIdentity(registrationKey string) (string, string, error) {
 	if registrationKey != "" {
-		return discoveryIdentity(registrationKey)
+		id, token, err := cpnode.DeriveDiscoveryCredentials(registrationKey)
+		if errors.Is(err, cpnode.ErrInvalidRegistrationKey) {
+			return "", "", newAgentError(http.StatusUnauthorized, errRegistrationKeyInvalid)
+		}
+		return id, token, err
 	}
-	nodeID, err := newServerNodeID()
+	nodeID, err := cpnode.NewServerNodeID()
 	if err != nil {
 		return "", "", err
 	}
-	token, err := newRandomToken()
+	token, err := cpnode.NewAccessToken()
 	return nodeID, token, err
 }
 
 // HeartbeatNode updates runtime state and returns agent settings.
-func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload) (*HeartbeatResponse, error) {
+func HeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode, payload protocol.NodePayload) (*HeartbeatResponse, error) {
 	_ = ofgeoip.EnsureRuntimeProvider(ctx)
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
@@ -236,9 +248,9 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 		}
 	}
 
-	reportedAt := time.Now()
+	reportedAt := time.Now().UTC()
 	if authNode.LastSeenAt != nil {
-		reportedAt = *authNode.LastSeenAt
+		reportedAt = authNode.LastSeenAt.UTC()
 	}
 	PersistHeartbeatObservability(ctx, authNode.NodeID, payload, reportedAt)
 	if changed, proofErr := tunnel.VerifyEdgeTunnelReport(ctx, authNode, payload.TunnelIngress, reportedAt); proofErr != nil {
@@ -276,7 +288,7 @@ func HeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode, payload p
 	return result, nil
 }
 
-func edgeRoutingContextFromNode(n *model.OpenFlareNode) cpnode.EdgeRoutingContext {
+func edgeRoutingContextFromNode(n *cpnode.OpenFlareNode) cpnode.EdgeRoutingContext {
 	if n == nil {
 		return cpnode.EdgeRoutingContext{}
 	}
@@ -291,7 +303,7 @@ func edgeRoutingContextFromNode(n *model.OpenFlareNode) cpnode.EdgeRoutingContex
 	}
 }
 
-func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
+func populateEdgeComputeRouting(ctx context.Context, authNode *cpnode.OpenFlareNode, result *HeartbeatResponse, rolling bool) {
 	build := publication.BuildComputeRouting
 	if rolling {
 		build = publication.BuildRollingComputeRouting
@@ -308,12 +320,12 @@ func populateEdgeComputeRouting(ctx context.Context, authNode *model.OpenFlareNo
 	}
 }
 
-func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {
+func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *cpnode.OpenFlareNode, payload protocol.NodePayload, settings *protocol.AgentSettings) error {
 	updateTag := authNode.UpdateTag
 	hasPendingUpdate := authNode.UpdateRequested && strings.HasPrefix(updateTag, "edge-v")
 	if payload.EdgeUpdateSupported && payload.EdgeUpdateReady && hasPendingUpdate &&
 		updateTag == "edge-v"+strings.TrimPrefix(payload.Version, "edge-v") {
-		if err := repository.AcknowledgeOpenFlareEdgeUpdate(ctx, authNode); err != nil {
+		if err := cpnode.AcknowledgeEdgeUpdate(ctx, authNode); err != nil {
 			return err
 		}
 		authNode.UpdateRequested = false
@@ -335,7 +347,7 @@ func reconcileHeartbeatEdgeUpdate(ctx context.Context, authNode *model.OpenFlare
 
 // ReportApplyLog records an agent apply result.
 func ReportApplyLog(ctx context.Context, payload protocol.ApplyLogPayload) (*publication.ApplyLog, error) {
-	now := time.Now()
+	now := time.Now().UTC()
 	payload = normalizeApplyLogPayload(payload)
 	if payload.NodeID == "" {
 		return nil, newAgentValidationError(errNodeIDRequired)

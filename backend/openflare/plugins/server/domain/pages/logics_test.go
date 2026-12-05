@@ -42,7 +42,7 @@ func setupPagesTestDB(t *testing.T) func() {
 		sqlDB.SetMaxOpenConns(1)
 	}
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.User{},
+		&fixtures.User{},
 		&model.Upload{},
 		&model.UploadStat{},
 		&model.TaskExecution{},
@@ -54,7 +54,7 @@ func setupPagesTestDB(t *testing.T) func() {
 		&fixtures.ConfigVersion{},
 		&model.SystemConfig{},
 	))
-	require.NoError(t, sqliteDB.Create(&model.User{
+	require.NoError(t, sqliteDB.Create(&fixtures.User{
 		ID:       999,
 		Username: "system",
 		Password: "*",
@@ -580,7 +580,7 @@ func TestPruneProjectDeploymentHistory(t *testing.T) {
 	require.NoError(t, repository.DB(ctx).Model(&model.SystemConfig{}).
 		Where("key = ?", model.ConfigKeyPagesMaxHistoryCount).
 		Update("value", "2").Error)
-	require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
+	require.NoError(t, settings.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
 
 	project, err := CreateProject(ctx, Input{
 		Name:    "History Site",
@@ -642,7 +642,7 @@ func TestHistoryCountOnePreservesFreshCandidateUntilActivation(t *testing.T) {
 	require.NoError(t, repository.DB(ctx).Model(&model.SystemConfig{}).
 		Where("key = ?", model.ConfigKeyPagesMaxHistoryCount).
 		Update("value", "1").Error)
-	require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
+	require.NoError(t, settings.InvalidateSystemConfigCache(ctx, model.ConfigKeyPagesMaxHistoryCount))
 
 	project, err := CreateProject(ctx, Input{Name: "Single History", Slug: "single-history", Enabled: true})
 	require.NoError(t, err)
@@ -865,14 +865,14 @@ func TestPagesProjectDeletionRequiresRemovingSiteReference(t *testing.T) {
 			if err := LockRouteBinding(txCtx, project.ID, true); err != nil {
 				return err
 			}
-			return db.DB(txCtx).Create(&model.ProxyRoute{
+			return db.DB(txCtx).Create(&fixtures.ProxyRoute{
 				SiteName: "pages.example", UpstreamType: "pages", PagesProjectID: &project.ID,
 			}).Error
 		}))
 
 		err = DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject)
 		require.EqualError(t, err, errPagesDeleteReferenced)
-		require.NoError(t, conn.Where("pages_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
+		require.NoError(t, conn.Where("pages_project_id = ?", project.ID).Delete(&fixtures.ProxyRoute{}).Error)
 		require.NoError(t, DeleteProject(ctx, project.ID, site.CountRoutesByPagesProject))
 		require.ErrorIs(t, ValidateRouteBinding(ctx, project.ID), gorm.ErrRecordNotFound)
 	})

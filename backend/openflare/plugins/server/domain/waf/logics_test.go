@@ -25,12 +25,12 @@ func setupWAFTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareWAFRuleGroup{},
-		&model.OpenFlareWAFIPGroup{},
-		&model.OpenFlareWAFRuleGroupBinding{},
-		&model.OpenFlareAttackGroup{},
-		&model.OpenFlareWAFWhitelistEntry{},
-		&model.OriginProxyRoute{},
+		&fixtures.OpenFlareWAFRuleGroup{},
+		&fixtures.OpenFlareWAFIPGroup{},
+		&fixtures.OpenFlareWAFRuleGroupBinding{},
+		&fixtures.OpenFlareAttackGroup{},
+		&fixtures.OpenFlareWAFWhitelistEntry{},
+		&fixtures.ProxyRoute{},
 	))
 
 	repository.SetDBForTest(sqliteDB)
@@ -40,7 +40,7 @@ func setupWAFTestDB(t *testing.T) func() {
 }
 
 func TestPruneIPGroupExtIPs(t *testing.T) {
-	group := &model.OpenFlareWAFIPGroup{
+	group := &cpsecurity.WAFIPGroup{
 		ExtIPs: `[{"ip":"203.0.113.10","captured_at":"2026-06-18T10:00:00Z"},{"ip":"203.0.113.11","captured_at":"2026-06-18T11:00:00Z"}]`,
 	}
 	err := pruneIPGroupExtIPs(group, []string{"203.0.113.10"})
@@ -61,11 +61,11 @@ func TestUpdateIPGroupPrunesAutomaticExtIPs(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, created.ID)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, created.ID)
 	require.NoError(t, err)
 	group.IPList = `["203.0.113.10","203.0.113.11"]`
 	group.ExtIPs = `[{"ip":"203.0.113.10","captured_at":"2026-06-18T10:00:00Z"},{"ip":"203.0.113.11","captured_at":"2026-06-18T11:00:00Z"}]`
-	require.NoError(t, repository.UpdateOpenFlareWAFIPGroup(ctx, group))
+	require.NoError(t, cpsecurity.UpdateWAFIPGroup(ctx, group))
 
 	updated, err := UpdateIPGroup(ctx, created.ID, IPGroupInput{
 		Name:       created.Name,

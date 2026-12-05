@@ -147,7 +147,15 @@ class Controller(http.server.BaseHTTPRequestHandler):
         return resources
 
     def do_POST(self):
-        body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
+        if self.headers.get("Transfer-Encoding", "").lower() == "chunked":
+            chunks = []
+            while size := int(self.rfile.readline().split(b";", 1)[0], 16):
+                chunks.append(self.rfile.read(size))
+                assert self.rfile.read(2) == b"\r\n"
+            assert self.rfile.readline() == b"\r\n"
+            body = b"".join(chunks)
+        else:
+            body = self.rfile.read(int(self.headers.get("Content-Length", "0")))
         if self.path.endswith("/ofpd/seed-lease"):
             assert self.headers["X-Agent-Token"] == "node-credential"
             if not hasattr(self.server, "seed_lease"):
@@ -2911,9 +2919,23 @@ def main(binary):
                 static_js = request("pow.edge.test", "/.within.website/x/cmd/anubis/static/js/main.mjs", use_http2=True)
                 assert static_js[0] == 200 and static_js[3]
                 boot = json.loads(re.search(r'id="openflare-pow-config" type="application/json">(.*?)</script>', challenge[3]).group(1))
-                proof = request("pow.edge.test", "/.within.website/x/cmd/anubis/api/pass-challenge?" + browser_proof(boot))
+                proof = request("pow.edge.test", "/.within.website/x/cmd/anubis/api/pass-challenge?" + browser_proof(boot), use_http2=True)
                 assert proof[0] == 200 and json.loads(proof[3]) == {"ok": True}
-                assert "__openflare_pow=" in proof[2]
+                pow_match = re.search(r"__openflare_pow=([^;\r\n]+)", proof[2])
+                assert pow_match is not None
+                pow_token = pow_match.group(1)
+                passed = request(
+                    "pow.edge.test",
+                    "/",
+                    use_http2=True,
+                    headers=(
+                        "Cookie: preexisting=1",
+                        "Cookie: __openflare_pow=stale",
+                        f"Cookie: __openflare_pow={pow_token}",
+                    ),
+                )
+                assert passed[::3] == (200, "pow.edge.test /"), passed
+                assert passed[1] == "2", passed
                 wait_for(lambda: request("pages.edge.test", headers=basic)[3] == "first page")
                 assert request("pages.edge.test", headers=basic + ("Range: bytes=0-4",))[::3] == (206, "first")
                 assert request("pages.edge.test", "/api/users?page=1")[3].endswith(" /v1/users?page=1")
@@ -3045,6 +3067,13 @@ def main(binary):
                 expression = json.dumps({"template": "{% sample %}"})
                 assert request("strict.edge.test", "/waf-body-fixture", data=ordinary,
                                headers=json_headers)[::3] == (200, ordinary)
+                chunked_headers = json_headers + ("Transfer-Encoding: chunked",)
+                assert request("strict.edge.test", "/waf-body-fixture", data=ordinary,
+                               headers=chunked_headers)[::3] == (200, ordinary)
+                large_body = json.dumps({"message": "a" * (64 * 1024)})
+                for framing in (json_headers, chunked_headers):
+                    assert request("strict.edge.test", "/waf-body-fixture", data=large_body,
+                                   headers=framing)[0] == 413
                 assert request("strict.edge.test", "/waf-body-fixture?view=summary&%61pi_key=query-credential",
                                data=json.dumps({"template": "{% sample %}", "user": {"password": "body-credential"}}),
                                headers=json_headers + ("X-API-Key: header-credential",))[0] == 403

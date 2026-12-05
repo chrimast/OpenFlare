@@ -19,7 +19,14 @@ var (
 
 	writeLocks   = make(map[string]*sync.Mutex)
 	writeLocksMu sync.Mutex
+
+	pendingDeletes sync.Map
 )
+
+type deleteTaskKey struct {
+	configType string
+	key        string
+}
 
 // CacheItem represents a unified cache entity.
 type CacheItem struct {

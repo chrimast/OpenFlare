@@ -103,11 +103,11 @@ func buildAgentWAFIPGroups(ctx context.Context, ids []uint) ([]protocol.WAFIPGro
 		return []protocol.WAFIPGroup{}, nil
 	}
 	slices.Sort(ids)
-	groups, err := repository.ListOpenFlareWAFIPGroupsByIDs(ctx, ids)
+	groups, err := cpsecurity.ListWAFIPGroupsByIDs(ctx, ids)
 	if err != nil {
 		return nil, err
 	}
-	groupByID := make(map[uint]*model.OpenFlareWAFIPGroup, len(groups))
+	groupByID := make(map[uint]*cpsecurity.WAFIPGroup, len(groups))
 	for _, group := range groups {
 		groupByID[group.ID] = group
 	}
@@ -126,7 +126,7 @@ func buildAgentWAFIPGroups(ctx context.Context, ids []uint) ([]protocol.WAFIPGro
 	return result, nil
 }
 
-func buildAgentWAFIPGroup(group *model.OpenFlareWAFIPGroup) (protocol.WAFIPGroup, error) {
+func buildAgentWAFIPGroup(group *cpsecurity.WAFIPGroup) (protocol.WAFIPGroup, error) {
 	if group == nil {
 		return protocol.WAFIPGroup{}, errors.New("IP group was not found")
 	}

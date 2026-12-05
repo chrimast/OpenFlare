@@ -153,7 +153,7 @@ func buildTrafficWindowSummaryFromAccessLogs(
 	nodeID string,
 	since, until time.Time,
 ) *TrafficWindowSummary {
-	row, err := repository.TrafficSummaryOpenFlareAccessLogs(ctx, model.OpenFlareAccessLogQuery{
+	row, err := cpobs.TrafficSummaryAccessLogs(ctx, model.OpenFlareAccessLogQuery{
 		NodeID: nodeID,
 		Since:  since,
 		Until:  until,
@@ -243,7 +243,7 @@ func BuildTrafficDistributionsFromAccessLogs(
 	topDomains := make(distributionAccumulator)
 
 	query := model.OpenFlareAccessLogQuery{NodeID: nodeID, Since: since, Until: until}
-	if statusRows, err := repository.ValueCountsOpenFlareAccessLogs(ctx, query, "status_code", limit); err == nil {
+	if statusRows, err := cpobs.ValueCountsAccessLogs(ctx, query, "status_code", limit); err == nil {
 		for _, row := range statusRows {
 			if strings.TrimSpace(row.Value) == "" || row.Count <= 0 {
 				continue
@@ -251,7 +251,7 @@ func BuildTrafficDistributionsFromAccessLogs(
 			statusCodes[row.Value] = row.Count
 		}
 	}
-	if hostRows, err := repository.ValueCountsOpenFlareAccessLogs(ctx, query, "host", limit); err == nil {
+	if hostRows, err := cpobs.ValueCountsAccessLogs(ctx, query, "host", limit); err == nil {
 		for _, row := range hostRows {
 			if strings.TrimSpace(row.Value) == "" || row.Count <= 0 {
 				continue
@@ -325,7 +325,7 @@ func BuildNodeTrends(
 	capacityTrend := BuildCapacityTrendPoints(now, snapshots)
 	diskIOTrend := BuildDiskIOTrendPoints(now, snapshots)
 
-	metricHourly, metricErr := repository.ListOpenFlareMetricHourlySince(ctx, nodeID, trendSince)
+	metricHourly, metricErr := cpobs.ListMetricHourlySince(ctx, nodeID, trendSince)
 	if metricErr == nil && len(metricHourly) > 0 {
 		capacityTrend = BuildCapacityTrendPointsFromHourly(now, metricHourly)
 		diskIOTrend = BuildDiskIOTrendPointsFromHourly(now, metricHourly)
@@ -345,7 +345,7 @@ func buildAccessLogTrends(ctx context.Context, now time.Time, nodeID string, sin
 	start := trendWindowStart(now)
 	traffic := make([]TrafficTrendPoint, observabilityTrendBuckets)
 	network := make([]NetworkTrendPoint, observabilityTrendBuckets)
-	buckets, err := repository.ListOpenFlareAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
+	buckets, err := cpobs.ListAccessLogBuckets(ctx, model.OpenFlareAccessLogBucketQuery{
 		NodeID:      nodeID,
 		Since:       since,
 		Until:       now,
@@ -397,7 +397,7 @@ type accessLogHourBytes struct {
 }
 
 func analyticsListAccessLogHourlyBytes(ctx context.Context, nodeID string, since time.Time) (map[int64]accessLogHourBytes, error) {
-	rows, err := repository.ListOpenFlareAccessLogHourlySince(ctx, nodeID, since)
+	rows, err := cpobs.ListAccessLogHourlySince(ctx, nodeID, since)
 	if err != nil {
 		return nil, err
 	}

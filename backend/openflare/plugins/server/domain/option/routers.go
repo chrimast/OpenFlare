@@ -33,7 +33,7 @@ func GetStatusHandler(c *gin.Context) {
 // @Tags openflare-option
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=[]model.OpenFlareOption} "配置项列表"
+// @Success 200 {object} response.Any{data=[]OpenFlareOption} "配置项列表"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
@@ -54,7 +54,7 @@ func ListOptionsHandler(c *gin.Context) {
 // @Accept json
 // @Produce json
 // @Security SessionCookie
-// @Param request body model.OpenFlareOption true "配置项"
+// @Param request body OpenFlareOption true "配置项"
 // @Success 200 {object} response.Any "更新成功"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
@@ -62,7 +62,7 @@ func ListOptionsHandler(c *gin.Context) {
 // @Failure 500 {object} response.Any "内部错误"
 // @Router /api/v1/d/option/update [post]
 func UpdateOptionHandler(c *gin.Context) {
-	var option model.OpenFlareOption
+	var option OpenFlareOption
 	if !httpx.BindJSON(c, &option) {
 		return
 	}

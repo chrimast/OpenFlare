@@ -229,7 +229,7 @@ func (m *manager) fetchRelease(ctx context.Context, repo string) (githubRelease,
 }
 
 func loadRepository(ctx context.Context) (string, error) {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUpdateUpstreamRepository)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUpdateUpstreamRepository)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return "", newBadRequestError(errInvalidRepository)

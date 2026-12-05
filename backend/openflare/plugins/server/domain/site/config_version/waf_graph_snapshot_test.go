@@ -32,7 +32,7 @@ func TestBuildSnapshotRejectsOversizedAggregateWAFIPGroups(t *testing.T) {
 
 	groupIDs := make([]uint, 0, 12)
 	for index := 0; index < 12; index++ {
-		group := &model.OpenFlareWAFIPGroup{
+		group := &cpsecurity.WAFIPGroup{
 			Name:    "aggregate-" + strings.Repeat("x", index),
 			Type:    "manual",
 			Enabled: true,
@@ -53,8 +53,8 @@ func TestWAFGraphSnapshotPreservesOrderAndGraphReferences(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{SiteName: "ordered.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	route := &cpsite.ProxyRoute{SiteName: "ordered.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, route.SiteName)
 
 	referenced := &model.OpenFlareWAFIPGroup{Name: "referenced", Type: "manual", Enabled: true, IPList: `["192.0.2.1"]`}
@@ -64,7 +64,7 @@ func TestWAFGraphSnapshotPreservesOrderAndGraphReferences(t *testing.T) {
 
 	customA := createSnapshotRule(t, ctx, "custom-a", waf.DefaultRuleGraph())
 	customB := createSnapshotRule(t, ctx, "custom-b", snapshotIPMatchGraph(referenced.ID))
-	require.NoError(t, repository.ReplaceOpenFlareWAFSiteRuleGroupBindings(ctx, route.ID, []uint{customB.ID, customA.ID}))
+	require.NoError(t, cpsecurity.ReplaceWAFSiteRuleGroupBindings(ctx, route.ID, []uint{customB.ID, customA.ID}))
 
 	snapshot, err := buildSnapshotWAFDocument(ctx, []snapshotRoute{{ID: route.ID, SiteName: route.SiteName}})
 	require.NoError(t, err)
@@ -93,8 +93,8 @@ func TestWAFGraphSnapshotEncodesEmptyBindingsAsArrays(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	route := &model.ProxyRoute{SiteName: "empty-binding.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	route := &cpsite.ProxyRoute{SiteName: "empty-binding.example.com", OriginURL: "http://origin:8080", Upstreams: `["http://origin:8080"]`, Enabled: true}
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, route.SiteName)
 
 	snapshot, err := buildSnapshotWAFDocument(ctx, []snapshotRoute{{ID: route.ID, SiteName: route.SiteName}})
@@ -119,7 +119,7 @@ func TestBuildSnapshotRejectsInvalidWAFGraph(t *testing.T) {
 	require.ErrorContains(t, err, "invalid")
 }
 
-func createSnapshotRule(t *testing.T, ctx context.Context, name string, graph waf.RuleGraph) *model.OpenFlareWAFRuleGroup {
+func createSnapshotRule(t *testing.T, ctx context.Context, name string, graph waf.RuleGraph) *cpsecurity.WAFRuleGroup {
 	t.Helper()
 	raw, err := json.Marshal(graph)
 	require.NoError(t, err)
@@ -162,8 +162,8 @@ func TestWAFSnapshotResolvesCurrentAttackGroupLevels(t *testing.T) {
 	defer cleanup()
 	ctx := context.Background()
 
-	group := model.OpenFlareAttackGroup{Name: "Ruleset", Levels: map[string]string{"sql_injection": "observe", "malformed_http": "off"}}
-	require.NoError(t, repository.SaveOpenFlareAttackGroup(ctx, &group))
+	group := cpsecurity.AttackGroup{Name: "Ruleset", Levels: map[string]string{"sql_injection": "observe", "malformed_http": "off"}}
+	require.NoError(t, cpsecurity.SaveAttackGroup(ctx, &group))
 	graph := waf.DefaultRuleGraph()
 	graph.Nodes = append(graph.Nodes, waf.RuleNode{
 		ID: "inspect", Type: waf.RuleNodeSecurityCheck,

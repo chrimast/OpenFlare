@@ -8,11 +8,16 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,16 +27,16 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	cleanup := setupNetQualityTestDB(t)
 	defer cleanup()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	ctx := context.Background()
-	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
 
 	now := time.Now().UTC()
 	lat := 22.3193
 	lon := 114.1694
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:       "edge-disabled-1",
 		Name:         "Edge Disabled 1",
 		IP:           "203.0.113.10",
@@ -42,27 +47,27 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 		GeoLongitude: &lon,
 		LastSeenAt:   &now,
 	}))
-	require.NoError(t, repository.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, &networkquality.OpenFlareProbeTarget{
 		Name:       "Target 1",
 		IP:         "8.8.8.8",
 		IPFamily:   pkgnetintel.IPFamilyIPv4,
-		ProbeProto: model.ProbeProtoICMP,
+		ProbeProto: networkquality.ProbeProtoICMP,
 		ASN:        15169,
-		TargetType: model.ProbeTargetTypeAnchor,
+		TargetType: networkquality.ProbeTargetTypeAnchor,
 		Enabled:    true,
 	}))
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:           "edge-disabled-1",
 			NodeASN:          13335,
 			ClientASN:        4134,
 			ClientCountry:    "CN",
 			IPFamily:         pkgnetintel.IPFamilyIPv4,
-			AggregationLevel: model.QualityAggregationLevelCountry,
+			AggregationLevel: networkquality.QualityAggregationLevelCountry,
 			EffectiveRTTMs:   15.0,
 			Confidence:       0.9,
 			QualityScore:     90.0,
-			DataSource:       model.QualityMatrixDataSourceMeasured,
+			DataSource:       networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:   &now,
 		},
 	}, now.Add(-time.Hour))
@@ -173,14 +178,14 @@ func TestDisabledNetworkQualityZeroAllocationAndZeroQualityWrites(t *testing.T) 
 	})
 
 	var traceCount, edgeCount, stateCount int64
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareTracerouteRecord{}).Count(&traceCount).Error)
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareASTopologyEdge{}).Count(&edgeCount).Error)
-	require.NoError(t, db.DB(ctx).Model(&model.OpenFlareProbeTargetState{}).Count(&stateCount).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareTracerouteRecord{}).Count(&traceCount).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareASTopologyEdge{}).Count(&edgeCount).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.OpenFlareProbeTargetState{}).Count(&stateCount).Error)
 	assert.EqualValues(t, 1, traceCount, "only manual traceroute history should be persisted")
 	assert.Zero(t, edgeCount, "topology edges must not be persisted when disabled")
 	assert.Zero(t, stateCount, "probe target backoff states must not be persisted when disabled")
 
-	samples, err := repository.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 100)
+	samples, err := networkquality.ListOpenFlareNetworkQualitySamplesSince(ctx, now.Add(-time.Hour), 100)
 	require.NoError(t, err)
 	assert.Empty(t, samples, "no passive or active quality samples may be persisted when disabled")
 }

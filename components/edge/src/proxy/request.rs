@@ -4,7 +4,7 @@ use crate::{
     config::AppliedConfig,
     policy::{self, PolicyDecision, RequestContext, SITE_AUTH_PATH},
 };
-use pingora::{proxy::Session, Error, Result};
+use pingora::{Error, Result, proxy::Session};
 use pingora_error::ErrorType::{ConnectionClosed, HTTPStatus, InternalError};
 use std::{sync::Arc, time::Instant};
 
@@ -270,10 +270,12 @@ impl ProxyService {
             let filtered_cookie = policy::strip_site_auth_cookie(&context.cookie);
             let req = session.req_header_mut();
             req.remove_header("Cookie");
-            req.insert_header("Cookie", filtered_cookie)
-                .map_err(|error| {
-                    Error::because(InternalError, "failed to rewrite cookie", error)
-                })?;
+            if !filtered_cookie.is_empty() {
+                req.insert_header("Cookie", filtered_cookie)
+                    .map_err(|error| {
+                        Error::because(InternalError, "failed to rewrite cookie", error)
+                    })?;
+            }
         }
         Ok(false)
     }
@@ -311,12 +313,7 @@ async fn build_request_context(
         .get("User-Agent")
         .and_then(|value| value.to_str().ok())
         .map(str::to_owned);
-    let cookie = session
-        .req_header()
-        .headers
-        .get("Cookie")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_owned);
+    let cookie = request_cookie_header(&session.req_header().headers);
     let authorization = session
         .req_header()
         .headers
@@ -367,20 +364,22 @@ async fn build_request_context(
         .unwrap_or(host)
         .to_owned();
     let login = route.site_auth_ttl_hours != 0 && path == SITE_AUTH_PATH;
-    let inspect = config.waf.inspects(&config.config.waf, route)
-        && !config.waf.is_whitelisted(host, &path)
-        && request_content_length(session)
-            .is_some_and(|size| size > 0 && size <= MAX_INSPECTED_BODY_BYTES as u64);
+    let inspect =
+        config.waf.inspects(&config.config.waf, route) && !config.waf.is_whitelisted(host, &path);
     let mut body = Vec::new();
-    if login || inspect {
-        if !login {
-            session.as_downstream_mut().enable_retry_buffering();
-        }
+    if (login || inspect) && !session.as_downstream_mut().is_body_empty() {
         let max = if login {
             8192
         } else {
             MAX_INSPECTED_BODY_BYTES
         };
+        if request_content_length(session).is_some_and(|size| size > max as u64) {
+            return Err(Error::explain(HTTPStatus(413), "request body is too large"));
+        }
+        if !login {
+            // Pingora replays the inspected body from its bounded retry buffer on proxying.
+            session.as_downstream_mut().enable_retry_buffering();
+        }
         while let Some(chunk) = session.as_downstream_mut().read_request_body().await? {
             if body.len().saturating_add(chunk.len()) > max {
                 return Err(Error::explain(HTTPStatus(413), "request body is too large"));
@@ -395,7 +394,7 @@ async fn build_request_context(
         query,
         remote_addr,
         user_agent: user_agent.unwrap_or_default(),
-        cookie: cookie.unwrap_or_default(),
+        cookie,
         authorization: authorization.unwrap_or_default(),
         content_type: content_type.unwrap_or_default(),
         body,
@@ -420,4 +419,48 @@ fn request_host(session: &Session) -> Option<String> {
         .parse()
         .ok()?;
     Some(authority.host().trim_end_matches('.').to_ascii_lowercase())
+}
+
+fn request_cookie_header(headers: &http::HeaderMap) -> String {
+    headers
+        .get_all(http::header::COOKIE)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .collect::<Vec<_>>()
+        .join("; ")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::request_cookie_header;
+    use http::{HeaderMap, HeaderValue, header::COOKIE};
+
+    #[test]
+    fn request_cookie_header_joins_single_and_split_http2_cookie_headers() {
+        let mut single = HeaderMap::new();
+        single.insert(COOKIE, HeaderValue::from_static("a=1; __openflare_pow=tok"));
+        assert_eq!(request_cookie_header(&single), "a=1; __openflare_pow=tok");
+
+        let mut split = HeaderMap::new();
+        split.append(COOKIE, HeaderValue::from_static("older=1"));
+        split.append(COOKIE, HeaderValue::from_static("  "));
+        split.append(COOKIE, HeaderValue::from_static("session=abc"));
+        split.append(COOKIE, HeaderValue::from_static("__openflare_pow=tok2"));
+        assert_eq!(
+            request_cookie_header(&split),
+            "older=1; session=abc; __openflare_pow=tok2"
+        );
+    }
+
+    #[test]
+    fn request_cookie_header_ignores_empty_or_whitespace_only_headers() {
+        let mut empty = HeaderMap::new();
+        assert_eq!(request_cookie_header(&empty), "");
+
+        empty.append(COOKIE, HeaderValue::from_static(""));
+        empty.append(COOKIE, HeaderValue::from_static("   \t "));
+        assert_eq!(request_cookie_header(&empty), "");
+    }
 }

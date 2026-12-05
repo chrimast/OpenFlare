@@ -21,18 +21,18 @@ func setupProxyRouteTestDB(t *testing.T) func() {
 	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.ProxyRoute{},
-		&model.OpenFlarePoWPolicy{},
-		&model.Origin{},
-		&model.Zone{},
-		&model.ZoneDomain{},
-		&model.TLSCertificate{},
+		&fixtures.ProxyRoute{},
+		&fixtures.OpenFlarePoWPolicy{},
+		&fixtures.Origin{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
+		&fixtures.TLSCertificate{},
 	))
 	repository.SetDBForTest(sqliteDB)
 	return func() { repository.SetDBForTest(nil) }
 }
 
-func createZoneDomain(t *testing.T, ctx context.Context, domain string, certID *uint) *model.ZoneDomain {
+func createZoneDomain(t *testing.T, ctx context.Context, domain string, certID *uint) *fixtures.ZoneDomain {
 	t.Helper()
 	zone := &model.Zone{Domain: "example.com"}
 	var existing model.Zone
@@ -125,7 +125,7 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 	testdb.OpenMigratedSQLite(t)
 	ctx := t.Context()
 	missingProjectID := uint(404)
-	route := &model.ProxyRoute{UpstreamType: "direct"}
+	route := &cpsite.ProxyRoute{UpstreamType: "direct"}
 
 	err := db.WithinTx(ctx, func(txCtx context.Context) error {
 		return lockPagesProjectsForRouteMutation(txCtx, missingProjectID, route)
@@ -136,7 +136,7 @@ func TestRouteCanMoveAwayFromAlreadyMissingPagesProject(t *testing.T) {
 func TestComputeRouteBindsProjectWithoutOrigin(t *testing.T) {
 	t.Cleanup(setupProxyRouteTestDB(t))
 	ctx := t.Context()
-	require.NoError(t, db.DB(ctx).AutoMigrate(&model.ComputeTarget{}, &model.ComputeTargetNode{}, &model.OpenFlareNodeTag{}, &model.OpenFlareNodeTagBinding{}, &model.ComputeProject{}))
+	require.NoError(t, db.DB(ctx).AutoMigrate(&fixtures.ComputeTarget{}, &fixtures.ComputeTargetNode{}, &fixtures.OpenFlareNodeTag{}, &fixtures.OpenFlareNodeTagBinding{}, &fixtures.ComputeProject{}))
 	project, err := cpcompute.CreateProject(ctx, 1, "compute")
 	require.NoError(t, err)
 	domain := createZoneDomain(t, ctx, "function.example.com", nil)

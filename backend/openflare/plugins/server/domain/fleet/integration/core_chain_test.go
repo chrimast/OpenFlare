@@ -38,7 +38,7 @@ const (
 )
 
 type adminSeed struct {
-	User      model.User
+	User      identity.User
 	Token     string
 	TokenHash string
 }
@@ -84,9 +84,10 @@ func setupCoreChainTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 	return engine, seed, cleanup
 }
 
-func seedAdminWithAccessToken(conn *gorm.DB) (adminSeed, error) {
+func seedAdminWithAccessToken(_ *gorm.DB) (adminSeed, error) {
 	now := time.Now().UTC()
-	admin := model.User{
+	ctx := context.Background()
+	admin := identity.User{
 		ID:          adminUserID,
 		Username:    adminUsername,
 		Nickname:    "OpenFlare Admin",
@@ -94,23 +95,23 @@ func seedAdminWithAccessToken(conn *gorm.DB) (adminSeed, error) {
 		IsAdmin:     true,
 		LastLoginAt: now,
 	}
-	if err := conn.Create(&admin).Error; err != nil {
+	if err := identity.CreateUser(ctx, &admin); err != nil {
 		return adminSeed{}, err
 	}
 
-	token, err := model.GenerateTokenString()
+	token, err := identity.GenerateTokenString()
 	if err != nil {
 		return adminSeed{}, err
 	}
-	tokenHash := model.HashToken(token)
-	tokenRecord := model.AccessToken{
+	tokenHash := identity.HashToken(token)
+	tokenRecord := identity.AccessToken{
 		UserID:      adminUserID,
 		Name:        "integration-admin-token",
 		TokenHash:   tokenHash,
-		MaskedToken: model.MaskTokenString(token),
+		MaskedToken: identity.MaskTokenString(token),
 		IsAdmin:     true,
 	}
-	if err := conn.Create(&tokenRecord).Error; err != nil {
+	if err := identity.CreateAccessToken(ctx, &tokenRecord); err != nil {
 		return adminSeed{}, err
 	}
 
@@ -341,15 +342,15 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 		assert.InDelta(t, float64(2), nodeView["latest_support_file_count"], 1e-9)
 	})
 	t.Run("retain the last snapshot if compilation fails", func(t *testing.T) {
-		var route model.ProxyRoute
+		var route fixtures.ProxyRoute
 		require.NoError(t, db.DB(ctx).Take(&route, proxyRouteID).Error)
-		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).UpdateColumn("upstreams", "invalid JSON").Error)
+		require.NoError(t, db.DB(ctx).Model(&fixtures.ProxyRoute{}).Where("id = ?", proxyRouteID).UpdateColumn("upstreams", "invalid JSON").Error)
 		require.Error(t, publication.RefreshSiteSnapshot(ctx))
 		retained, err := publication.ActiveSiteMetadata(ctx)
 		require.NoError(t, err)
 		assert.Equal(t, configVersion, retained.Version)
 
-		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).UpdateColumn("upstreams", route.Upstreams).Error)
+		require.NoError(t, db.DB(ctx).Model(&fixtures.ProxyRoute{}).Where("id = ?", proxyRouteID).UpdateColumn("upstreams", route.Upstreams).Error)
 		require.NoError(t, publication.RefreshSiteSnapshot(ctx))
 		retained, err = publication.ActiveSiteMetadata(ctx)
 		require.NoError(t, err)
@@ -357,10 +358,10 @@ func TestCoreChainMigrationFlow(t *testing.T) {
 	})
 
 	t.Run("automatically clear the last route", func(t *testing.T) {
-		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).Update("site_name", "updated-site").Error)
+		require.NoError(t, db.DB(ctx).Model(&fixtures.ProxyRoute{}).Where("id = ?", proxyRouteID).Update("site_name", "updated-site").Error)
 		sourceRevision, _, err := publication.SiteRevisions(ctx)
 		require.NoError(t, err)
-		require.NoError(t, db.DB(ctx).Model(&model.ProxyRoute{}).Where("id = ?", proxyRouteID).Update("enabled", false).Error)
+		require.NoError(t, db.DB(ctx).Model(&fixtures.ProxyRoute{}).Where("id = ?", proxyRouteID).Update("enabled", false).Error)
 		stale, err := publication.CommitSiteSnapshot(ctx, sourceRevision, "", "", "stale")
 		require.NoError(t, err)
 		require.False(t, stale)
@@ -421,9 +422,9 @@ func TestMemoryOnlyTLSKeysAndQuarantineFlow(t *testing.T) {
 	require.Equal(t, http.StatusOK, originResp.Code)
 	originID := uint(unmarshalAPIMap(t, requireAPIOK(t, originResp).Data)["id"].(float64))
 
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	require.NoError(t, db.DB(ctx).Create(&zone).Error)
-	zoneDomain := model.ZoneDomain{ZoneID: zone.ID, Domain: "secure.example.com", CertID: &certID}
+	zoneDomain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "secure.example.com", CertID: &certID}
 	require.NoError(t, db.DB(ctx).Create(&zoneDomain).Error)
 
 	routeResp := performJSONRequest(t, engine, http.MethodPost, apiPath("/proxy-routes/"), map[string]any{

@@ -15,9 +15,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/google/uuid"
 	"gorm.io/gorm"
@@ -202,9 +203,9 @@ func inputInt(input map[string]string, key string) int {
 
 func resourceFailure(ctx context.Context, operation string, err error) *operationError {
 	switch {
-	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, repository.ErrZoneDomainNotFound):
+	case errors.Is(err, gorm.ErrRecordNotFound), errors.Is(err, cpsite.ErrZoneDomainNotFound):
 		return &operationError{http.StatusNotFound, "NOT_FOUND", "A referenced record does not exist. Resolve its ID with the corresponding list operation."}
-	case errors.Is(err, repository.ErrZoneDomainBoundToAnotherRoute):
+	case errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute):
 		return &operationError{http.StatusConflict, "DOMAIN_ALREADY_BOUND", "The domain already belongs to another site."}
 	default:
 		return operationFailed(ctx, operation, err)
@@ -223,24 +224,11 @@ func (operation binding) permitted(actor identity) bool {
 	return true
 }
 
-func (operation binding) execute(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
-	var result any
-	var failure *operationError
-	if !operation.permitted(actor) {
-		failure = &operationError{http.StatusForbidden, "INSUFFICIENT_SCOPE", "The grant does not permit this operation."}
-	} else if err := operation.Validate(input); err != nil {
-		failure = invalidArguments(err)
-	} else {
-		result, failure = operation.run(db.WithPrimaryReads(ctx), actor, input)
-		if failure == nil && operation.Effect == automationcontract.EffectWrite {
-			publication.RequestRefresh()
-		}
+func (operation binding) runValidated(ctx context.Context, actor identity, input map[string]string) (any, *operationError) {
+	result, failure := operation.run(db.WithPrimaryReads(ctx), actor, input)
+	if failure == nil && operation.Effect == automationcontract.EffectWrite {
+		publication.RequestRefresh()
 	}
-	status := "OK"
-	if failure != nil {
-		status = failure.Code
-	}
-	logger.InfoF(ctx, "Automation operation=%s user_id=%d grant_id=%s result=%s", operation.ID, actor.userID, actor.grantID, status)
 	return result, failure
 }
 
@@ -267,7 +255,7 @@ func operationFailed(ctx context.Context, operation string, err error) *operatio
 // @x-automation {"cli":"connection info","scope":"connection:read","effect":"read"}
 // @Router /api/v1/automation/connection [get]
 func connectionInfo(ctx context.Context, actor identity, _ map[string]string) (any, *operationError) {
-	setting, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
+	setting, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeySiteName)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, operationFailed(ctx, connectionOperation, err)
 	}

@@ -18,19 +18,22 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/agent"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/computepackage"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/edgeconfig"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/gin-contrib/sessions"
@@ -62,14 +65,14 @@ func setupComputeAPIRouter(t *testing.T, conn *gorm.DB) *gin.Engine {
 
 	objectstore.ResetCache()
 	t.Cleanup(objectstore.ResetCache)
-	t.Cleanup(repository.ResetSystemConfigRAMCacheForTest)
+	t.Cleanup(settings.ResetSystemConfigRAMCacheForTest)
 
 	registerOpenFlareComputeRoutes(router.Group("/d"))
 	registerOpenFlareAgentRoutes(router.Group(""))
 	return router
 }
 
-func executorCtxFromNode(n model.OpenFlareNode) cpcompute.ExecutorContext {
+func executorCtxFromNode(n fixtures.OpenFlareNode) cpcompute.ExecutorContext {
 	return cpcompute.ExecutorContext{
 		ID:                    n.ID,
 		NodeID:                n.NodeID,
@@ -82,7 +85,7 @@ func executorCtxFromNode(n model.OpenFlareNode) cpcompute.ExecutorContext {
 	}
 }
 
-func edgeRoutingCtxFromNode(n model.OpenFlareNode) cpnode.EdgeRoutingContext {
+func edgeRoutingCtxFromNode(n fixtures.OpenFlareNode) cpnode.EdgeRoutingContext {
 	return cpnode.EdgeRoutingContext{
 		ID:                    n.ID,
 		NodeID:                n.NodeID,
@@ -157,8 +160,8 @@ func TestComputeReleaseAPI(t *testing.T) {
 
 		// Embedded Edge executor and standalone Compute nodes reconcile targets and fence stale claims/sequences.
 		embedded := computeTestNode(t, "embedded-edge", "edge_node", owner.ID)
-		outsiderNode := computeTestNode(t, "outsider-compute", model.OpenFlareComputeNodeType, owner.ID+1)
-		for _, n := range []*model.OpenFlareNode{&embedded, &outsiderNode} {
+		outsiderNode := computeTestNode(t, "outsider-compute", cpnode.OpenFlareComputeNodeType, owner.ID+1)
+		for _, n := range []*fixtures.OpenFlareNode{&embedded, &outsiderNode} {
 			require.NoError(t, conn.Create(n).Error)
 			nodeID := n.NodeID
 			t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(nodeID) })
@@ -246,7 +249,7 @@ type observedRouteReplica struct {
 	DeploymentID uint
 }
 
-func flattenRollingReplicas(t *testing.T, edgeNode model.OpenFlareNode) ([]cpcompute.Release, []observedRouteReplica) {
+func flattenRollingReplicas(t *testing.T, edgeNode fixtures.OpenFlareNode) ([]cpcompute.Release, []observedRouteReplica) {
 	t.Helper()
 	releases, routes, _, err := publication.BuildRollingComputeRouting(t.Context(), edgeRoutingCtxFromNode(edgeNode))
 	require.NoError(t, err)
@@ -266,17 +269,17 @@ func flattenRollingReplicas(t *testing.T, edgeNode model.OpenFlareNode) ([]cpcom
 func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestClient, ownerID uint64, archive []byte) {
 	t.Helper()
 	admin.t = t
-	region := model.OpenFlareNodeTag{OwnerUserID: ownerID, Kind: model.NodeTagRegion, Name: "West", Slug: "west"}
+	region := fixtures.OpenFlareNodeTag{OwnerUserID: ownerID, Kind: cpnode.NodeTagRegion, Name: "West", Slug: "west"}
 	require.NoError(t, conn.Create(&region).Error)
 
-	makeExecutor := func(name string, tagged bool) (model.OpenFlareNode, computeTestClient) {
-		node := computeTestNode(t, name, model.OpenFlareComputeNodeType, ownerID)
+	makeExecutor := func(name string, tagged bool) (fixtures.OpenFlareNode, computeTestClient) {
+		node := computeTestNode(t, name, cpnode.OpenFlareComputeNodeType, ownerID)
 		node.HostFingerprint = "regional-host"
 		node.ComputeInvokeSocket = "/run/openflare-compute/function.sock"
 		node.CapabilitiesJSON = fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability)
 		require.NoError(t, conn.Create(&node).Error)
 		if tagged {
-			require.NoError(t, conn.Create(&model.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
+			require.NoError(t, conn.Create(&fixtures.OpenFlareNodeTagBinding{NodeID: node.NodeID, TagID: region.ID}).Error)
 		}
 		t.Cleanup(func() { agent.InvalidateNodeAccessTokenCache(node.NodeID) })
 		return node, computeTestClient{t: t, router: admin.router, header: "X-Agent-Token", token: node.AccessToken}
@@ -325,12 +328,12 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.Equal(t, project.ID, projects[0].ID)
 	require.Len(t, projects[0].Targets, 1)
 	require.Equal(t, old.ID, projects[0].Targets[0].DeploymentID)
-	require.ErrorIs(t, repository.DeleteOpenFlareNodeTag(t.Context(), ownerID, region.ID), repository.ErrNodeRegionInUse)
+	require.ErrorIs(t, cpnode.DeleteTag(t.Context(), ownerID, region.ID), cpnode.ErrNodeRegionInUse)
 
 	// Bind both sub-region and main-region sites.
-	regionalRoute := model.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
+	regionalRoute := fixtures.ProxyRoute{SiteName: "regional.example", UpstreamType: "compute", Enabled: true,
 		ComputeProjectID: &project.ID, ComputeRegionID: region.ID}
-	mainRoute := model.ProxyRoute{SiteName: "main.example", UpstreamType: "compute", Enabled: true,
+	mainRoute := fixtures.ProxyRoute{SiteName: "main.example", UpstreamType: "compute", Enabled: true,
 		ComputeProjectID: &project.ID, ComputeRegionID: 0}
 	require.NoError(t, conn.Create(&regionalRoute).Error)
 	require.NoError(t, conn.Create(&mainRoute).Error)
@@ -359,7 +362,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	// Replica a keeps old (#1) during drain window, then releases it once retire_at passes.
 	first.expectAssignments(a, old.ID, next.ID)
-	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", old.ID, a.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", old.ID, a.ID).
 		UpdateColumn("retire_at", time.Now().UTC().Add(-time.Second)).Error)
 	first.expectAssignments(a, next.ID)
 	second.expectAssignments(b, old.ID, next.ID)
@@ -418,7 +421,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.NoError(t, conn.Model(&mainRoute).Update("enabled", true).Error)
 
 	// Moving node a from sub-region to main region converges its running assignments.
-	require.NoError(t, conn.Where("node_id = ?", a.NodeID).Delete(&model.OpenFlareNodeTagBinding{}).Error)
+	require.NoError(t, conn.Where("node_id = ?", a.NodeID).Delete(&fixtures.OpenFlareNodeTagBinding{}).Error)
 	checkin(first)
 	first.expectAssignments(a, next.ID)
 
@@ -445,7 +448,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 		deploy(next.ID, 0, project.IntentRevision, http.StatusOK).Targets[0].ExecutorNodes)
 	selectMainNodes([]uint{main.ID}, previousRevision, http.StatusConflict)
 	checkin(mainClient)
-	var retired model.ComputePreparation
+	var retired fixtures.ComputePreparation
 	require.NoError(t, conn.Where("deployment_id = ? AND executor_node_id = ?", next.ID, main.ID).First(&retired).Error)
 	require.False(t, retired.Serving)
 	require.NotNil(t, retired.RetireAt)
@@ -473,7 +476,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	// Readiness expiry hides route while preserving published target release.
 	expiredAt := time.Now().UTC().Add(-time.Second)
-	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
 		Update("ready_until", &expiredAt).Error)
 	relAfterExpire, servingAfterExpire := flattenRollingReplicas(t, edgeNode)
 	require.NotEmpty(t, relAfterExpire)
@@ -481,7 +484,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 		require.NotEqual(t, a.ID, rep.NodeID)
 	}
 	futureReady := time.Now().UTC().Add(30 * time.Second)
-	require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ? AND executor_node_id = ?", next.ID, a.ID).
 		Update("ready_until", &futureReady).Error)
 
 	runtime := func(action string, revision uint64, status int) {
@@ -537,7 +540,7 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 
 	now := time.Now().UTC()
 	past := now.Add(-2 * time.Minute)
-	require.NoError(t, conn.Model(&model.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", project.ID).
+	require.NoError(t, conn.Model(&fixtures.ComputeDeployment{}).Where("project_id = ? AND last_targeted_at IS NOT NULL", project.ID).
 		UpdateColumn("last_targeted_at", past).Error)
 	obsolete, err := cpcompute.ListObsoletePackages(t.Context(), now, now.Add(-time.Minute), 0, 50)
 	require.NoError(t, err)
@@ -553,9 +556,9 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	admin.send(http.MethodGet, "/d/compute?search=regional%20%25&sort=updated&offset=1", "", nil, http.StatusOK).decode(&projects)
 	require.Empty(t, projects)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusConflict)
-	var storedDep model.ComputeDeployment
+	var storedDep fixtures.ComputeDeployment
 	require.NoError(t, conn.First(&storedDep, next.ID).Error)
-	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&model.ProxyRoute{}).Error)
+	require.NoError(t, conn.Where("compute_project_id = ?", project.ID).Delete(&fixtures.ProxyRoute{}).Error)
 	admin.send(http.MethodDelete, path, "", nil, http.StatusOK)
 	admin.send(http.MethodGet, path, "", nil, http.StatusNotFound)
 	var stored model.Upload
@@ -563,11 +566,11 @@ func testRegionalComputeDeploy(t *testing.T, conn *gorm.DB, admin computeTestCli
 	require.Equal(t, model.UploadStatusDeleted, stored.Status)
 }
 
-func computeTestNode(t *testing.T, name, nodeType string, ownerID uint64) model.OpenFlareNode {
+func computeTestNode(t *testing.T, name, nodeType string, ownerID uint64) fixtures.OpenFlareNode {
 	t.Helper()
-	token, err := model.GenerateTokenString()
+	token, err := identity.GenerateTokenString()
 	require.NoError(t, err)
-	return model.OpenFlareNode{
+	return fixtures.OpenFlareNode{
 		OwnerUserID: ownerID, NodeID: name, Name: name, AccessToken: token, NodeType: nodeType, Engine: "pingora",
 		CapabilitiesJSON: fmt.Sprintf("[%q]", protocol.ComputeExecutorCapability),
 	}
@@ -619,7 +622,7 @@ func (client computeTestClient) upload(basePath string, content []byte, status i
 	return client.send(http.MethodPost, basePath+"/deployments", form.FormDataContentType(), &body, status)
 }
 
-func (client computeTestClient) expectAssignments(node model.OpenFlareNode, ids ...uint) {
+func (client computeTestClient) expectAssignments(node fixtures.OpenFlareNode, ids ...uint) {
 	client.t.Helper()
 	assignments, err := cpcompute.ListAssignments(client.t.Context(), executorCtxFromNode(node))
 	require.NoError(client.t, err)
@@ -632,7 +635,7 @@ func (client computeTestClient) expectAssignments(node model.OpenFlareNode, ids 
 	require.NoError(client.t, err)
 	digest := sha256.Sum256(data)
 	path := fmt.Sprintf("/agent/config/pull?key=compute.v1&sha256=%x", digest)
-	if node.NodeType == model.OpenFlareComputeNodeType {
+	if node.NodeType == cpnode.OpenFlareComputeNodeType {
 		path = fmt.Sprintf("/agent/compute/assignments?sha256=%x", digest)
 	}
 	result := client.send(http.MethodGet, path, "", nil, http.StatusOK)

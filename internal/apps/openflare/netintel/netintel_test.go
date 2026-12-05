@@ -13,10 +13,12 @@ import (
 	"slices"
 	"testing"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
 
@@ -52,7 +54,7 @@ func TestEnrichNodeASNAndReloadFromDir(t *testing.T) {
 		t.Fatalf("unexpected lookup result: %+v", res)
 	}
 
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		NodeID: "edge-1",
 		IP:     "1.1.1.1",
 	}
@@ -70,7 +72,7 @@ func TestEnrichNodeASNAndReloadFromDir(t *testing.T) {
 func TestSyncDatasetsFromMockServer(t *testing.T) {
 	_, _, cleanup := testhelper.SetupTestEnvironment(t)
 	defer cleanup()
-	if err := db.DB(context.Background()).AutoMigrate(&model.OpenFlareNode{}); err != nil {
+	if err := db.DB(context.Background()).AutoMigrate(&fixtures.OpenFlareNode{}); err != nil {
 		t.Fatalf("automigrate node table: %v", err)
 	}
 
@@ -115,20 +117,20 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 	})
 	defer restoreEP()
 
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
 		t.Fatalf("enable network quality config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
 		t.Fatalf("save data dir config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelGeoIPSource, "fyralabs"); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelGeoIPSource, "fyralabs"); err != nil {
 		t.Fatalf("save geoip source config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelBGPToolsUA, "OpenFlare-Test/1.0"); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelBGPToolsUA, "OpenFlare-Test/1.0"); err != nil {
 		t.Fatalf("save ua config: %v", err)
 	}
 
-	node := &model.OpenFlareNode{
+	node := &cpnode.OpenFlareNode{
 		NodeID:           "node-backfill-1",
 		Name:             "backfill-edge",
 		IP:               "1.1.1.1",
@@ -137,7 +139,7 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		NodeType:         "edge_node",
 		CapabilitiesJSON: "[]",
 	}
-	if err := repository.CreateOpenFlareNode(ctx, node); err != nil {
+	if err := cpnode.CreateNode(ctx, node); err != nil {
 		t.Fatalf("create node: %v", err)
 	}
 
@@ -155,7 +157,7 @@ func TestSyncDatasetsFromMockServer(t *testing.T) {
 		t.Fatalf("expected 1 backfilled node, got %d", summary.BackfilledNodes)
 	}
 
-	updatedNode, err := repository.GetOpenFlareNodeByNodeID(ctx, "node-backfill-1")
+	updatedNode, err := cpnode.GetNodeByNodeID(ctx, "node-backfill-1")
 	if err != nil {
 		t.Fatalf("load backfilled node: %v", err)
 	}
@@ -195,10 +197,10 @@ func TestSyncDatasetsPreservesExistingTagMembersOnDownloadFailureAndReportsError
 
 	dir := t.TempDir()
 	ctx := context.Background()
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
 		t.Fatalf("enable network quality config: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
 		t.Fatalf("save data dir: %v", err)
 	}
 	existingTags := filepath.Join(dir, "bgptools-asn-tags.txt")
@@ -271,7 +273,7 @@ func TestUnloadReloadAndSyncRespectNetworkQualitySwitch(t *testing.T) {
 	restoreMgr := SetManagerForTest(pkgnetintel.NewManager())
 	defer restoreMgr()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	dir := t.TempDir()
@@ -282,10 +284,10 @@ func TestUnloadReloadAndSyncRespectNetworkQualitySwitch(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "bgptools-table.jsonl"), []byte("{\"CIDR\":\"1.1.1.0/24\",\"ASN\":13335,\"Hits\":500}\n"), 0o600); err != nil {
 		t.Fatalf("write table: %v", err)
 	}
-	if err := repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
+	if err := settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyNetIntelDataDir, dir); err != nil {
 		t.Fatalf("save data dir: %v", err)
 	}
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "true"); err != nil {
 		t.Fatalf("enable switch: %v", err)
 	}
 	if err := Reload(ctx); err != nil {
@@ -298,7 +300,7 @@ func TestUnloadReloadAndSyncRespectNetworkQualitySwitch(t *testing.T) {
 		t.Fatal("expected non-nil LookupASN after enabled reload")
 	}
 
-	if err := repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
+	if err := settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"); err != nil {
 		t.Fatalf("disable switch: %v", err)
 	}
 	if err := Reload(ctx); err != nil {

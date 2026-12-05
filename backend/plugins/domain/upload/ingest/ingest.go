@@ -13,6 +13,8 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/upload/internal/store"
+
 	"gorm.io/gorm"
 )
 
@@ -45,7 +47,7 @@ func FindByHash(ctx context.Context, hash string, size int64) (models.Upload, er
 }
 
 func ingestWithHashPolicy(ctx context.Context, req IngestRequest) (IngestResult, error) {
-	existing, err := repository.FindReusableUploadByHash(ctx, req.Hash, req.Size)
+	existing, err := store.FindReusableUploadByHash(ctx, req.Hash, req.Size)
 	if err == nil {
 		switch req.Policy {
 		case PolicyResolveExisting:
@@ -91,7 +93,7 @@ func resolveDefaultAccessMode(uploadType string, explicit *int) int {
 }
 
 func validateAllowedExtension(ctx context.Context, ext string) error {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyUploadAllowedExtensions)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyUploadAllowedExtensions)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
@@ -184,8 +186,8 @@ func cleanupUnpersistedObject(ctx context.Context, objectKey string) {
 
 func createUploadWithStats(ctx context.Context, upload *model.Upload) error {
 	// Multi-step: create upload row + apply incremental stats in one transaction.
-	return repository.RunInTransaction(ctx, func(tx *gorm.DB) error {
-		if err := repository.CreateUploadTx(tx, upload); err != nil {
+	return store.RunInTransaction(ctx, func(tx *gorm.DB) error {
+		if err := store.CreateUploadTx(tx, upload); err != nil {
 			return err
 		}
 		return applyUploadStatsDeltaTx(tx, upload, 1)

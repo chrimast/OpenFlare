@@ -39,10 +39,25 @@ func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, erro
 	return store.CountRoutesByPagesProject(ctx, projectID)
 }
 
+// CountRoutesByTunnelID counts proxy routes referencing tunnelID.
+func CountRoutesByTunnelID(ctx context.Context, tunnelID uint) (int64, error) {
+	return store.CountRoutesByTunnelID(ctx, tunnelID)
+}
+
 // SnapshotRoute provides the route and domain binding inputs for site compilation.
 type SnapshotRoute = store.SnapshotRoute
 
 // ListSnapshotRoutes lists enabled routes with their domain bindings.
 func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 	return store.ListSnapshotRoutes(ctx)
+}
+
+// DeleteUnlinkedDomain deletes an unbound domain belonging to zoneID.
+func DeleteUnlinkedDomain(ctx context.Context, zoneID, domainID uint) (bool, error) {
+	return store.DeleteUnlinkedDomain(ctx, zoneID, domainID)
+}
+
+// DomainNames returns current hostnames for the requested site domain IDs.
+func DomainNames(ctx context.Context, domainIDs []uint) (map[uint]string, error) {
+	return store.DomainNames(ctx, domainIDs)
 }

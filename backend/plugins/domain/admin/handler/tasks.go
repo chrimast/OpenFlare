@@ -68,7 +68,8 @@ func ListTaskTypes(c *gin.Context) {
 func DispatchTask(c *gin.Context) {
 	var req model.DispatchTaskRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		logger.WarnF(c.Request.Context(), "[TaskAdmin] invalid dispatch payload: %v", err)
+		response.AbortBadRequest(c, InvalidTaskParams)
 		return
 	}
 
@@ -109,7 +110,8 @@ func DispatchTask(c *gin.Context) {
 func ListTaskExecutions(c *gin.Context) {
 	var req model.ListTaskExecutionsRequest
 	if err := c.ShouldBindQuery(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		logger.WarnF(c.Request.Context(), "[TaskAdmin] invalid execution query: %v", err)
+		response.AbortBadRequest(c, InvalidTaskParams)
 		return
 	}
 
@@ -232,7 +234,8 @@ func ListSchedules(c *gin.Context) {
 func CreateSchedule(c *gin.Context) {
 	var req model.CreateScheduleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		logger.WarnF(c.Request.Context(), "[TaskAdmin] invalid create schedule payload: %v", err)
+		response.AbortBadRequest(c, InvalidTaskParams)
 		return
 	}
 
@@ -269,7 +272,8 @@ func UpdateSchedule(c *gin.Context) {
 
 	var req model.UpdateScheduleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		response.AbortBadRequest(c, err.Error())
+		logger.WarnF(c.Request.Context(), "[TaskAdmin] invalid update schedule payload: %v", err)
+		response.AbortBadRequest(c, InvalidTaskParams)
 		return
 	}
 

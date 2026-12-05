@@ -14,6 +14,7 @@ import (
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/repository/logstore"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 )
@@ -27,8 +28,8 @@ func setupPingTestDB(t *testing.T) context.Context {
 	}
 	if err := conn.AutoMigrate(
 		&model.SystemConfig{},
-		&model.OpenFlareNode{},
-		&model.OpenFlarePingTask{},
+		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlarePingTask{},
 		&analyticsmodel.NodePingRecord{},
 	); err != nil {
 		t.Fatalf("automigrate: %v", err)
@@ -61,7 +62,7 @@ func setupPingTestDB(t *testing.T) context.Context {
 func TestPingTaskCRUDReorderAndStats(t *testing.T) {
 	ctx := setupPingTestDB(t)
 
-	node := &model.OpenFlareNode{
+	node := &fixtures.OpenFlareNode{
 		NodeID:      "node-alpha",
 		Name:        "Alpha",
 		AccessToken: "tok-alpha",

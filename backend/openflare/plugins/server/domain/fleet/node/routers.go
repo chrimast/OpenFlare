@@ -62,7 +62,7 @@ func CreateNodeHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	if user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey); ok {
+	if user, ok := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey); ok {
 		input.OwnerUserID = user.ID
 	}
 	view, err := CreateNode(c.Request.Context(), input)
@@ -130,7 +130,7 @@ func SetTunnelIngressPortHandler(c *gin.Context) {
 	if !httpx.BindJSON(c, &input) {
 		return
 	}
-	user, ok := oauth.GetFromContext[*model.User](c, oauth.UserObjKey)
+	user, ok := oauth.GetFromContext[*identity.User](c, oauth.UserObjKey)
 	if !ok || user == nil {
 		response.AbortNotFound(c, errNodeNotFound)
 		return

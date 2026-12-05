@@ -13,9 +13,7 @@ import (
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
 	"github.com/Rain-kl/OpenFlare/internal/controlplane/publication"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/httpx"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/gin-gonic/gin"
@@ -36,7 +34,7 @@ type ComputeProbeInput struct {
 }
 
 func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeTaskState, error) {
-	edge, err := repository.GetOpenFlareNodeByID(ctx, input.EdgeID)
+	edge, err := cpnode.GetNodeByID(ctx, input.EdgeID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, newNotFoundError("topologyNodeNotFound")
 	}
@@ -46,14 +44,14 @@ func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeT
 	if (edge.NodeType != "" && edge.NodeType != edgeNodeType) || edge.IsQuarantined() {
 		return nil, newValidationError("topologyEdgeRequired")
 	}
-	executor, err := repository.GetOpenFlareNodeByID(ctx, input.ExecutorID)
+	executor, err := cpnode.GetNodeByID(ctx, input.ExecutorID)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, newNotFoundError("topologyNodeNotFound")
 	}
 	if err != nil {
 		return nil, err
 	}
-	if executor.NodeType != model.OpenFlareComputeNodeType || executor.IsQuarantined() {
+	if executor.NodeType != cpnode.OpenFlareComputeNodeType || executor.IsQuarantined() {
 		return nil, newValidationError("topologyComputeRequired")
 	}
 	edgeCtx := cpnode.EdgeRoutingContext{

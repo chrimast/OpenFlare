@@ -23,7 +23,7 @@ func setupOriginTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&model.Origin{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.Origin{}))
 
 	repository.SetDBForTest(sqliteDB)
 	return func() {

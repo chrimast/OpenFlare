@@ -11,9 +11,12 @@ import (
 	"time"
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 // GetTopology returns the global control-plane view of tunnels, connectors, and attachments.
@@ -22,11 +25,11 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	if err != nil {
 		return nil, err
 	}
-	connectors, err := repository.ListTunnelConnectors(ctx, 0)
+	connectors, err := cptunnel.ListTunnelConnectors(ctx, 0)
 	if err != nil {
 		return nil, err
 	}
-	attachments, err := repository.ListTunnelAttachments(ctx, 0, "")
+	attachments, err := cptunnel.ListTunnelAttachments(ctx, 0, "")
 	if err != nil {
 		return nil, err
 	}
@@ -53,7 +56,7 @@ func GetTopology(ctx context.Context) (*TunnelTopologyView, error) {
 	}, nil
 }
 
-func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDeployView, error) {
+func buildTunnelDeployView(ctx context.Context, tunnel *cptunnel.Tunnel) (*TunnelDeployView, error) {
 	serverURL := resolveControlPlaneServerURL(ctx)
 	wrapped, err := EncodeBootstrapToken(serverURL, bootstrapKindTunnel, tunnel.AccessToken)
 	if err != nil {
@@ -63,7 +66,7 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 	if serverURL == "" {
 		cmd = fmt.Sprintf("openflared --server-url <SERVER_URL> --token %s", tunnel.AccessToken)
 	}
-	boundCount, _ := repository.CountProxyRoutesByTunnelID(ctx, tunnel.ID)
+	boundCount, _ := cpsite.CountRoutesByTunnelID(ctx, tunnel.ID)
 	view := buildTunnelView(ctx, tunnel, 0, 0, boundCount)
 	return &TunnelDeployView{
 		Tunnel:         view,
@@ -76,19 +79,19 @@ func buildTunnelDeployView(ctx context.Context, tunnel *model.Tunnel) (*TunnelDe
 
 func buildTunnelView(
 	ctx context.Context,
-	tunnel *model.Tunnel,
+	tunnel *cptunnel.Tunnel,
 	onlineConnectors int,
 	activeAttachments int,
 	boundRoutesCount int64,
 ) TunnelView {
-	status := model.TunnelNodeStatusOffline
+	status := cptunnel.TunnelNodeStatusOffline
 	switch {
 	case tunnel.IsQuarantined():
-		status = model.TunnelNodeStatusQuarantined
+		status = cptunnel.TunnelNodeStatusQuarantined
 	case !tunnel.Enabled:
 		status = "disabled"
 	case onlineConnectors > 0 && activeAttachments > 0:
-		status = model.TunnelNodeStatusOnline
+		status = cptunnel.TunnelNodeStatusOnline
 	case onlineConnectors > 0:
 		status = "degraded"
 	}
@@ -122,7 +125,7 @@ func buildTunnelView(
 	}
 }
 
-func buildConnectorView(ctx context.Context, c *model.TunnelConnector, now time.Time, offlineWindow time.Duration) TunnelConnectorView {
+func buildConnectorView(ctx context.Context, c *cptunnel.Connector, now time.Time, offlineWindow time.Duration) TunnelConnectorView {
 	wsConnected := websocket.IsConnectorConnected(c.ConnectorID)
 	var connectedRelays []protocol.TunnelConnectedRelayReport
 	if trimmed := strings.TrimSpace(c.ConnectedRelaysJSON); trimmed != "" && trimmed != "[]" {
@@ -158,20 +161,20 @@ func buildConnectorView(ctx context.Context, c *model.TunnelConnector, now time.
 	}
 }
 
-func computeConnectorEffectiveStatus(c *model.TunnelConnector, wsConnected bool, now time.Time, offlineWindow time.Duration) string {
+func computeConnectorEffectiveStatus(c *cptunnel.Connector, wsConnected bool, now time.Time, offlineWindow time.Duration) string {
 	if c.IsRevoked() {
-		return model.TunnelNodeStatusQuarantined
+		return cptunnel.TunnelNodeStatusQuarantined
 	}
 	if c.Draining {
-		return model.TunnelNodeStatusDraining
+		return cptunnel.TunnelNodeStatusDraining
 	}
 	if wsConnected || (c.LastSeenAt != nil && now.Sub(*c.LastSeenAt) <= offlineWindow) {
-		return model.TunnelNodeStatusOnline
+		return cptunnel.TunnelNodeStatusOnline
 	}
-	return model.TunnelNodeStatusOffline
+	return cptunnel.TunnelNodeStatusOffline
 }
 
-func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]model.OpenFlareNode) TunnelAttachmentView {
+func buildAttachmentView(att *cptunnel.Attachment, edges map[uint]cpnode.BasicMeta) TunnelAttachmentView {
 	edge := edges[att.EdgeNodeID]
 	return TunnelAttachmentView{
 		ID:              att.ID,
@@ -192,7 +195,7 @@ func buildAttachmentView(att *model.TunnelAttachment, edges map[uint]model.OpenF
 	}
 }
 
-func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachment) (map[uint]model.OpenFlareNode, error) {
+func loadAttachmentEdges(ctx context.Context, attachments []cptunnel.Attachment) (map[uint]cpnode.BasicMeta, error) {
 	ids := make([]uint, 0)
 	for _, att := range attachments {
 		if att.EdgeNodeID != 0 {
@@ -202,19 +205,11 @@ func loadAttachmentEdges(ctx context.Context, attachments []model.TunnelAttachme
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	nodes, err := repository.ListTunnelAttachmentEdges(ctx, ids)
-	if err != nil {
-		return nil, err
-	}
-	result := make(map[uint]model.OpenFlareNode, len(nodes))
-	for _, node := range nodes {
-		result[node.ID] = node
-	}
-	return result, nil
+	return cpnode.ListBasicMetaByIDs(ctx, ids)
 }
 
 func resolveControlPlaneServerURL(ctx context.Context) string {
-	sc, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
+	sc, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyServerAddress)
 	if err != nil {
 		return ""
 	}

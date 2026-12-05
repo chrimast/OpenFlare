@@ -89,12 +89,12 @@ func TestSSLSingleRenewHandler_Execute(t *testing.T) {
 	})
 
 	t.Run("certificate provider is not ACME", func(t *testing.T) {
-		cert := &model.TLSCertificate{
+		cert := &cpcert.TLSCertificate{
 			Name:          "custom-cert",
 			Provider:      "custom",
 			PrimaryDomain: "example.com",
 		}
-		err := repository.CreateTLSCertificateRecord(ctx, cert)
+		err := cpcert.CreateCertificate(ctx, cert)
 		require.NoError(t, err)
 
 		payload, err := json.Marshal(SSLSingleRenewPayload{ID: cert.ID})
@@ -106,18 +106,18 @@ func TestSSLSingleRenewHandler_Execute(t *testing.T) {
 	})
 
 	t.Run("successful renewal", func(t *testing.T) {
-		cert := &model.TLSCertificate{
+		cert := &cpcert.TLSCertificate{
 			Name:          "acme-cert-success",
 			Provider:      tlsProviderACME,
 			PrimaryDomain: "success.example.com",
 		}
-		err := repository.CreateTLSCertificateRecord(ctx, cert)
+		err := cpcert.CreateCertificate(ctx, cert)
 		require.NoError(t, err)
 
 		// Mock obtainCertificate to succeed
-		restore := SetObtainCertificateFuncForTest(func(ctx context.Context, c *model.TLSCertificate) error {
+		restore := SetObtainCertificateFuncForTest(func(ctx context.Context, c *cpcert.TLSCertificate) error {
 			c.ApplyStatus = tlsApplyStatusReady
-			return repository.SaveTLSCertificate(ctx, c)
+			return cpcert.SaveCertificate(ctx, c)
 		})
 		defer restore()
 
@@ -128,22 +128,22 @@ func TestSSLSingleRenewHandler_Execute(t *testing.T) {
 		require.NoError(t, err)
 		assert.Contains(t, res.Message, "renewed successfully")
 
-		updated, err := repository.GetTLSCertificateByID(ctx, cert.ID)
+		updated, err := cpcert.GetCertificateByID(ctx, cert.ID)
 		require.NoError(t, err)
 		assert.Equal(t, tlsApplyStatusReady, updated.ApplyStatus)
 	})
 
 	t.Run("failed renewal in obtain", func(t *testing.T) {
-		cert := &model.TLSCertificate{
+		cert := &cpcert.TLSCertificate{
 			Name:          "acme-cert-fail",
 			Provider:      tlsProviderACME,
 			PrimaryDomain: "fail.example.com",
 		}
-		err := repository.CreateTLSCertificateRecord(ctx, cert)
+		err := cpcert.CreateCertificate(ctx, cert)
 		require.NoError(t, err)
 
 		// Mock obtainCertificate to fail
-		restore := SetObtainCertificateFuncForTest(func(ctx context.Context, c *model.TLSCertificate) error {
+		restore := SetObtainCertificateFuncForTest(func(ctx context.Context, c *cpcert.TLSCertificate) error {
 			return errors.New("ACME server timeout")
 		})
 		defer restore()
@@ -165,7 +165,7 @@ func TestSSLSingleRenewHandler_ExecuteRevokePrevious(t *testing.T) {
 	oldCertPEM, _ := generateTestCertificatePair(t, []string{"old.example.com"})
 	newCertPEM, _ := generateTestCertificatePair(t, []string{"new.example.com"})
 
-	cert := &model.TLSCertificate{
+	cert := &cpcert.TLSCertificate{
 		Name:          "Revoke Previous ACME",
 		Provider:      "acme",
 		PrimaryDomain: "old.example.com",
@@ -173,21 +173,21 @@ func TestSSLSingleRenewHandler_ExecuteRevokePrevious(t *testing.T) {
 		KeyPEM:        " ",
 		ApplyStatus:   "ready",
 	}
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, cert))
+	require.NoError(t, cpcert.CreateCertificate(ctx, cert))
 
 	var calls []string
 	var revokedPEM string
 	var revokedReason uint
 
-	restoreObtain := SetObtainCertificateFuncForTest(func(ctx context.Context, c *model.TLSCertificate) error {
+	restoreObtain := SetObtainCertificateFuncForTest(func(ctx context.Context, c *cpcert.TLSCertificate) error {
 		calls = append(calls, "obtain")
 		c.CertPEM = newCertPEM
 		c.ApplyStatus = tlsApplyStatusReady
-		return repository.SaveTLSCertificate(ctx, c)
+		return cpcert.SaveCertificate(ctx, c)
 	})
 	defer restoreObtain()
 
-	restoreRevoke := SetRevokeCertificateFuncForTest(func(_ context.Context, _ *model.TLSCertificate, targetPEM string, reason uint) error {
+	restoreRevoke := SetRevokeCertificateFuncForTest(func(_ context.Context, _ *cpcert.TLSCertificate, targetPEM string, reason uint) error {
 		calls = append(calls, "revoke")
 		revokedPEM = targetPEM
 		revokedReason = reason
@@ -219,7 +219,7 @@ func TestSSLSingleRenewHandler_ExecuteRetrySkipsReissueWhenAlreadyReplaced(t *te
 	oldCertPEM, _ := generateTestCertificatePair(t, []string{"old-retry.example.com"})
 	newCertPEM, _ := generateTestCertificatePair(t, []string{"new-retry.example.com"})
 
-	cert := &model.TLSCertificate{
+	cert := &cpcert.TLSCertificate{
 		Name:          "Retry Revoke Only",
 		Provider:      "acme",
 		PrimaryDomain: "new-retry.example.com",
@@ -227,17 +227,17 @@ func TestSSLSingleRenewHandler_ExecuteRetrySkipsReissueWhenAlreadyReplaced(t *te
 		KeyPEM:        " ",
 		ApplyStatus:   "ready",
 	}
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, cert))
+	require.NoError(t, cpcert.CreateCertificate(ctx, cert))
 
 	obtainCalled := false
-	restoreObtain := SetObtainCertificateFuncForTest(func(_ context.Context, _ *model.TLSCertificate) error {
+	restoreObtain := SetObtainCertificateFuncForTest(func(_ context.Context, _ *cpcert.TLSCertificate) error {
 		obtainCalled = true
 		return errors.New("obtain should not run on retry")
 	})
 	defer restoreObtain()
 
 	var revokedPEM string
-	restoreRevoke := SetRevokeCertificateFuncForTest(func(_ context.Context, _ *model.TLSCertificate, targetPEM string, reason uint) error {
+	restoreRevoke := SetRevokeCertificateFuncForTest(func(_ context.Context, _ *cpcert.TLSCertificate, targetPEM string, reason uint) error {
 		assert.Equal(t, acme.CRLReasonKeyCompromise, reason)
 		revokedPEM = targetPEM
 		return nil

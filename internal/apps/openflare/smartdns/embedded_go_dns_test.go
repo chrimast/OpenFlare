@@ -5,12 +5,13 @@ package smartdns
 
 import (
 	"context"
+	cpdns "github.com/Rain-kl/OpenFlare/internal/controlplane/dns/smartdns"
 	"net"
 	"testing"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/miekg/dns"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -22,10 +23,10 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	ctx := context.Background()
 
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-fast", Name: "HK Fast", IP: "203.0.113.10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-v6", Name: "HK IPv6", IP: "2001:db8::10", Status: "online", NodeType: "edge_node", LastSeenAt: &now, CapacityWeight: 100,
 	}))
 
@@ -36,18 +37,18 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	policy, err := CreatePolicy(ctx, PolicyInput{
+	policy, err := cpdns.CreatePolicy(ctx, cpdns.PolicyInput{
 		Name:         "Default Policy",
 		StrategyType: model.DNSPolicyStrategySmart,
 		ScopeType:    model.DNSPolicyScopeAll,
 		TTL:          60,
 		MaxAnswers:   1,
-		IsDefault:    boolPtr(true),
-		Config:       defaultPolicyConfig(model.DNSPolicyStrategySmart),
+		IsDefault:    new(true),
+		Config:       cpdns.DefaultPolicyConfig(model.DNSPolicyStrategySmart),
 	})
 	require.NoError(t, err)
 
-	_, err = DefaultSnapshotManager().Build(ctx)
+	_, err = defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 
 	srv := NewEmbeddedGoDNSServer("127.0.0.1:0", defaultSnapshotManager)
@@ -134,20 +135,20 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 	require.Len(t, respA2.Answer, 1)
 	assert.GreaterOrEqual(t, srv.metrics.cacheHits.Load(), uint64(1))
 
-	graph := &FlowGraph{
-		Nodes: []FlowNode{
+	graph := &cpdns.FlowGraph{
+		Nodes: []cpdns.FlowNode{
 			{ID: "in", Type: "input"},
-			{ID: "match", Type: "condition", Data: FlowNodeData{Cases: []FlowSwitchCase{
-				{ID: "exact", Match: []FlowPredicate{{Field: "ip", Values: []string{"113.108.10.5"}}}},
+			{ID: "match", Type: "condition", Data: cpdns.FlowNodeData{Cases: []cpdns.FlowSwitchCase{
+				{ID: "exact", Match: []cpdns.FlowPredicate{{Field: "ip", Values: []string{"113.108.10.5"}}}},
 				{ID: "default"},
 			}}},
-			{ID: "pinned", Type: "action", Data: FlowNodeData{
-				StrictPool: true, Filters: &PolicyFilters{NodeIDs: []string{"edge-fast"}}, TTL: intPtr(30),
+			{ID: "pinned", Type: "action", Data: cpdns.FlowNodeData{
+				StrictPool: true, Filters: &cpdns.PolicyFilters{NodeIDs: []string{"edge-fast"}}, TTL: new(30),
 			}},
-			{ID: "empty", Type: "action", Data: FlowNodeData{NoData: true}},
+			{ID: "empty", Type: "action", Data: cpdns.FlowNodeData{NoData: true}},
 			{ID: "out", Type: "output"},
 		},
-		Edges: []FlowEdge{
+		Edges: []cpdns.FlowEdge{
 			{Source: "in", Target: "match"},
 			{Source: "match", SourceHandle: "exact", Target: "pinned"},
 			{Source: "match", SourceHandle: "default", Target: "empty"},
@@ -155,11 +156,11 @@ func TestEmbeddedGoDNSServerAQuadANSAndECSScope(t *testing.T) {
 			{Source: "empty", Target: "out"},
 		},
 	}
-	_, err = UpdatePolicy(ctx, policy.ID, PolicyInput{
-		Name: policy.Name, StrategyType: model.DNSPolicyStrategyCustom, Config: PolicyConfig{Graph: graph},
+	_, err = cpdns.UpdatePolicy(ctx, policy.ID, cpdns.PolicyInput{
+		Name: policy.Name, StrategyType: model.DNSPolicyStrategyCustom, Config: cpdns.PolicyConfig{Graph: graph},
 	})
 	require.NoError(t, err)
-	_, err = DefaultSnapshotManager().Build(ctx)
+	_, err = defaultSnapshotManager.Build(ctx)
 	require.NoError(t, err)
 
 	hits := srv.metrics.cacheHits.Load()

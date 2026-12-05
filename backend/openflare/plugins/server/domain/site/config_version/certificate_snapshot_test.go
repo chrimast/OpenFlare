@@ -55,7 +55,7 @@ func TestBuildCertificateSupportFilesValidatesKeyAndOmitsPrivateKey(t *testing.T
 	assert.NotContains(t, files[0].Content, "enc:v1:")
 
 	_, wrongKeyPEM := generateTestCertKeyPairForSnapshotForDomain(t, "other.example.com")
-	require.NoError(t, db.DB(ctx).Model(&model.TLSCertificate{}).Where("id = ?", certificate.ID).Update("key_pem", wrongKeyPEM).Error)
+	require.NoError(t, db.DB(ctx).Model(&fixtures.TLSCertificate{}).Where("id = ?", certificate.ID).Update("key_pem", wrongKeyPEM).Error)
 	_, err = buildCertificateSupportFiles(ctx, []snapshotRoute{
 		{DomainCertIDs: []uint{certificate.ID}},
 	})

@@ -53,6 +53,7 @@ type Cache struct {
 	basePath   string
 	maxSize    int64 // in bytes
 	defaultTTL time.Duration
+	now        func() time.Time
 	lruEnabled bool
 
 	// LRU and Size tracking
@@ -80,6 +81,7 @@ func New(basePath string) *Cache {
 
 	c := &Cache{
 		d:          d,
+		now:        time.Now,
 		basePath:   basePath,
 		maxSize:    defaultMaxSizeMB * 1024 * 1024,  // 100MB default
 		defaultTTL: defaultTTLMinutes * time.Minute, // 60 minutes default
@@ -126,7 +128,7 @@ func (c *Cache) Set(key string, value []byte, ttl time.Duration) error {
 
 	var expiredAt time.Time
 	if ttl > 0 {
-		expiredAt = time.Now().Add(ttl)
+		expiredAt = c.now().Add(ttl)
 	}
 
 	// Prepare data layout: 8 bytes expiration timestamp + raw payload
@@ -187,7 +189,7 @@ func (c *Cache) Get(key string) ([]byte, error) {
 		c.mu.RUnlock()
 		return nil, ErrCacheMiss
 	}
-	if !item.expiredAt.IsZero() && time.Now().After(item.expiredAt) {
+	if !item.expiredAt.IsZero() && c.now().After(item.expiredAt) {
 		c.mu.RUnlock()
 		return c.getAndDeleteIfExpired(key)
 	}
@@ -241,7 +243,7 @@ func (c *Cache) getAndDeleteIfExpired(key string) ([]byte, error) {
 		_ = c.deleteUnlocked(key)
 		return nil, ErrCacheMiss
 	}
-	if !item.expiredAt.IsZero() && time.Now().After(item.expiredAt) {
+	if !item.expiredAt.IsZero() && c.now().After(item.expiredAt) {
 		_ = c.deleteUnlocked(key)
 		return nil, ErrCacheMiss
 	}
@@ -445,7 +447,7 @@ func (c *Cache) cleanExpired() {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	now := time.Now()
+	now := c.now()
 	for key, elem := range c.items {
 		item, ok := elem.Value.(*cacheItem)
 		if !ok {

@@ -142,10 +142,10 @@ func TestAccessCacheLazyRedisAttachmentAndPubSubInvalidation(t *testing.T) {
 	if err := dbConn.Save(&sc).Error; err != nil {
 		t.Fatalf("save whitelist config: %v", err)
 	}
-	if err := db.HSetJSON(ctx, repository.SystemConfigRedisHashKey, model.ConfigKeyFileAccessWhitelist, &sc); err != nil {
+	if err := db.HSetJSON(ctx, settings.SystemConfigRedisHashKey, model.ConfigKeyFileAccessWhitelist, &sc); err != nil {
 		t.Fatalf("refresh whitelist redis cache: %v", err)
 	}
-	repository.ResetSystemConfigRAMCacheForTest()
+	settings.ResetSystemConfigRAMCacheForTest()
 
 	// Publish invalidation via Redis and poll for local cache eviction.
 	PublishAccessCacheInvalidation(ctx)

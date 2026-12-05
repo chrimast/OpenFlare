@@ -23,8 +23,11 @@ import (
 	"sync"
 	"time"
 
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"gorm.io/gorm"
@@ -124,7 +127,7 @@ type syncOptions struct {
 }
 
 func readConfigValue(ctx context.Context, key string) string {
-	cfg, err := repository.GetSystemConfigByKey(ctx, key)
+	cfg, err := settings.GetSystemConfigByKey(ctx, key)
 	if err != nil {
 		if !errors.Is(err, gorm.ErrRecordNotFound) {
 			logger.WarnF(ctx, "[NetIntel] read config %s failed: %v", key, err)
@@ -159,7 +162,7 @@ func readSyncOptions(ctx context.Context) syncOptions {
 // writes manifest.json, atomically reloads the in-memory NetIntel manager, and backfills nodes missing ASN.
 func SyncDatasets(ctx context.Context, force bool) (*SyncSummary, error) {
 	started := time.Now()
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		Unload(ctx)
 		return &SyncSummary{
 			Skipped:      true,
@@ -687,7 +690,7 @@ func writeManifestAtomic(dir string, manifest *pkgnetintel.Manifest) error {
 // BackfillMissingNodeASNs resolves ASN/ASNOrg and city-level geo metadata for nodes missing ASN
 // or still relying on legacy country-centroid coordinates when geo is not manually locked.
 func BackfillMissingNodeASNs(ctx context.Context) int {
-	nodes, err := repository.ListOpenFlareNodesNeedingGeoOrASN(ctx, maxBackfillNodesBatch)
+	nodes, err := cpnode.ListOpenFlareNodesNeedingGeoOrASN(ctx, maxBackfillNodesBatch)
 	if err != nil {
 		logger.WarnF(ctx, "[NetIntel] list nodes needing ASN/geo backfill failed: %v", err)
 		return 0
@@ -700,7 +703,7 @@ func BackfillMissingNodeASNs(ctx context.Context) int {
 		if !asnChanged && !geoChanged {
 			continue
 		}
-		if err := repository.UpdateOpenFlareNodeGeoAndASN(ctx, &node); err != nil {
+		if err := cpnode.UpdateOpenFlareNodeGeoAndASN(ctx, &node); err != nil {
 			logger.WarnF(ctx, "[NetIntel] backfill node ASN/geo failed for %s: %v", node.NodeID, err)
 			continue
 		}
@@ -709,7 +712,7 @@ func BackfillMissingNodeASNs(ctx context.Context) int {
 	return updated
 }
 
-func enrichNodeCityGeo(node *model.OpenFlareNode) bool {
+func enrichNodeCityGeo(node *cpnode.OpenFlareNode) bool {
 	if node == nil || node.GeoManualOverride {
 		return false
 	}

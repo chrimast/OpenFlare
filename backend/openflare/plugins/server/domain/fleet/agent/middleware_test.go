@@ -31,9 +31,9 @@ func setupAgentAuthTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareNode{},
+		&fixtures.OpenFlareNode{},
 		&model.SystemConfig{},
-		&model.User{},
+		&fixtures.User{},
 	))
 
 	repository.SetDBForTest(sqliteDB)
@@ -71,7 +71,7 @@ func TestAuthenticateAccessToken(t *testing.T) {
 		t.Cleanup(func() {
 			tokenCache.loadNodeByToken = originalLoader
 		})
-		tokenCache.loadNodeByToken = func(context.Context, string) (*model.OpenFlareNode, error) {
+		tokenCache.loadNodeByToken = func(context.Context, string) (*cpnode.OpenFlareNode, error) {
 			t.Fatal("db should not be queried for cached token")
 			return nil, nil
 		}
@@ -153,7 +153,7 @@ func TestAgentRegisterAuthMiddleware(t *testing.T) {
 		LastSeenAt:  &now,
 		NodeType:    "edge_node",
 	}).Error)
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyAgentDiscoveryToken, "discovery-token"))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyAgentDiscoveryToken, "discovery-token"))
 
 	router := testhelper.NewTestGinEngine()
 	router.POST("/register", RegisterAuth(), func(c *gin.Context) {

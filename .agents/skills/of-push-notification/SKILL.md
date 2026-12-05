@@ -5,7 +5,7 @@ description: "Wavelet 项目专用：当需要开发或接入新的系统通知�
 
 # 新增消息推送与通知事件开发规范
 
-本技能涵盖 Wavelet 的系统通知推送开发规范。开始开发前先阅读仓库根目录 [AGENTS.md](file:///Users/ryan/DEV/Go/Wavelet/AGENTS.md)，遵守项目级核心规则。
+本技能涵盖 Wavelet 的系统通知推送开发规范。开始开发前先阅读仓库根目录 [AGENTS.md](../../../AGENTS.md)，遵守项目级核心规则。
 
 ---
 
@@ -67,8 +67,8 @@ func handleUserRegistered(ctx context.Context, event listener.UserRegistered) {
 > `EventTrigger.Trigger` 已内置异步 Goroutine 与 `context.WithoutCancel`；处理函数内直接调用即可，无需外层 `go func()`。
 
 ### 步骤 2：在 `listener/` 定义域事件并在 `register.go` 装配
-1. 在 `internal/listener/` 新增域事件类型、`Emit*` 与 `On*` 注册函数（参考 [admin_login.go](file:///Users/ryan/DEV/Go/Wavelet/internal/listener/admin_login.go)）。
-2. 在 [register.go](file:///Users/ryan/DEV/Go/Wavelet/internal/apps/admin/push/custom_events/register.go) 中注册元数据并订阅域事件：
+1. 在 `internal/listener/` 新增域事件类型、`Emit*` 与 `On*` 注册函数（参考 [admin_login.go](../../../internal/listener/admin_login.go)）。
+2. 在 [register.go](../../../internal/apps/admin/push/custom_events/register.go) 中注册元数据并订阅域事件：
 
 ```go
 func Register() {
@@ -103,7 +103,7 @@ func Register(c *gin.Context) {
 `Init` 中的 `SyncEvents` 会将 `user_registered` 元数据同步到 `w_push_events`，管理员即可在前端配置推送渠道。
 
 ### 步骤 5：编写集成测试
-在 `custom_events/` 或 `listener/` 包内添加测试，验证 `Emit*` → handler → `DefaultTrigger.Trigger` 全链路。测试 setup 须显式调用 `custom_events.Register()`（或 `bootstrap.RegisterPushDomainEvents()`）和 `push.SyncEvents`，参考 [admin_login_test.go](file:///Users/ryan/DEV/Go/Wavelet/internal/apps/admin/push/custom_events/admin_login_test.go)。
+在 `custom_events/` 或 `listener/` 包内添加测试，验证 `Emit*` → handler → `DefaultTrigger.Trigger` 全链路。测试 setup 须显式调用 `custom_events.Register()`（或 `bootstrap.RegisterPushDomainEvents()`）和 `push.SyncEvents`，参考 [admin_login_test.go](../../../internal/apps/admin/push/custom_events/admin_login_test.go)。
 
 ---
 
@@ -160,9 +160,9 @@ func Register(c *gin.Context) {
 ### 1. 禁止绕过统一触发器 (Always Use EventTrigger)
 - 所有推送请求必须经过 `EventTrigger.Trigger`，以确保进行“事件是否启用”、“目标渠道过滤”、“全局推送配置读取”及“发送日志审计”等流程。
 
-### 2. 禁止业务模块直接依赖 push (Decouple via listener)
-- `oauth`、`user` 等核心域 **不得** `import` `internal/apps/admin/push` 或 `custom_events`。
-- 跨模块通知必须通过 `internal/listener` 发射域事件；push 在 `custom_events.Register()` 中订阅。
+### 2. 禁止业务模块直接依赖 push 或传输层 (Decouple via listener)
+- `oauth`、`user`、`internal/controlplane/*` 等核心域 **不得** `import` `internal/apps/admin/push`、`custom_events` 或传输层（`websocket`/`agent`）。
+- 跨模块通知必须通过 `internal/listener` 发射域事件（仅携带轻量引用结构如 `AdminUserRef`，不反向导入 `internal/controlplane/*` 或 `internal/model`）；push 在 `custom_events.Register()` 中订阅。
 
 ### 3. 禁止 init() 与 router 副作用注册 (Explicit Bootstrap)
 - 不得在 `init()` 中调用 `RegisterBuiltInEvent` 或订阅 listener。

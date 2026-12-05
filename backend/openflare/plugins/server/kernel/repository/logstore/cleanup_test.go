@@ -22,6 +22,8 @@ import (
 // cleanupTestModels lists the tables used by log retention.
 func cleanupTestModels() []any {
 	return []any{
+		&model.SystemConfig{},
+		&analyticsmodel.UserAccessLog{},
 		&analyticsmodel.NodeAccessLog{},
 		&analyticsmodel.NodeMetricSnapshot{},
 		&analyticsmodel.NodePingRecord{},
@@ -103,6 +105,13 @@ func TestCleanupExpiredSQLite(t *testing.T) {
 		t.Fatalf("seed compute metric snapshots: %v", err)
 	}
 
+	if err := gdb.Create([]analyticsmodel.UserAccessLog{
+		{ID: 1, UserID: 1, CreatedAt: old},
+		{ID: 2, UserID: 1, CreatedAt: recent},
+	}).Error; err != nil {
+		t.Fatalf("seed user access logs: %v", err)
+	}
+
 	summary, err := CleanupExpired(ctx)
 	if err != nil {
 		t.Fatalf("CleanupExpired: %v", err)
@@ -116,8 +125,8 @@ func TestCleanupExpiredSQLite(t *testing.T) {
 	if summary.MetricRetentionDays != 3 {
 		t.Fatalf("MetricRetentionDays = %d, want 3", summary.MetricRetentionDays)
 	}
-	if summary.Deleted != 5 {
-		t.Fatalf("Deleted = %d, want 5", summary.Deleted)
+	if summary.Deleted != 6 {
+		t.Fatalf("Deleted = %d, want 6", summary.Deleted)
 	}
 
 	assertCount := func(m any, want int64, label string) {
@@ -131,6 +140,7 @@ func TestCleanupExpiredSQLite(t *testing.T) {
 		}
 	}
 	assertCount(&analyticsmodel.NodeAccessLog{}, 1, "node_access_logs")
+	assertCount(&analyticsmodel.UserAccessLog{}, 1, "user_access_logs")
 	assertCount(&analyticsmodel.NodeMetricSnapshot{}, 1, "metric_snapshots")
 	assertCount(&analyticsmodel.NetworkQualitySample{}, 1, "network_quality_samples")
 	assertCount(&analyticsmodel.DNSMetricSnapshot{}, 1, "dns_metric_snapshots")

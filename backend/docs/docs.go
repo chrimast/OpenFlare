@@ -322,6 +322,132 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/admin/automation/audit-logs": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "admin-automation"
+                ],
+                "summary": "List automation audit records",
+                "parameters": [
+                    {
+                        "maximum": 1000000,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 1,
+                        "description": "Page number",
+                        "name": "page",
+                        "in": "query"
+                    },
+                    {
+                        "maximum": 100,
+                        "minimum": 1,
+                        "type": "integer",
+                        "default": 20,
+                        "description": "Page size",
+                        "name": "page_size",
+                        "in": "query"
+                    },
+                    {
+                        "enum": [
+                            "cli",
+                            "mcp"
+                        ],
+                        "type": "string",
+                        "description": "Transport",
+                        "name": "transport",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Operation identifier",
+                        "name": "operation",
+                        "in": "query"
+                    },
+                    {
+                        "type": "integer",
+                        "description": "HTTP-equivalent status (0 if no outcome has been recorded)",
+                        "name": "status_code",
+                        "in": "query"
+                    },
+                    {
+                        "type": "boolean",
+                        "description": "Idempotent replay",
+                        "name": "replayed",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Username, request ID, target record ID or error code",
+                        "name": "search",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive start (RFC 3339)",
+                        "name": "from",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "Inclusive end (RFC 3339)",
+                        "name": "to",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_apps_openflare_automation_internal_store.AuditPage"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/admin/automation/grants": {
             "delete": {
                 "produces": [
@@ -1163,12 +1289,30 @@ const docTemplate = `{
         },
         "/api/v1/admin/logs/ws": {
             "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
                 "description": "通过 WebSocket 实时推送系统日志，需要管理员权限",
                 "tags": [
                     "admin"
                 ],
                 "summary": "系统日志实时推送",
-                "responses": {}
+                "responses": {
+                    "401": {
+                        "description": "未登录",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "无管理员权限",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
             }
         },
         "/api/v1/admin/message-gateway/channels": {
@@ -8812,7 +8956,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/controlplane_compute.Project"
+                                                "$ref": "#/definitions/apps_openflare_compute.Project"
                                             }
                                         }
                                     }
@@ -8872,7 +9016,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_compute.projectInput"
+                            "$ref": "#/definitions/apps_openflare_compute.projectInput"
                         }
                     }
                 ],
@@ -8888,7 +9032,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                            "$ref": "#/definitions/apps_openflare_compute.Project"
                                         }
                                     }
                                 }
@@ -8960,7 +9104,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                            "$ref": "#/definitions/apps_openflare_compute.Project"
                                         }
                                     }
                                 }
@@ -9090,7 +9234,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_compute.projectInput"
+                            "$ref": "#/definitions/apps_openflare_compute.projectInput"
                         }
                     }
                 ],
@@ -9106,7 +9250,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                            "$ref": "#/definitions/apps_openflare_compute.Project"
                                         }
                                     }
                                 }
@@ -9174,7 +9318,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_compute.deployTargetInput"
+                            "$ref": "#/definitions/apps_openflare_compute.deployTargetInput"
                         }
                     }
                 ],
@@ -9190,7 +9334,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                            "$ref": "#/definitions/apps_openflare_compute.Project"
                                         }
                                     }
                                 }
@@ -9282,7 +9426,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/controlplane_compute.DeploymentView"
+                                                "$ref": "#/definitions/apps_openflare_compute.DeploymentView"
                                             }
                                         }
                                     }
@@ -9392,7 +9536,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Deployment"
+                                            "$ref": "#/definitions/apps_openflare_compute.Deployment"
                                         }
                                     }
                                 }
@@ -9477,7 +9621,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.DeploymentView"
+                                            "$ref": "#/definitions/apps_openflare_compute.DeploymentView"
                                         }
                                     }
                                 }
@@ -9638,7 +9782,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_compute.revokeTarget"
+                            "$ref": "#/definitions/apps_openflare_compute.revokeTarget"
                         }
                     }
                 ],
@@ -9654,7 +9798,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                            "$ref": "#/definitions/apps_openflare_compute.Project"
                                         }
                                     }
                                 }
@@ -9728,7 +9872,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_compute.runtimeInput"
+                            "$ref": "#/definitions/apps_openflare_compute.runtimeInput"
                         }
                     }
                 ],
@@ -9744,7 +9888,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_compute.Project"
+                                            "$ref": "#/definitions/apps_openflare_compute.Project"
                                         }
                                     }
                                 }
@@ -14590,7 +14734,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/controlplane_pages.View"
+                                                "$ref": "#/definitions/apps_openflare_pages.View"
                                             }
                                         }
                                     }
@@ -14648,7 +14792,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_pages.Input"
+                            "$ref": "#/definitions/apps_openflare_pages.Input"
                         }
                     }
                 ],
@@ -14664,7 +14808,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.View"
+                                            "$ref": "#/definitions/apps_openflare_pages.View"
                                         }
                                     }
                                 }
@@ -14736,7 +14880,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/controlplane_pages.DeploymentFileView"
+                                                "$ref": "#/definitions/apps_openflare_pages.DeploymentFileView"
                                             }
                                         }
                                     }
@@ -14807,7 +14951,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.View"
+                                            "$ref": "#/definitions/apps_openflare_pages.View"
                                         }
                                     }
                                 }
@@ -14937,7 +15081,7 @@ const docTemplate = `{
                                         "data": {
                                             "type": "array",
                                             "items": {
-                                                "$ref": "#/definitions/controlplane_pages.DeploymentView"
+                                                "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
                                             }
                                         }
                                     }
@@ -15018,7 +15162,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.DeploymentView"
+                                            "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
                                         }
                                     }
                                 }
@@ -15085,7 +15229,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_pages.UploadFromURLInput"
+                            "$ref": "#/definitions/apps_openflare_pages.UploadFromURLInput"
                         }
                     }
                 ],
@@ -15101,7 +15245,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.DeploymentView"
+                                            "$ref": "#/definitions/apps_openflare_pages.DeploymentView"
                                         }
                                     }
                                 }
@@ -15178,7 +15322,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.View"
+                                            "$ref": "#/definitions/apps_openflare_pages.View"
                                         }
                                     }
                                 }
@@ -15313,7 +15457,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.SourceView"
+                                            "$ref": "#/definitions/apps_openflare_pages.SourceView"
                                         }
                                     }
                                 }
@@ -15383,7 +15527,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
+                                            "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
                                         }
                                     }
                                 }
@@ -15459,7 +15603,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.SourceView"
+                                            "$ref": "#/definitions/apps_openflare_pages.SourceView"
                                         }
                                     }
                                 }
@@ -15524,7 +15668,7 @@ const docTemplate = `{
                         "name": "request",
                         "in": "body",
                         "schema": {
-                            "$ref": "#/definitions/controlplane_pages.SourceSyncInput"
+                            "$ref": "#/definitions/apps_openflare_pages.SourceSyncInput"
                         }
                     }
                 ],
@@ -15540,7 +15684,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.SourceActionReceipt"
+                                            "$ref": "#/definitions/apps_openflare_pages.SourceActionReceipt"
                                         }
                                     }
                                 }
@@ -15612,7 +15756,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_pages.SourceUpdateInput"
+                            "$ref": "#/definitions/apps_openflare_pages.SourceUpdateInput"
                         }
                     }
                 ],
@@ -15628,7 +15772,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.SourceUpdateResult"
+                                            "$ref": "#/definitions/apps_openflare_pages.SourceUpdateResult"
                                         }
                                     }
                                 }
@@ -15694,7 +15838,7 @@ const docTemplate = `{
                         "in": "body",
                         "required": true,
                         "schema": {
-                            "$ref": "#/definitions/controlplane_pages.Input"
+                            "$ref": "#/definitions/apps_openflare_pages.Input"
                         }
                     }
                 ],
@@ -15710,7 +15854,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/controlplane_pages.View"
+                                            "$ref": "#/definitions/apps_openflare_pages.View"
                                         }
                                     }
                                 }
@@ -15737,6 +15881,303 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/performance-policies": {
+            "get": {
+                "description": "The default policy is inherited by nodes without an explicit assignment.",
+                "tags": [
+                    "Performance Policies"
+                ],
+                "summary": "List OpenFlare Edge performance policies",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_performance.PolicyList"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            },
+            "post": {
+                "tags": [
+                    "Performance Policies"
+                ],
+                "summary": "Create an OpenFlare Edge performance policy",
+                "parameters": [
+                    {
+                        "description": "Policy name and parameters",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_performance.policyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_performance.PolicyView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/performance-policies/{id}/assign": {
+            "post": {
+                "tags": [
+                    "Performance Policies"
+                ],
+                "summary": "Assign an OpenFlare Edge performance policy to a set of nodes",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Policy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Selected OpenFlare Edge node IDs",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_performance.assignmentRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "The default performance policy is inherited automatically",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/performance-policies/{id}/delete": {
+            "post": {
+                "tags": [
+                    "Performance Policies"
+                ],
+                "summary": "Delete an OpenFlare Edge performance policy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Policy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "The default performance policy is inherited automatically",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/performance-policies/{id}/update": {
+            "post": {
+                "tags": [
+                    "Performance Policies"
+                ],
+                "summary": "Update an OpenFlare Edge performance policy",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "Policy ID",
+                        "name": "id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Policy name and parameters",
+                        "name": "request",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_performance.policyRequest"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_performance.PolicyView"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -25134,303 +25575,6 @@ const docTemplate = `{
                 }
             }
         },
-        "/d/performance-policies": {
-            "get": {
-                "description": "The default policy is inherited by nodes without an explicit assignment.",
-                "tags": [
-                    "Performance Policies"
-                ],
-                "summary": "List OpenFlare Edge performance policies",
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/apps_openflare_performance.PolicyList"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            },
-            "post": {
-                "tags": [
-                    "Performance Policies"
-                ],
-                "summary": "Create an OpenFlare Edge performance policy",
-                "parameters": [
-                    {
-                        "description": "Policy name and parameters",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/apps_openflare_performance.policyRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/apps_openflare_performance.PolicyView"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/d/performance-policies/{id}/assign": {
-            "post": {
-                "tags": [
-                    "Performance Policies"
-                ],
-                "summary": "Assign an OpenFlare Edge performance policy to a set of nodes",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Policy ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Selected OpenFlare Edge node IDs",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/apps_openflare_performance.assignmentRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "409": {
-                        "description": "The default performance policy is inherited automatically",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/d/performance-policies/{id}/delete": {
-            "post": {
-                "tags": [
-                    "Performance Policies"
-                ],
-                "summary": "Delete an OpenFlare Edge performance policy",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Policy ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "409": {
-                        "description": "The default performance policy is inherited automatically",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
-        "/d/performance-policies/{id}/update": {
-            "post": {
-                "tags": [
-                    "Performance Policies"
-                ],
-                "summary": "Update an OpenFlare Edge performance policy",
-                "parameters": [
-                    {
-                        "type": "integer",
-                        "description": "Policy ID",
-                        "name": "id",
-                        "in": "path",
-                        "required": true
-                    },
-                    {
-                        "description": "Policy name and parameters",
-                        "name": "request",
-                        "in": "body",
-                        "required": true,
-                        "schema": {
-                            "$ref": "#/definitions/apps_openflare_performance.policyRequest"
-                        }
-                    }
-                ],
-                "responses": {
-                    "200": {
-                        "description": "OK",
-                        "schema": {
-                            "allOf": [
-                                {
-                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                                },
-                                {
-                                    "type": "object",
-                                    "properties": {
-                                        "data": {
-                                            "$ref": "#/definitions/apps_openflare_performance.PolicyView"
-                                        }
-                                    }
-                                }
-                            ]
-                        }
-                    },
-                    "400": {
-                        "description": "Bad Request",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "401": {
-                        "description": "Unauthorized",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "404": {
-                        "description": "Not Found",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    },
-                    "500": {
-                        "description": "Internal Server Error",
-                        "schema": {
-                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
-                        }
-                    }
-                }
-            }
-        },
         "/f/{id}": {
             "get": {
                 "description": "根据文件 ID 获取并提供已上传的临时或正式文件，若配置了缓存则优先走本地缓存，否则从 S3 等后端存储读取并流式返回",
@@ -25483,6 +25627,32 @@ const docTemplate = `{
                     },
                     "500": {
                         "description": "服务内部错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/readyz": {
+            "get": {
+                "description": "检查进程未处于关闭阶段且数据库/Redis 依赖连通，用于负载均衡就绪探测",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "health"
+                ],
+                "summary": "服务就绪检查",
+                "responses": {
+                    "200": {
+                        "description": "服务就绪",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "服务未就绪或正在关闭",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }

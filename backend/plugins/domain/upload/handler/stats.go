@@ -33,7 +33,7 @@ type fileStatsResponse struct {
 }
 
 func loadUploadStatsSummary(ctx context.Context) (fileStatsResponse, error) {
-	stats, err := repository.ListUploadStats(ctx)
+	stats, err := store.ListUploadStats(ctx)
 	if err != nil {
 		logger.ErrorF(ctx, "Failed to query upload statistics: %v", err)
 		return fileStatsResponse{}, internalError(errQueryFileStatsFailed, err)
@@ -110,4 +110,9 @@ func aggregateUploadStats(stats []model.UploadStat, now time.Time) fileStatsResp
 		Categories: categoryItems,
 		Types:      types,
 	}
+}
+
+// CountActiveUploads counts files included in upload statistics.
+func CountActiveUploads(ctx context.Context) (int64, error) {
+	return store.CountActiveUploads(ctx)
 }

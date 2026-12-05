@@ -13,10 +13,11 @@ import (
 	"sync"
 
 	geodata "github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip/data"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/google/uuid"
@@ -66,7 +67,7 @@ func SetManagerForTest(mgr *pkgnetintel.Manager) func() {
 }
 
 func resolveDataDir(ctx context.Context) string {
-	cfg, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir)
+	cfg, err := settings.GetSystemConfigByKey(ctx, model.ConfigKeyNetIntelDataDir)
 	if err == nil && strings.TrimSpace(cfg.Value) != "" {
 		return strings.TrimSpace(cfg.Value)
 	}
@@ -86,7 +87,7 @@ func readFallbackCountryMMDB() []byte {
 func Init(ctx context.Context) error {
 	initOnce.Do(func() {
 		startReloadSubscriber(ctx)
-		if !repository.IsNetworkQualityEnabled(ctx) {
+		if !settings.IsNetworkQualityEnabled(ctx) {
 			logger.InfoF(ctx, "[NetIntel] skipped initial dataset load because network quality analysis is disabled")
 			return
 		}
@@ -104,7 +105,7 @@ func Init(ctx context.Context) error {
 // Reload reloads the active NetIntel databases from disk and broadcasts the update over Redis.
 // When network quality analysis is disabled, it unloads any in-memory datasets instead.
 func Reload(ctx context.Context) error {
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		Unload(ctx)
 		return nil
 	}
@@ -165,7 +166,7 @@ func startReloadSubscriber(ctx context.Context) {
 		subCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 		channel := db.PrefixedKey(reloadPubSubChannel)
 		sub := client.Subscribe(subCtx, channel)
-		lifecycle.OnShutdown("netintel dataset reload subscriber", func(context.Context) error {
+		lifecycle.OnShutdownPhase("netintel dataset reload subscriber", lifecycle.PhaseInfra, func(context.Context) error {
 			cancel()
 			return sub.Close()
 		})
@@ -184,7 +185,7 @@ func startReloadSubscriber(ctx context.Context) {
 					unloadLocal(subCtx)
 					continue
 				}
-				if !repository.IsNetworkQualityEnabled(subCtx) {
+				if !settings.IsNetworkQualityEnabled(subCtx) {
 					unloadLocal(subCtx)
 					continue
 				}
@@ -241,7 +242,7 @@ func DataDir() string {
 
 // EnrichNodeASN populates ASN and ASNOrg on node using the active NetIntel databases.
 // Returns true when either field changed.
-func EnrichNodeASN(node *model.OpenFlareNode) bool {
+func EnrichNodeASN(node *cpnode.OpenFlareNode) bool {
 	if node == nil {
 		return false
 	}

@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package security
 
 import (
 	"context"
@@ -22,7 +22,7 @@ func setupWAFBindingsTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&model.OpenFlareWAFRuleGroupBinding{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.OpenFlareWAFRuleGroupBinding{}))
 
 	SetDBForTest(sqliteDB)
 	return func() {
@@ -37,15 +37,15 @@ func TestReplaceOpenFlareWAFRuleGroupBindingsAfterExplicitHighID(t *testing.T) {
 
 	conn := DB(ctx)
 	require.NotNil(t, conn)
-	require.NoError(t, conn.Create(&model.OpenFlareWAFRuleGroupBinding{
+	require.NoError(t, conn.Create(&fixtures.OpenFlareWAFRuleGroupBinding{
 		ID:           50,
 		RuleGroupID:  1,
 		ProxyRouteID: 1,
 	}).Error)
 
-	require.NoError(t, ReplaceOpenFlareWAFRuleGroupBindings(ctx, 2, []uint{2, 3}))
+	require.NoError(t, ReplaceWAFRuleGroupBindings(ctx, 2, []uint{2, 3}))
 
-	var bindings []model.OpenFlareWAFRuleGroupBinding
+	var bindings []fixtures.OpenFlareWAFRuleGroupBinding
 	require.NoError(t, conn.Where("rule_group_id = ?", 2).Order("proxy_route_id asc").Find(&bindings).Error)
 	require.Len(t, bindings, 2)
 	assert.Equal(t, uint(2), bindings[0].ProxyRouteID)

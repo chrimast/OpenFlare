@@ -123,7 +123,7 @@ func setupSyncTestDB(t *testing.T) func() {
 		DisableForeignKeyConstraintWhenMigrating: true,
 	})
 	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(&model.ProxyRoute{}, &model.Zone{}, &model.ZoneDomain{}, &model.SystemConfig{}))
+	require.NoError(t, sqliteDB.AutoMigrate(&fixtures.ProxyRoute{}, &fixtures.Zone{}, &fixtures.ZoneDomain{}, &model.SystemConfig{}))
 
 	repository.SetDBForTest(sqliteDB)
 	repository.SetSystemConfigService(testhelper.NewMockSystemConfigService(sqliteDB))
@@ -133,7 +133,7 @@ func setupSyncTestDB(t *testing.T) func() {
 	}
 }
 
-func createRouteZoneDomain(t *testing.T, ctx context.Context, route *model.ProxyRoute, domain string) {
+func createRouteZoneDomain(t *testing.T, ctx context.Context, route *cpsite.ProxyRoute, domain string) {
 	t.Helper()
 	zone := &model.Zone{Domain: fmt.Sprintf("zone-%d.example", route.ID)}
 	require.NoError(t, repository.DB(ctx).Create(zone).Error)
@@ -161,7 +161,7 @@ func backupUptimeKumaConfig(ctx context.Context) func() {
 
 	oldValues := make(map[string]string)
 	for _, key := range configs {
-		config, _ := repository.GetSystemConfigByKey(ctx, key)
+		config, _ := settings.GetSystemConfigByKey(ctx, key)
 		oldValues[key] = config.Value
 	}
 
@@ -175,7 +175,7 @@ func backupUptimeKumaConfig(ctx context.Context) func() {
 
 // setTestConfig 设置测试配置的辅助函数（不存在则创建）
 func setTestConfig(ctx context.Context, key, value string) {
-	_ = repository.SaveOrUpdateSystemConfig(ctx, key, value)
+	_ = settings.SaveOrUpdateSystemConfig(ctx, key, value)
 }
 
 func TestSyncToUptimeKumaDisabled(t *testing.T) {
@@ -201,28 +201,28 @@ func TestSyncToUptimeKumaSuccess(t *testing.T) {
 
 	require.NoError(t, repository.DB(ctx).Where("1 = 1").Delete(&model.ProxyRoute{}).Error)
 
-	routeA := &model.ProxyRoute{
+	routeA := &cpsite.ProxyRoute{
 		SiteName:    "site-a",
 		OriginURL:   "http://10.0.0.1",
 		Enabled:     true,
 		EnableHTTPS: false,
 	}
-	routeB := &model.ProxyRoute{
+	routeB := &cpsite.ProxyRoute{
 		SiteName:    "site-b",
 		OriginURL:   "https://10.0.0.2",
 		Enabled:     true,
 		EnableHTTPS: true,
 	}
-	routeC := &model.ProxyRoute{
+	routeC := &cpsite.ProxyRoute{
 		SiteName:    "site-c",
 		OriginURL:   "http://10.0.0.3",
 		Enabled:     false,
 		EnableHTTPS: false,
 	}
 
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeA))
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeB))
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeC))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeA))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeB))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeC))
 	createRouteZoneDomain(t, ctx, routeA, "site-a.com")
 	createRouteZoneDomain(t, ctx, routeB, "site-b.com")
 	createRouteZoneDomain(t, ctx, routeC, "site-c.com")
@@ -310,21 +310,21 @@ func TestSyncToUptimeKumaSelectedScope(t *testing.T) {
 
 	require.NoError(t, repository.DB(ctx).Where("1 = 1").Delete(&model.ProxyRoute{}).Error)
 
-	routeA := &model.ProxyRoute{
+	routeA := &cpsite.ProxyRoute{
 		SiteName:    "site-a",
 		OriginURL:   "http://10.0.0.1",
 		Enabled:     true,
 		EnableHTTPS: false,
 	}
-	routeB := &model.ProxyRoute{
+	routeB := &cpsite.ProxyRoute{
 		SiteName:    "site-b",
 		OriginURL:   "http://10.0.0.2",
 		Enabled:     true,
 		EnableHTTPS: false,
 	}
 
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeA))
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, routeB))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeA))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, routeB))
 	createRouteZoneDomain(t, ctx, routeA, "site-a.com")
 	createRouteZoneDomain(t, ctx, routeB, "site-b.com")
 

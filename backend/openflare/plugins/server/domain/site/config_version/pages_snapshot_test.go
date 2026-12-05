@@ -28,7 +28,7 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 		(id, project_id, deployment_number, checksum, status, artifact_path, file_count, total_size)
 		VALUES (?, ?, 1, ?, 'active', '', 1, 12)`, deploymentID, projectID, checksum).Error)
 
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName:       "speedtest",
 		OriginURL:      "openflare-pages://project/901",
 		Upstreams:      `["openflare-pages://project/901"]`,
@@ -36,7 +36,7 @@ func TestBuildSnapshotRoutesPages(t *testing.T) {
 		UpstreamType:   "pages",
 		PagesProjectID: &projectID,
 	}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "speedtest.arctel.net")
 
 	bundle, err := buildCurrentConfigBundle(ctx)
@@ -67,11 +67,11 @@ func TestComputeRouteSnapshotContainsBindingAndClosedFallback(t *testing.T) {
 	t.Cleanup(setupConfigVersionTestDB(t))
 	ctx := t.Context()
 	projectID := uint(23)
-	route := &model.ProxyRoute{
+	route := &cpsite.ProxyRoute{
 		SiteName: "function", OriginURL: "http://previous.example.com", Enabled: true,
 		UpstreamType: edgeconfig.UpstreamTypeCompute, ComputeProjectID: &projectID,
 	}
-	require.NoError(t, repository.CreateProxyRouteRecord(ctx, route))
+	require.NoError(t, cpsite.CreateProxyRouteRecord(ctx, route))
 	createSnapshotZoneDomains(t, ctx, route, "function.arctel.net")
 	bundle, err := buildCurrentConfigBundle(ctx)
 	require.NoError(t, err)

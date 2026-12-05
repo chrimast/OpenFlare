@@ -6,6 +6,7 @@ package compute
 import (
 	"context"
 	"fmt"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"testing"
 	"time"
 
@@ -25,7 +26,7 @@ func TestComputeDomainLifecycleAndFencingDualDB(t *testing.T) {
 		project, err := CreateProject(ctx, ownerID, "dual-db-app")
 		require.NoError(t, err)
 
-		execNode := model.OpenFlareNode{
+		execNode := fixtures.OpenFlareNode{
 			NodeID:           "compute-dual",
 			Name:             "Compute Dual",
 			OwnerUserID:      ownerID,
@@ -36,7 +37,7 @@ func TestComputeDomainLifecycleAndFencingDualDB(t *testing.T) {
 		}
 		require.NoError(t, conn.Create(&execNode).Error)
 
-		otherExec := model.OpenFlareNode{
+		otherExec := fixtures.OpenFlareNode{
 			NodeID:           "compute-other",
 			Name:             "Compute Other",
 			OwnerUserID:      99,
@@ -47,7 +48,7 @@ func TestComputeDomainLifecycleAndFencingDualDB(t *testing.T) {
 		}
 		require.NoError(t, conn.Create(&otherExec).Error)
 
-		dep := model.ComputeDeployment{
+		dep := fixtures.ComputeDeployment{
 			ProjectID:     project.ID,
 			UploadID:      1001,
 			Runtime:       "wasi-http",

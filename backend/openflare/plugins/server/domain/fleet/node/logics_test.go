@@ -36,9 +36,9 @@ func setupNodeTestDB(t *testing.T) func() {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.OpenFlareNode{},
-		&model.OpenFlareNodeTag{},
-		&model.OpenFlareNodeTagBinding{},
+		&fixtures.OpenFlareNode{},
+		&fixtures.OpenFlareNodeTag{},
+		&fixtures.OpenFlareNodeTagBinding{},
 		&model.SystemConfig{},
 		&model.OpenFlareApplyLog{},
 		&model.OpenFlareNodeSystemProfile{},
@@ -70,7 +70,7 @@ func TestCreateEdgeNode(t *testing.T) {
 	assert.Equal(t, "edge_node", view.NodeType)
 	assert.Equal(t, nodeStatusPending, view.Status)
 	assert.True(t, view.AutoUpdateEnabled)
-	assert.Equal(t, model.DefaultTunnelIngressPort, view.TunnelIngressPort)
+	assert.Equal(t, cpnode.DefaultTunnelIngressPort, view.TunnelIngressPort)
 }
 
 func TestCreateNodeDefaultsToEdgeNode(t *testing.T) {
@@ -146,7 +146,7 @@ func TestDeleteNode(t *testing.T) {
 	require.NoError(t, err)
 
 	require.NoError(t, DeleteNode(ctx, created.ID))
-	_, err = repository.GetOpenFlareNodeByID(ctx, created.ID)
+	_, err = cpnode.GetNodeByID(ctx, created.ID)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, gorm.ErrRecordNotFound)
 }
@@ -199,7 +199,7 @@ func TestBootstrapTokenLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotEqual(t, first.DiscoveryToken, rotated.DiscoveryToken)
 	// 验证令牌已保存到 SystemConfig
-	savedToken, err := repository.GetSystemConfigByKey(ctx, model.ConfigKeyAgentDiscoveryToken)
+	savedToken, err := infrasettings.GetSystemConfigByKey(ctx, model.ConfigKeyAgentDiscoveryToken)
 	require.NoError(t, err)
 	assert.Equal(t, rotated.DiscoveryToken, savedToken.Value)
 }
@@ -225,10 +225,10 @@ func TestRequestAgentUpdateWithPreviewTag(t *testing.T) {
 
 	created, err := CreateNode(ctx, Input{Name: "edge-update-agent", NodeType: "edge_node"})
 	require.NoError(t, err)
-	record, err := repository.GetOpenFlareNodeByID(ctx, created.ID)
+	record, err := cpnode.GetNodeByID(ctx, created.ID)
 	require.NoError(t, err)
 	record.CapabilitiesJSON = "[\"edge_self_update_v1\"]"
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, record, "capabilities_json"))
+	require.NoError(t, cpnode.UpdateNodeFields(ctx, record, "capabilities_json"))
 
 	originalClient := setReleaseHTTPClientForTest(&http.Client{
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
@@ -329,15 +329,15 @@ func TestGetObservabilityStub(t *testing.T) {
 
 func TestComputeNodeStatus(t *testing.T) {
 	now := time.Now()
-	pending := &model.OpenFlareNode{}
+	pending := &cpnode.OpenFlareNode{}
 	assert.Equal(t, nodeStatusPending, computeNodeStatus(pending))
 
-	online := &model.OpenFlareNode{LastSeenAt: &now}
+	online := &cpnode.OpenFlareNode{LastSeenAt: &now}
 	assert.Equal(t, nodeStatusOnline, computeNodeStatus(online))
 
 	// computeNodeStatus 使用默认阈值 60 秒
 	offlineAt := now.Add(-61 * time.Second)
-	offline := &model.OpenFlareNode{LastSeenAt: &offlineAt}
+	offline := &cpnode.OpenFlareNode{LastSeenAt: &offlineAt}
 	assert.Equal(t, nodeStatusOffline, computeNodeStatus(offline))
 }
 
@@ -380,11 +380,11 @@ func TestRequestPingoraUpdatePinsLatestEdgeRelease(t *testing.T) {
 	_, err = RequestAgentUpdate(ctx, created.ID, AgentUpdateInput{})
 	require.ErrorContains(t, err, errEdgeUpdateUnsupported)
 
-	record, err := repository.GetOpenFlareNodeByID(ctx, created.ID)
+	record, err := cpnode.GetNodeByID(ctx, created.ID)
 	require.NoError(t, err)
 	record.CapabilitiesJSON = "[\"edge_self_update_v1\"]"
 	record.Version = "0.2.0-rc.1"
-	require.NoError(t, repository.UpdateOpenFlareNodeFields(ctx, record, "capabilities_json", "version"))
+	require.NoError(t, cpnode.UpdateNodeFields(ctx, record, "capabilities_json", "version"))
 
 	original := setReleaseHTTPClientForTest(&http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 		assert.Equal(t, "https://api.github.com/repos/Rain-kl/OpenFlare/releases?per_page=100", req.URL.String())
@@ -443,15 +443,15 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 	ctx := context.Background()
 	conn := db.DB(ctx)
 	require.NotNil(t, conn)
-	node := model.OpenFlareNode{
+	node := fixtures.OpenFlareNode{
 		NodeID: "edge-l4-port", Name: "edge-l4-port", OwnerUserID: 7,
 		NodeType: "edge_node", Engine: "pingora", TunnelIngressPort: 7443,
 	}
 	require.NoError(t, conn.Create(&node).Error)
-	tun := model.Tunnel{OwnerUserID: 7, TunnelID: "tun-port", Name: "tun-port", Enabled: true}
+	tun := fixtures.Tunnel{OwnerUserID: 7, TunnelID: "tun-port", Name: "tun-port", Enabled: true}
 	require.NoError(t, conn.Create(&tun).Error)
-	svc := model.TunnelService{
-		TunnelID: tun.ID, Name: "ssh", ServiceType: model.TunnelTransportTCP,
+	svc := fixtures.TunnelService{
+		TunnelID: tun.ID, Name: "ssh", ServiceType: cptunnel.TunnelTransportTCP,
 		EdgeNodeID: node.ID, ListenPort: 2222, TargetAddr: "127.0.0.1:22", Enabled: true,
 	}
 	require.NoError(t, conn.Create(&svc).Error)
@@ -465,7 +465,7 @@ func TestSetTunnelIngressPortRejectsL4Conflict(t *testing.T) {
 	require.NoError(t, conn.Model(&tun).Update("region_id", main).Error)
 	require.NoError(t, conn.Model(&svc).Updates(map[string]any{
 		"edge_node_id": 0,
-		"listen_port":  model.DefaultTunnelIngressPort,
+		"listen_port":  cpnode.DefaultTunnelIngressPort,
 	}).Error)
 	created, err := CreateNode(ctx, Input{Name: "new-edge", OwnerUserID: 7})
 	require.NoError(t, err)

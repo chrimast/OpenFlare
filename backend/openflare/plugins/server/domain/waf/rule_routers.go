@@ -28,9 +28,9 @@ func handleWAFError(c *gin.Context, err error, notFoundMessage string) bool {
 	switch {
 	case errors.As(err, &validation):
 		response.AbortBadRequest(c, validation.Error())
-	case errors.Is(err, model.ErrWAFRuleRevisionConflict):
+	case errors.Is(err, cpsecurity.ErrWAFRuleRevisionConflict):
 		response.AbortConflict(c, "Rule was updated by another operation; reload it")
-	case errors.Is(err, repository.ErrAttackGroupReferenced), errors.Is(err, errIPGroupReferenced):
+	case errors.Is(err, cpsecurity.ErrAttackGroupReferenced), errors.Is(err, errIPGroupReferenced):
 		response.AbortConflict(c, err.Error())
 	case errors.Is(err, gorm.ErrRecordNotFound):
 		response.AbortNotFound(c, notFoundMessage)

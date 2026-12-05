@@ -89,7 +89,7 @@ var LogDBSwitchMeta = task.TaskMeta{
 	Name:         "Switch log database",
 	Description:  "Copy log data and switch the log database on success; log writes are paused during migration",
 	SupportsTime: false,
-	MaxRetry:     task.DefaultMaxRetry,
+	MaxRetry:     0,
 	Queue:        task.QueueDefault,
 	Retryable:    true,
 	Params: []task.TaskParam{
@@ -133,7 +133,7 @@ type UptimeKumaSyncHandler struct{}
 
 // Execute runs Uptime Kuma sync when integration is enabled and the interval has elapsed.
 func (h *UptimeKumaSyncHandler) Execute(ctx context.Context, _ []byte) (*task.TaskResult, error) {
-	enabled, err := repository.GetBoolByKey(ctx, model.ConfigKeyUptimeKumaEnabled)
+	enabled, err := settings.GetBoolByKey(ctx, model.ConfigKeyUptimeKumaEnabled)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.ErrorF(ctx, "[OpenFlareTasks] failed to read Uptime Kuma enabled flag: %v", err)
 		return nil, err
@@ -144,7 +144,7 @@ func (h *UptimeKumaSyncHandler) Execute(ctx context.Context, _ []byte) (*task.Ta
 		return &task.TaskResult{Message: msg}, nil
 	}
 
-	interval, err := repository.GetIntByKey(ctx, model.ConfigKeyUptimeKumaSyncInterval)
+	interval, err := settings.GetIntByKey(ctx, model.ConfigKeyUptimeKumaSyncInterval)
 	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 		logger.ErrorF(ctx, "[OpenFlareTasks] failed to read Uptime Kuma sync interval: %v", err)
 	}

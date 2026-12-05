@@ -15,10 +15,10 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/node"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/tunnel"
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 )
 
 const (
@@ -70,7 +70,7 @@ type Snapshot struct {
 }
 
 func read(ctx context.Context) (*Snapshot, error) {
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -99,8 +99,8 @@ func read(ctx context.Context) (*Snapshot, error) {
 	return snapshot, nil
 }
 
-func filterEligibleComputeObservations(nodes []model.OpenFlareNode, pathObs []cpobs.ComputePathObservation) []cpobs.ComputePathObservation {
-	nodesByID := make(map[uint]model.OpenFlareNode, len(nodes))
+func filterEligibleComputeObservations(nodes []cpnode.OpenFlareNode, pathObs []cpobs.ComputePathObservation) []cpobs.ComputePathObservation {
+	nodesByID := make(map[uint]cpnode.OpenFlareNode, len(nodes))
 	for _, item := range nodes {
 		nodesByID[item.ID] = item
 	}
@@ -129,7 +129,7 @@ func nodeID(kind string, id uint) string {
 }
 
 func (s *Snapshot) addNodes(
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	tunnels *tunnel.TunnelTopologyView,
 	pathObs []cpobs.ComputePathObservation,
 	computeSessions []cpcompute.EdgeSession,
@@ -167,7 +167,7 @@ func (s *Snapshot) addNodes(
 		diag := ""
 		switch item.NodeType {
 		case "edge_node", "":
-		case model.OpenFlareComputeNodeType:
+		case cpnode.OpenFlareComputeNodeType:
 			kind = "compute"
 			access, diag = computeAccess(item, edgeHosts[item.OwnerUserID], obsByCompute[item.ID], sessionsByCompute[item.ID], now)
 		default:
@@ -193,7 +193,7 @@ func (s *Snapshot) addNodes(
 }
 
 func computeAccess(
-	item model.OpenFlareNode,
+	item cpnode.OpenFlareNode,
 	onlineEdgeHosts map[string]bool,
 	observations []cpobs.ComputePathObservation,
 	attachments []cpcompute.EdgeSession,
@@ -245,7 +245,7 @@ func computeAccess(
 }
 
 func (s *Snapshot) addLinks(
-	nodes []model.OpenFlareNode,
+	nodes []cpnode.OpenFlareNode,
 	tunnels *tunnel.TunnelTopologyView,
 	pathObs []cpobs.ComputePathObservation,
 	computeSessions []cpcompute.EdgeSession,
@@ -311,7 +311,7 @@ func buildTunnelAttachmentLink(att tunnel.TunnelAttachmentView, known map[string
 	}
 	if att.LeaseExpiresAt != nil && att.LeaseExpiresAt.After(now) {
 		link.Status = candidateStatus
-		if att.State == model.TunnelAttachmentStateActive && att.RelayVerifiedAt != nil {
+		if att.State == cptunnel.TunnelAttachmentStateActive && att.RelayVerifiedAt != nil {
 			link.Status = linkStatusConnected
 			if att.RTTMs > 0 {
 				rtt := float64(att.RTTMs)
@@ -342,7 +342,7 @@ func (s *Snapshot) addObservedComputeEdgeLinks(
 			ID:             fmt.Sprintf("compute-ingress:%d:%d", att.EdgeNodeID, att.ComputeNodeID),
 			Source:         from,
 			Target:         to,
-			Protocol:       model.TunnelTransportNoise,
+			Protocol:       cptunnel.TunnelTransportNoise,
 			Status:         status,
 			RTTMs:          rttPtr,
 			ObservedAt:     att.ObservedAt,

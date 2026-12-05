@@ -92,7 +92,7 @@ type ipGroupExtIP struct {
 
 // ListIPGroups returns all WAF IP groups.
 func ListIPGroups(ctx context.Context) ([]IPGroupView, error) {
-	groups, err := repository.ListOpenFlareWAFIPGroups(ctx)
+	groups, err := cpsecurity.ListWAFIPGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -113,7 +113,7 @@ func ListIPGroups(ctx context.Context) ([]IPGroupView, error) {
 
 // GetIPGroup returns a WAF IP group by id.
 func GetIPGroup(ctx context.Context, id uint) (*IPGroupView, error) {
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -134,7 +134,7 @@ func CreateIPGroup(ctx context.Context, input IPGroupInput) (*IPGroupView, error
 	if err != nil {
 		return nil, &RuleValidationError{Err: err}
 	}
-	if err = repository.CreateOpenFlareWAFIPGroup(ctx, group); err != nil {
+	if err = cpsecurity.CreateWAFIPGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
@@ -143,7 +143,7 @@ func CreateIPGroup(ctx context.Context, input IPGroupInput) (*IPGroupView, error
 
 // UpdateIPGroup updates a WAF IP group.
 func UpdateIPGroup(ctx context.Context, id uint, input IPGroupInput) (*IPGroupView, error) {
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +151,7 @@ func UpdateIPGroup(ctx context.Context, id uint, input IPGroupInput) (*IPGroupVi
 	if err != nil {
 		return nil, &RuleValidationError{Err: err}
 	}
-	if err = repository.UpdateOpenFlareWAFIPGroup(ctx, group); err != nil {
+	if err = cpsecurity.UpdateWAFIPGroup(ctx, group); err != nil {
 		return nil, err
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
@@ -160,7 +160,7 @@ func UpdateIPGroup(ctx context.Context, id uint, input IPGroupInput) (*IPGroupVi
 
 // DeleteIPGroup deletes a WAF IP group when not referenced.
 func DeleteIPGroup(ctx context.Context, id uint) error {
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -171,12 +171,12 @@ func DeleteIPGroup(ctx context.Context, id uint) error {
 	if counts[group.ID] > 0 {
 		return errIPGroupReferenced
 	}
-	return repository.DeleteOpenFlareWAFIPGroup(ctx, group.ID)
+	return cpsecurity.DeleteWAFIPGroup(ctx, group.ID)
 }
 
 // SyncIPGroup synchronizes a subscription or automatic WAF IP group.
 func SyncIPGroup(ctx context.Context, id uint) (*IPGroupSyncResult, error) {
-	group, err := repository.GetOpenFlareWAFIPGroupByID(ctx, id)
+	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -184,7 +184,7 @@ func SyncIPGroup(ctx context.Context, id uint) (*IPGroupSyncResult, error) {
 }
 
 func loadIPGroupReferenceCounts(ctx context.Context) (map[uint]int, error) {
-	groups, err := repository.ListOpenFlareWAFRuleGroups(ctx)
+	groups, err := cpsecurity.ListWAFRuleGroups(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -215,7 +215,7 @@ func decodeIPGroupExtIPs(raw string) ([]ipGroupExtIP, error) {
 	return extIPs, nil
 }
 
-func pruneIPGroupExtIPs(group *model.OpenFlareWAFIPGroup, ipList []string) error {
+func pruneIPGroupExtIPs(group *cpsecurity.WAFIPGroup, ipList []string) error {
 	if group == nil {
 		return nil
 	}
@@ -335,7 +335,7 @@ func nextIPGroupSyncAt(groupType string, enabled bool, interval int, current *ti
 	return &next
 }
 
-func buildIPGroup(group *model.OpenFlareWAFIPGroup, input IPGroupInput) (*model.OpenFlareWAFIPGroup, error) {
+func buildIPGroup(group *cpsecurity.WAFIPGroup, input IPGroupInput) (*cpsecurity.WAFIPGroup, error) {
 	name := strings.TrimSpace(input.Name)
 	if name == "" {
 		return nil, errors.New("IP group name must not be empty")
@@ -379,7 +379,7 @@ func buildIPGroup(group *model.OpenFlareWAFIPGroup, input IPGroupInput) (*model.
 		return nil, err
 	}
 	if group == nil {
-		group = &model.OpenFlareWAFIPGroup{}
+		group = &cpsecurity.WAFIPGroup{}
 		group.ExtIPs = "[]"
 	}
 	group.Name = name
@@ -400,7 +400,7 @@ func buildIPGroup(group *model.OpenFlareWAFIPGroup, input IPGroupInput) (*model.
 	return group, nil
 }
 
-func buildIPGroupView(group *model.OpenFlareWAFIPGroup, referenceCount int) (IPGroupView, error) {
+func buildIPGroupView(group *cpsecurity.WAFIPGroup, referenceCount int) (IPGroupView, error) {
 	if group == nil {
 		return IPGroupView{}, errors.New("waf ip group is nil")
 	}

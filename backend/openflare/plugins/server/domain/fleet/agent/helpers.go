@@ -5,8 +5,6 @@ package agent
 
 import (
 	"context"
-	"crypto/rand"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"net"
@@ -25,7 +23,6 @@ const (
 	openrestyStatusUnhealthy = "unhealthy"
 	openrestyStatusUnknown   = "unknown"
 	releaseChannelStable     = "stable"
-	randomTokenBytes         = 16
 	maxDatabaseTextLength    = 16000
 
 	defaultAgentHeartbeatInterval = 3000 // 默认心跳间隔 3 秒（毫秒）
@@ -34,22 +31,6 @@ const (
 	nodeTypeEdge                  = "edge_node"
 	unspecifiedNodeIP             = "0.0.0.0"
 )
-
-func newRandomToken() (string, error) {
-	buf := make([]byte, randomTokenBytes)
-	if _, err := rand.Read(buf); err != nil {
-		return "", err
-	}
-	return hex.EncodeToString(buf), nil
-}
-
-func newServerNodeID() (string, error) {
-	token, err := newRandomToken()
-	if err != nil {
-		return "", err
-	}
-	return "node-" + token, nil
-}
 
 func normalizeOpenrestyStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
@@ -128,7 +109,7 @@ func (e payloadError) Error() string { return string(e) }
 
 func errPayload(message string) error { return payloadError(message) }
 
-func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
+func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
 	if !preserveName || strings.TrimSpace(node.Name) == "" {
 		if strings.TrimSpace(payload.Name) != "" {
 			node.Name = strings.TrimSpace(payload.Name)
@@ -146,7 +127,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	node.ExtVersion = strings.TrimSpace(payload.ExtVersion)
 	node.Engine = normalizeEngine(payload.Engine)
 	node.ContractVersion = payload.ContractVersion
-	updateNodeCapability(ctx, node, model.EdgeUpdateCapability, payload.EdgeUpdateSupported)
+	updateNodeCapability(ctx, node, cpnode.EdgeUpdateCapability, payload.EdgeUpdateSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	report := payload.TunnelIngress
 	updateNodeCapability(ctx, node, protocol.TunnelIngressCapability, report != nil)
@@ -163,7 +144,7 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	}
 	node.Status = nodeStatusOnline
 	node.CurrentVersion = strings.TrimSpace(payload.CurrentVersion)
-	now := time.Now()
+	now := time.Now().UTC()
 	node.LastSeenAt = &now
 	applyComputeHostOnboarding(node, payload, preserveName)
 	applyComputeCapacity(ctx, node, payload)
@@ -171,12 +152,12 @@ func applyNodeRuntime(ctx context.Context, node *model.OpenFlareNode, payload pr
 	if !node.GeoManualOverride {
 		ofgeoip.ApplyNodeGeoFromIP(ctx, node, node.IP)
 	}
-	if repository.IsNetworkQualityEnabled(ctx) {
+	if settings.IsNetworkQualityEnabled(ctx) {
 		netintel.EnrichNodeASN(node)
 	}
 }
 
-func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode, peer *protocol.OFCPeerAdvertisement) {
+func applyOFCPeerAndCapabilities(ctx context.Context, node *cpnode.OpenFlareNode, peer *protocol.OFCPeerAdvertisement) {
 	applyOFCPeer(ctx, node, peer)
 	hasPeer := node.OFCPeerPort != 0 && peer != nil
 	updateNodeCapability(ctx, node, ofcProbeCapability, hasPeer && peer.ProbeSupported)
@@ -186,7 +167,7 @@ func applyOFCPeerAndCapabilities(ctx context.Context, node *model.OpenFlareNode,
 	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
 }
 
-func applyComputeHostOnboarding(node *model.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
+func applyComputeHostOnboarding(node *cpnode.OpenFlareNode, payload protocol.NodePayload, preserveName bool) {
 	if fp := strings.TrimSpace(payload.HostFingerprint); fp != "" {
 		node.HostFingerprint = fp
 	}
@@ -253,7 +234,7 @@ func isPublicNodeIP(raw string) bool {
 	return iputil.IsPublicRoutableString(raw)
 }
 
-func updateNodeCapability(ctx context.Context, node *model.OpenFlareNode, capability string, supported bool) {
+func updateNodeCapability(ctx context.Context, node *cpnode.OpenFlareNode, capability string, supported bool) {
 	if node.HasCapability(capability) == supported {
 		return
 	}
@@ -278,7 +259,7 @@ func updateNodeCapability(ctx context.Context, node *model.OpenFlareNode, capabi
 }
 
 func buildAgentSettings(ctx context.Context, restartEdgeNow bool) *protocol.AgentSettings {
-	heartbeatInterval, _ := repository.GetIntByKey(ctx, model.ConfigKeyAgentHeartbeatInterval)
+	heartbeatInterval, _ := settings.GetIntByKey(ctx, model.ConfigKeyAgentHeartbeatInterval)
 	if heartbeatInterval <= 0 {
 		heartbeatInterval = defaultAgentHeartbeatInterval
 	}
@@ -309,11 +290,11 @@ func isUniqueConstraintError(err error) bool {
 }
 
 // LoadHeartbeatNode reads current admin settings without renewing stale cached settings.
-func LoadHeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode) (*model.OpenFlareNode, error) {
+func LoadHeartbeatNode(ctx context.Context, authNode *cpnode.OpenFlareNode) (*cpnode.OpenFlareNode, error) {
 	if authNode == nil {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
-	current, err := repository.GetOpenFlareNodeByAccessToken(ctx, authNode.AccessToken)
+	current, err := cpnode.GetNodeByAccessToken(ctx, authNode.AccessToken)
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, newAgentError(http.StatusNotFound, errNodeNotFound)
 	}
@@ -327,14 +308,14 @@ func LoadHeartbeatNode(ctx context.Context, authNode *model.OpenFlareNode) (*mod
 }
 
 // RefreshAccessTokenCache updates the in-memory node cache after heartbeat mutations.
-func RefreshAccessTokenCache(_ context.Context, node *model.OpenFlareNode) {
+func RefreshAccessTokenCache(_ context.Context, node *cpnode.OpenFlareNode) {
 	if node == nil {
 		return
 	}
 	tokenCache.storeNode(node.AccessToken, cloneNode(node))
 }
 
-func cloneNode(node *model.OpenFlareNode) *model.OpenFlareNode {
+func cloneNode(node *cpnode.OpenFlareNode) *cpnode.OpenFlareNode {
 	if node == nil {
 		return nil
 	}

@@ -101,7 +101,7 @@ func TestGitHubSourceValidationNormalizationAndProviderSwitch(t *testing.T) {
 	if result.CheckTask == nil || result.CheckTask.Action != sourceActionCheck || result.Warning != "" {
 		t.Errorf("UpdateSourceAs(GitHub) result = %+v, want initial check receipt without warning", result)
 	}
-	execution, err := repository.GetTaskExecutionByTaskID(ctx, result.CheckTask.TaskID)
+	execution, err := task.GetTaskExecutionByTaskID(ctx, result.CheckTask.TaskID)
 	if err != nil {
 		t.Fatalf("GetTaskExecutionByTaskID(%q) error = %v, want nil", result.CheckTask.TaskID, err)
 	}

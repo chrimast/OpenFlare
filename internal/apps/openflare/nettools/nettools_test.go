@@ -16,14 +16,19 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	pkggeoip "github.com/Rain-kl/OpenFlare/pkg/geoip"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 	"github.com/gin-gonic/gin"
@@ -46,17 +51,17 @@ func setupNetToolsTestEnv(t *testing.T) func() {
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
 		&model.SystemConfig{},
-		&model.OpenFlareNode{},
+		&fixtures.OpenFlareNode{},
 		&analyticsmodel.NetworkQualitySample{},
-		&model.OpenFlareNetworkQualityMatrix{},
-		&model.OpenFlareASTopologyEdge{},
-		&model.OpenFlareTracerouteRecord{},
-		&model.OpenFlareProbeTarget{},
-		&model.OpenFlareProbeTargetState{},
+		&fixtures.OpenFlareNetworkQualityMatrix{},
+		&fixtures.OpenFlareASTopologyEdge{},
+		&fixtures.OpenFlareTracerouteRecord{},
+		&fixtures.OpenFlareProbeTarget{},
+		&fixtures.OpenFlareProbeTargetState{},
 	))
 	db.SetDB(sqliteDB)
 	testhelper.SetupLogStoresForTest(t)
-	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
 
 	restoreMgr := netintel.SetManagerForTest(pkgnetintel.NewManager())
 	dir := t.TempDir()
@@ -166,7 +171,7 @@ func TestDispatchAndResultLifecycle(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-test-1",
 		Name:             "Edge Test 1",
 		IP:               "1.1.1.1",
@@ -240,7 +245,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-hk-cn2",
 		OwnerUserID:      1,
 		Name:             "Edge HK CN2",
@@ -253,7 +258,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 		AccessToken:      "tok-hk-cn2",
 		CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-us-bgp",
 		OwnerUserID:      1,
 		Name:             "Edge US BGP",
@@ -267,7 +272,7 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 		CapabilitiesJSON: "[]",
 	}))
 
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-hk-cn2",
 			NodeASN:           13335,
@@ -275,17 +280,17 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 			ClientCountry:     "CN",
 			ClientRegion:      "CN-GD",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelRegion,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelRegion,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       24.0,
 			TCPRTTP95Ms:       31.0,
 			TCPSampleCount:    18,
 			TCPLastSeenAt:     &now,
 			EffectiveRTTMs:    24.0,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.86,
 			QualityScore:      76.92,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 		{
@@ -295,17 +300,17 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 			ClientCountry:     "CN",
 			ClientRegion:      "",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelCountry,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelCountry,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       35.0,
 			TCPRTTP95Ms:       48.0,
 			TCPSampleCount:    42,
 			TCPLastSeenAt:     &now,
 			EffectiveRTTMs:    35.0,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.91,
 			QualityScore:      69.57,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 		{
@@ -315,17 +320,17 @@ func TestPredictQualityMatrixAndASPathWithRegionAndIPFamily(t *testing.T) {
 			ClientCountry:     "CN",
 			ClientRegion:      "",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelCountry,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelCountry,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       185.0,
 			TCPRTTP95Ms:       230.0,
 			TCPSampleCount:    20,
 			TCPLastSeenAt:     &now,
 			EffectiveRTTMs:    185.0,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.82,
 			QualityScore:      30.19,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 	}, now.Add(-time.Hour))
@@ -408,7 +413,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 		payload, _ := json.Marshal(ProbeTargetInput{
 			Name:       "Blocked",
 			IP:         blocked,
-			ProbeProto: model.ProbeProtoICMP,
+			ProbeProto: networkquality.ProbeProtoICMP,
 		})
 		req := httptest.NewRequest(http.MethodPost, "/api/v1/d/network-tools/probe-targets", bytes.NewReader(payload))
 		req.Header.Set("Content-Type", "application/json")
@@ -421,11 +426,11 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	createBody, _ := json.Marshal(ProbeTargetInput{
 		Name:       "CT Guangdong Gateway",
 		IP:         "3.3.3.3",
-		ProbeProto: model.ProbeProtoTCP,
+		ProbeProto: networkquality.ProbeProtoTCP,
 		Port:       443,
 		Country:    "CN",
 		Region:     "GD",
-		TargetType: model.ProbeTargetTypeCustomerISP,
+		TargetType: networkquality.ProbeTargetTypeCustomerISP,
 	})
 	cReq := httptest.NewRequest(http.MethodPost, "/api/v1/d/network-tools/probe-targets", bytes.NewReader(createBody))
 	cReq.Header.Set("Content-Type", "application/json")
@@ -434,7 +439,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	require.Equal(t, http.StatusOK, cW.Code)
 
 	var createResp struct {
-		Data model.OpenFlareProbeTarget `json:"data"`
+		Data networkquality.OpenFlareProbeTarget `json:"data"`
 	}
 	require.NoError(t, json.Unmarshal(cW.Body.Bytes(), &createResp))
 	require.NotZero(t, createResp.Data.ID)
@@ -452,10 +457,10 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	// 4. Add a node backoff state row and verify GET /probe-targets joins state metadata.
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID: "edge-test-pt", Name: "PT Edge", IP: "1.1.1.1", GeoName: "HK", Status: "online", NodeType: "edge_node", AccessToken: "tok-pt", CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.RecordOpenFlareProbeTargetOutcome(
+	require.NoError(t, networkquality.RecordOpenFlareProbeTargetOutcome(
 		ctx, createResp.Data.ID, "edge-test-pt", "3.3.3.3", "tcp", 443, false, 0, "dial timeout", now, 15*time.Minute, 24*time.Hour,
 	))
 
@@ -490,7 +495,7 @@ func TestProbeTargetCRUDAndSSRFValidation(t *testing.T) {
 	r.ServeHTTP(dW, dReq)
 	require.Equal(t, http.StatusOK, dW.Code)
 
-	statesAfter, err := repository.ListOpenFlareProbeTargetStates(ctx, "edge-test-pt", []uint{createResp.Data.ID})
+	statesAfter, err := networkquality.ListOpenFlareProbeTargetStates(ctx, "edge-test-pt", []uint{createResp.Data.ID})
 	require.NoError(t, err)
 	require.Empty(t, statesAfter)
 
@@ -525,7 +530,7 @@ func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now().UTC()
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-us-colocated",
 		Name:             "Edge US Co-located",
 		IP:               "1.1.1.1",
@@ -539,7 +544,7 @@ func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {
 		AccessToken:      "tok-us-colocated",
 		CapabilitiesJSON: "[]",
 	}))
-	require.NoError(t, repository.CreateOpenFlareNode(ctx, &model.OpenFlareNode{
+	require.NoError(t, cpnode.CreateNode(ctx, &cpnode.OpenFlareNode{
 		NodeID:           "edge-no-geo",
 		Name:             "Edge No Geo",
 		IP:               "2.2.2.2",
@@ -575,7 +580,7 @@ func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {
 	colocated := resp.Data.Nodes[0]
 	require.Equal(t, "edge-us-colocated", colocated.NodeID)
 	require.Equal(t, netquality.PredictionMethodGeoPrior, colocated.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, colocated.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, colocated.MeasurementSource)
 	require.True(t, colocated.GeoBaseKnown)
 	require.Equal(t, 0.0, colocated.GeoBaseRTTMs)
 	require.InDelta(t, 8.0, colocated.EffectiveRTTMs, 0.01)
@@ -584,7 +589,7 @@ func TestPredictQualityMatrixCoLocatedZeroGeoPriorAndUnknownGeo(t *testing.T) {
 	noGeo := resp.Data.Nodes[1]
 	require.Equal(t, "edge-no-geo", noGeo.NodeID)
 	require.Equal(t, netquality.PredictionMethodGeoPrior, noGeo.PredictionMethod)
-	require.Equal(t, model.MeasurementSourceNone, noGeo.MeasurementSource)
+	require.Equal(t, networkquality.MeasurementSourceNone, noGeo.MeasurementSource)
 	require.False(t, noGeo.GeoBaseKnown)
 	require.Equal(t, 0.0, noGeo.GeoBaseRTTMs)
 	require.InDelta(t, 120.0, noGeo.EffectiveRTTMs, 0.01)
@@ -596,7 +601,7 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 	defer cleanup()
 
 	ctx := context.Background()
-	require.NoError(t, repository.CreateOpenFlareTracerouteRecord(ctx, &model.OpenFlareTracerouteRecord{
+	require.NoError(t, networkquality.CreateOpenFlareTracerouteRecord(ctx, &networkquality.OpenFlareTracerouteRecord{
 		TaskID:      "trace-asn-4134",
 		TriggerType: "manual",
 		NodeID:      "edge-1",
@@ -604,7 +609,7 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 		TargetASN:   4134,
 		Protocol:    "icmp",
 	}))
-	require.NoError(t, repository.CreateOpenFlareTracerouteRecord(ctx, &model.OpenFlareTracerouteRecord{
+	require.NoError(t, networkquality.CreateOpenFlareTracerouteRecord(ctx, &networkquality.OpenFlareTracerouteRecord{
 		TaskID:      "trace-asn-13335",
 		TriggerType: "manual",
 		NodeID:      "edge-1",
@@ -612,31 +617,31 @@ func TestASNQueryParameterValidationPreventsUint32Truncation(t *testing.T) {
 		TargetASN:   13335,
 		Protocol:    "icmp",
 	}))
-	require.NoError(t, repository.CreateOpenFlareProbeTarget(ctx, &model.OpenFlareProbeTarget{
+	require.NoError(t, networkquality.CreateOpenFlareProbeTarget(ctx, &networkquality.OpenFlareProbeTarget{
 		Name:       "ChinaNet Probe",
 		IP:         "3.3.3.3",
 		IPFamily:   pkgnetintel.IPFamilyIPv4,
-		ProbeProto: model.ProbeProtoICMP,
+		ProbeProto: networkquality.ProbeProtoICMP,
 		ASN:        4134,
-		TargetType: model.ProbeTargetTypeCustomerISP,
+		TargetType: networkquality.ProbeTargetTypeCustomerISP,
 		Enabled:    true,
 	}))
 	now := time.Now().UTC()
-	_, err := repository.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*model.OpenFlareNetworkQualityMatrix{
+	_, err := networkquality.ReplaceOpenFlareNetworkQualityMatrixSnapshot(ctx, []*networkquality.OpenFlareNetworkQualityMatrix{
 		{
 			NodeID:            "edge-1",
 			NodeASN:           13335,
 			ClientASN:         4134,
 			ClientCountry:     "CN",
 			IPFamily:          pkgnetintel.IPFamilyIPv4,
-			AggregationLevel:  model.QualityAggregationLevelCountry,
-			StatsVersion:      model.NetworkQualityStatsVersionHist64,
+			AggregationLevel:  networkquality.QualityAggregationLevelCountry,
+			StatsVersion:      networkquality.StatsVersionHist64,
 			TCPRTTP50Ms:       30,
 			EffectiveRTTMs:    30,
-			MeasurementSource: model.NetworkQualitySourceTCPPassive,
+			MeasurementSource: networkquality.SourceTCPPassive,
 			Confidence:        0.9,
 			QualityScore:      75,
-			DataSource:        model.QualityMatrixDataSourceMeasured,
+			DataSource:        networkquality.QualityMatrixDataSourceMeasured,
 			LastObservedAt:    &now,
 		},
 	}, now.Add(-time.Hour))
@@ -704,11 +709,11 @@ func TestNetworkQualityDisabledMiddlewareAndPreservedTools(t *testing.T) {
 	cleanup := setupNetToolsTestEnv(t)
 	defer cleanup()
 	t.Cleanup(func() {
-		_ = repository.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
+		_ = settings.InvalidateSystemConfigCache(context.Background(), model.ConfigKeyNetworkQualityEnabled)
 	})
 
 	ctx := context.Background()
-	require.NoError(t, repository.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
+	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(ctx, model.ConfigKeyNetworkQualityEnabled, "false"))
 	netintel.Unload(ctx)
 
 	// 1. All 9 quality/netintel endpoints behind RequireNetworkQualityEnabledMiddleware must return 403.

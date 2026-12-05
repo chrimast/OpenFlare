@@ -63,7 +63,7 @@ func TestDiskCacheTTL(t *testing.T) {
 		t.Errorf("expected %s, got %s", val, got)
 	}
 
-	time.Sleep(90 * time.Millisecond)
+	now = now.Add(90 * time.Millisecond)
 
 	if _, err := c.Get(key); err != ErrCacheMiss {
 		t.Errorf("expected ErrCacheMiss after TTL expiration, got %v", err)

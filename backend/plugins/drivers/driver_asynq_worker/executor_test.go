@@ -299,7 +299,7 @@ func TestScheduledTaskFailureOnlyLogs(t *testing.T) {
 			t.Cleanup(cleanup)
 			registerScheduleLogTestHandler(test.firstErr, test.finalErr)
 			info := runScheduleLogTestTask(t, redis, test.hideSuccessLog)
-			logs, total, err := repository.ListTaskExecutions(t.Context(), model.ListTaskExecutionsRequest{TaskType: testTaskType})
+			logs, total, err := ListTaskExecutions(t.Context(), model.ListTaskExecutionsRequest{TaskType: testTaskType})
 			require.NoError(t, err)
 			if test.wantStatus == "" {
 				assert.Zero(t, total)

@@ -135,26 +135,26 @@ func extractOriginAddress(rawURL string) (string, error) {
 	return address, nil
 }
 
-func getOrCreateOriginByAddress(ctx context.Context, address string) (*model.Origin, error) {
+func getOrCreateOriginByAddress(ctx context.Context, address string) (*cpsite.Origin, error) {
 	normalizedAddress := routeidentity.NormalizeOriginAddress(address)
 	if err := validateOriginAddress(normalizedAddress); err != nil {
 		return nil, err
 	}
-	existing, err := repository.GetOriginByAddress(ctx, normalizedAddress)
+	existing, err := cpsite.GetOriginByAddress(ctx, normalizedAddress)
 	if err == nil {
 		return existing, nil
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
 	}
-	origin := &model.Origin{
+	origin := &cpsite.Origin{
 		Name:    normalizedAddress,
 		Address: normalizedAddress,
 		Remark:  "",
 	}
-	if err := repository.CreateOriginRecord(ctx, origin); err != nil {
-		if repository.IsUniqueConstraintError(err) {
-			return repository.GetOriginByAddress(ctx, normalizedAddress)
+	if err := cpsite.CreateOriginRecord(ctx, origin); err != nil {
+		if db.IsUniqueConstraintError(err) {
+			return cpsite.GetOriginByAddress(ctx, normalizedAddress)
 		}
 		return nil, err
 	}
@@ -175,7 +175,7 @@ func parseLeafCertificate(certPEM string) (*x509.Certificate, error) {
 
 var errCertificateCoverage = errors.New("certificate does not cover domain")
 
-func validateCertificateCoverage(certificate *model.TLSCertificate, domains []string) error {
+func validateCertificateCoverage(certificate *cpcert.TLSCertificate, domains []string) error {
 	if certificate == nil {
 		return notFoundError(errProxyRouteCertNotFound, nil)
 	}
@@ -191,7 +191,7 @@ func validateCertificateCoverage(certificate *model.TLSCertificate, domains []st
 	return nil
 }
 
-func loadProxyRouteZoneDomains(ctx context.Context, ids []uint) ([]model.ZoneDomain, error) {
+func loadProxyRouteZoneDomains(ctx context.Context, ids []uint) ([]cpsite.ZoneDomain, error) {
 	if len(ids) == 0 {
 		return nil, badRequestError(errProxyRouteZoneDomainsRequired)
 	}
@@ -205,9 +205,9 @@ func loadProxyRouteZoneDomains(ctx context.Context, ids []uint) ([]model.ZoneDom
 		}
 		seen[id] = struct{}{}
 	}
-	domains, err := repository.ListZoneDomainsByIDs(ctx, ids)
+	domains, err := cpsite.ListZoneDomainsByIDs(ctx, ids)
 	if err != nil {
-		if errors.Is(err, repository.ErrZoneDomainNotFound) {
+		if errors.Is(err, cpsite.ErrZoneDomainNotFound) {
 			return nil, notFoundError(errProxyRouteZoneDomainNotFound, err)
 		}
 		return nil, err
@@ -222,12 +222,12 @@ func validateProxyRouteSiteName(siteName string) error {
 	return nil
 }
 
-func validateProxyRouteSiteNameUniqueness(ctx context.Context, route *model.ProxyRoute, siteName string) error {
+func validateProxyRouteSiteNameUniqueness(ctx context.Context, route *cpsite.ProxyRoute, siteName string) error {
 	currentID := uint(0)
 	if route != nil {
 		currentID = route.ID
 	}
-	exists, err := repository.ExistsProxyRouteBySiteName(ctx, siteName, currentID)
+	exists, err := cpsite.ExistsProxyRouteBySiteName(ctx, siteName, currentID)
 	if err != nil {
 		return err
 	}
@@ -237,16 +237,16 @@ func validateProxyRouteSiteNameUniqueness(ctx context.Context, route *model.Prox
 	return nil
 }
 
-func validateProxyRouteZoneDomainCertificates(ctx context.Context, domains []model.ZoneDomain, enableHTTPS bool) error {
+func validateProxyRouteZoneDomainCertificates(ctx context.Context, domains []cpsite.ZoneDomain, enableHTTPS bool) error {
 	if !enableHTTPS {
 		return nil
 	}
-	return validateBoundCertificates(domains, func(id uint) (*model.TLSCertificate, error) {
-		return repository.GetTLSCertificateByID(ctx, id)
+	return validateBoundCertificates(domains, func(id uint) (*cpcert.TLSCertificate, error) {
+		return cpcert.GetCertificateByID(ctx, id)
 	})
 }
 
-func validateBoundCertificates(domains []model.ZoneDomain, lookup func(uint) (*model.TLSCertificate, error)) error {
+func validateBoundCertificates(domains []cpsite.ZoneDomain, lookup func(uint) (*cpcert.TLSCertificate, error)) error {
 	for _, domain := range domains {
 		if domain.CertID == nil || *domain.CertID == 0 {
 			return badRequestError(errProxyRouteCertRequired)
@@ -565,7 +565,7 @@ func validateTunnelRouteInput(ctx context.Context, tunnelID *uint, targetAddr, t
 	if tunnelID == nil || *tunnelID == 0 {
 		return badRequestError(errProxyRouteTunnelIDReq)
 	}
-	if _, err := repository.GetTunnelByID(ctx, *tunnelID); err != nil {
+	if _, err := cptunnel.GetTunnelByID(ctx, *tunnelID); err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return notFoundError(errProxyRouteTunnelMissing, err)
 		}
@@ -613,7 +613,7 @@ func validateComputeRouteInput(ctx context.Context, projectID *uint) error {
 	return err
 }
 
-func lockComputeRegionForRoute(ctx context.Context, route *model.ProxyRoute) error {
+func lockComputeRegionForRoute(ctx context.Context, route *cpsite.ProxyRoute) error {
 	if route.ComputeProjectID == nil {
 		return nil
 	}

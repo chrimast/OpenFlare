@@ -1,7 +1,7 @@
 // Copyright 2026 Arctel.net
 // SPDX-License-Identifier: Elastic-2.0
 
-package repository
+package pointing
 
 import (
 	"context"
@@ -13,7 +13,7 @@ import (
 	"gorm.io/gorm"
 )
 
-func setupCloudflareRepositoryDB(t *testing.T) *gorm.DB {
+func setupPointingDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	conn, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{DisableForeignKeyConstraintWhenMigrating: true})
 	if err != nil {
@@ -31,15 +31,15 @@ func setupCloudflareRepositoryDB(t *testing.T) *gorm.DB {
 }
 
 func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
-	setupCloudflareRepositoryDB(t)
+	setupPointingDB(t)
 	ctx := context.Background()
 
-	first := &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: "one"}
+	first := &CFConnection{Source: CFConnectionSourceStandalone, Authorization: "one"}
 	if err := UpsertCFConnection(ctx, first); err != nil {
 		t.Fatalf("UpsertCFConnection(first) error = %v", err)
 	}
 	accountID := uint(9)
-	second := &model.CFConnection{Source: model.CFConnectionSourceDNSAccount, DNSAccountID: &accountID}
+	second := &CFConnection{Source: CFConnectionSourceDNSAccount, DNSAccountID: &accountID}
 	if err := UpsertCFConnection(ctx, second); err != nil {
 		t.Fatalf("UpsertCFConnection(second) error = %v", err)
 	}
@@ -48,30 +48,30 @@ func TestUpsertCFConnectionKeepsSingleRow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetCFConnection() error = %v", err)
 	}
-	if got.ID != first.ID || got.Source != model.CFConnectionSourceDNSAccount {
+	if got.ID != first.ID || got.Source != CFConnectionSourceDNSAccount {
 		t.Errorf("GetCFConnection() = %+v, want same row with dns_account source", got)
 	}
 }
 
 func TestListAvailableCFZoneDomainsExcludesMembers(t *testing.T) {
-	conn := setupCloudflareRepositoryDB(t)
+	conn := setupPointingDB(t)
 	ctx := context.Background()
-	zone := model.Zone{Domain: "example.com"}
+	zone := fixtures.Zone{Domain: "example.com"}
 	if err := conn.Create(&zone).Error; err != nil {
 		t.Fatalf("Create(zone) error = %v", err)
 	}
-	domains := []model.ZoneDomain{
+	domains := []fixtures.ZoneDomain{
 		{ZoneID: zone.ID, Domain: "api.example.com"},
 		{ZoneID: zone.ID, Domain: "www.example.com"},
 	}
 	if err := conn.Create(&domains).Error; err != nil {
 		t.Fatalf("Create(domains) error = %v", err)
 	}
-	group := model.CFPointingGroup{Name: "edge", PrimaryNodeID: 1, ActiveNodeID: 1, Enabled: true}
+	group := CFPointingGroup{Name: "edge", PrimaryNodeID: 1, ActiveNodeID: 1, Enabled: true}
 	if err := CreateCFPointingGroup(ctx, &group); err != nil {
 		t.Fatalf("CreateCFPointingGroup() error = %v", err)
 	}
-	member := model.CFPointingMember{GroupID: group.ID, ZoneDomainID: domains[0].ID}
+	member := CFPointingMember{GroupID: group.ID, ZoneDomainID: domains[0].ID}
 	if err := CreateCFPointingMember(ctx, &member); err != nil {
 		t.Fatalf("CreateCFPointingMember() error = %v", err)
 	}

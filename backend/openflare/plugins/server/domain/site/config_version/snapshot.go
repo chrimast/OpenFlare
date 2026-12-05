@@ -248,7 +248,7 @@ func buildSnapshotWAFDocument(ctx context.Context, routes []snapshotRoute) (waf.
 }
 
 func buildEdgeSettingsSnapshot(ctx context.Context) (edgeSettingsSnapshot, error) {
-	values, err := appconfig.PrimaryValues(ctx, []string{
+	values, err := settings.PrimaryValues(ctx, []string{
 		model.ConfigKeyEdgeDefaultLimitConnPerServer,
 		model.ConfigKeyEdgeDefaultLimitConnPerIP,
 		model.ConfigKeyEdgeDefaultLimitRate,

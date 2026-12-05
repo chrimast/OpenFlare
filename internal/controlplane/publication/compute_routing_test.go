@@ -8,9 +8,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
 	cpcompute "github.com/Rain-kl/OpenFlare/internal/controlplane/compute"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb"
 	"github.com/stretchr/testify/require"
@@ -24,37 +25,37 @@ func TestComputeEdgeIngressRoutesOnlyVerifiedOwnerAttachments(t *testing.T) {
 		computeCap := fmt.Sprintf("[%q]", protocol.ComputeEdgeIngressCapability)
 		edgeCaps := fmt.Sprintf("[%q,%q,%q]", protocol.TunnelIngressCapability, protocol.ComputeEdgeIngressCapability, protocol.EdgeMeshComputeCapability)
 
-		edge := model.OpenFlareNode{
+		edge := fixtures.OpenFlareNode{
 			NodeID: "ingress", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora, OwnerUserID: 42,
 			AccessToken: "ingress-fixture", IP: "192.0.2.10", TunnelIngressPort: 7443, TunnelIngressLivePort: 7443,
 			LastSeenAt: &now, CapabilitiesJSON: edgeCaps, OFCPeerPort: 7444,
 		}
 		other := edge
 		other.OwnerUserID, other.NodeID, other.AccessToken = 43, "other-ingress", "other-ingress-fixture"
-		remoteEdge := model.OpenFlareNode{
+		remoteEdge := fixtures.OpenFlareNode{
 			NodeID: "remote", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora, OwnerUserID: 42,
 			AccessToken: "remote-fixture", IP: "192.0.2.11", LastSeenAt: &now, CapabilitiesJSON: edgeCaps, OFCPeerPort: 7445,
 		}
-		executor := model.OpenFlareNode{
+		executor := fixtures.OpenFlareNode{
 			NodeID: "private-executor", NodeType: cpnode.ComputeNodeType, Engine: cpnode.EnginePingora,
 			OwnerUserID: 42, AccessToken: "private-executor-fixture", LastSeenAt: &now, CapabilitiesJSON: computeCap,
 		}
-		for _, n := range []*model.OpenFlareNode{&edge, &other, &remoteEdge, &executor} {
+		for _, n := range []*fixtures.OpenFlareNode{&edge, &other, &remoteEdge, &executor} {
 			require.NoError(t, conn.Create(n).Error)
 		}
 
-		project := model.ComputeProject{Name: "edge-ingress-app", OwnerUserID: 42, IntentRevision: 1}
+		project := fixtures.ComputeProject{Name: "edge-ingress-app", OwnerUserID: 42, IntentRevision: 1}
 		require.NoError(t, conn.Create(&project).Error)
-		dep := model.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
+		dep := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
 		require.NoError(t, conn.Create(&dep).Error)
-		require.NoError(t, conn.Create(&model.ComputeTarget{
+		require.NoError(t, conn.Create(&fixtures.ComputeTarget{
 			ProjectID: project.ID, RegionID: 0, DeploymentID: dep.ID, Revision: 1,
 		}).Error)
 		readyUntil := now.Add(time.Minute)
-		require.NoError(t, conn.Create(&model.ComputePreparation{
+		require.NoError(t, conn.Create(&fixtures.ComputePreparation{
 			DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 		}).Error)
-		require.NoError(t, conn.Create(&model.ProxyRoute{
+		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
 			SiteName: "app.example", UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true,
 		}).Error)
 
@@ -125,13 +126,13 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		ctx := t.Context()
 		now := time.Now().UTC()
 
-		localEdge := model.OpenFlareNode{
+		localEdge := fixtures.OpenFlareNode{
 			NodeID: "edge-local", Name: "Local Edge", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora,
 			OwnerUserID: 42, HostFingerprint: "host-a", LastSeenAt: &now,
 		}
 		require.NoError(t, conn.Create(&localEdge).Error)
 
-		executor := model.OpenFlareNode{
+		executor := fixtures.OpenFlareNode{
 			NodeID: "compute-1", Name: "Compute-1", NodeType: cpnode.ComputeNodeType, Engine: cpnode.EnginePingora,
 			AccessToken:         "compute-access-token-1234567890abcd",
 			OwnerUserID:         42,
@@ -142,18 +143,18 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		}
 		require.NoError(t, conn.Create(&executor).Error)
 
-		project := model.ComputeProject{Name: "App", OwnerUserID: 42}
+		project := fixtures.ComputeProject{Name: "App", OwnerUserID: 42}
 		require.NoError(t, conn.Create(&project).Error)
-		dep := model.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
+		dep := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 1, Runtime: "wasi-http", PackageSHA256: "abc", PackageSize: 12}
 		require.NoError(t, conn.Create(&dep).Error)
-		require.NoError(t, conn.Create(&model.ComputeTarget{
+		require.NoError(t, conn.Create(&fixtures.ComputeTarget{
 			ProjectID: project.ID, RegionID: 0, DeploymentID: dep.ID, Revision: 1,
 		}).Error)
 		readyUntil := now.Add(30 * time.Second)
-		require.NoError(t, conn.Create(&model.ComputePreparation{
+		require.NoError(t, conn.Create(&fixtures.ComputePreparation{
 			DeploymentID: dep.ID, ExecutorNodeID: executor.ID, RegionID: 0, Revision: 1, Serving: true, ReadyUntil: &readyUntil,
 		}).Error)
-		require.NoError(t, conn.Create(&model.ProxyRoute{
+		require.NoError(t, conn.Create(&fixtures.ProxyRoute{
 			SiteName: "unix.example", UpstreamType: "compute", ComputeProjectID: &project.ID, Enabled: true,
 		}).Error)
 
@@ -172,7 +173,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Equal(t, pathKindLocalUnix, paths[0].Kind)
 		require.Equal(t, "/run/openflare-compute/function.sock", paths[0].SocketPath)
 
-		remoteEdge := model.OpenFlareNode{
+		remoteEdge := fixtures.OpenFlareNode{
 			NodeID: "edge-remote", Name: "Remote Edge", NodeType: cpnode.EdgeNodeType, Engine: cpnode.EnginePingora,
 			OwnerUserID: 42, HostFingerprint: "host-b", LastSeenAt: &now,
 		}
@@ -191,7 +192,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 			ProjectID: project.ID, DeploymentID: dep.ID, ReleaseSequence: 1,
 		}}, active)
 
-		for _, n := range []*model.OpenFlareNode{&localEdge, &remoteEdge} {
+		for _, n := range []*fixtures.OpenFlareNode{&localEdge, &remoteEdge} {
 			require.NoError(t, conn.Model(n).Updates(map[string]any{
 				"ofc_peer_port":     19943,
 				"capabilities_json": fmt.Sprintf("[%q]", protocol.EdgeMeshComputeCapability),
@@ -220,9 +221,9 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.NotEmpty(t, meshPath.Grant)
 
 		// Verify rolling vs non-rolling separation on a second deployment revision in region 0 and regional targets.
-		dep2 := model.ComputeDeployment{ProjectID: project.ID, UploadID: 2, Runtime: "wasi-http", PackageSHA256: "def", PackageSize: 16}
+		dep2 := fixtures.ComputeDeployment{ProjectID: project.ID, UploadID: 2, Runtime: "wasi-http", PackageSHA256: "def", PackageSize: 16}
 		require.NoError(t, conn.Create(&dep2).Error)
-		require.NoError(t, conn.Model(&model.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
+		require.NoError(t, conn.Model(&fixtures.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
 			Updates(map[string]any{"deployment_id": dep2.ID, "revision": 2}).Error)
 		rollingActive, rollingRoutes, _, err := BuildRollingComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)
@@ -238,7 +239,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Empty(t, nonRollingRoutes)
 
 		// Restore target to dep and verify quarantine suppresses OFC path.
-		require.NoError(t, conn.Model(&model.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
+		require.NoError(t, conn.Model(&fixtures.ComputeTarget{}).Where("project_id = ? AND region_id = 0", project.ID).
 			Updates(map[string]any{"deployment_id": dep.ID, "revision": 1}).Error)
 		require.NoError(t, conn.Model(&localEdge).Update("quarantined_at", &now).Error)
 		_, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
@@ -246,7 +247,7 @@ func TestComputeUnixAndMeshPaths(t *testing.T) {
 		require.Empty(t, remoteRoutes)
 
 		// The published pointer remains authoritative when every replica loses readiness.
-		require.NoError(t, conn.Model(&model.ComputePreparation{}).Where("deployment_id = ?", dep.ID).
+		require.NoError(t, conn.Model(&fixtures.ComputePreparation{}).Where("deployment_id = ?", dep.ID).
 			Update("ready_until", nil).Error)
 		active, remoteRoutes, _, err = BuildComputeRouting(ctx, remoteCtx)
 		require.NoError(t, err)

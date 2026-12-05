@@ -8,7 +8,7 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netquality"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -279,11 +279,11 @@ type QualityPredictResponse struct {
 
 // QualityMatrixItem enriches a matrix row with node metadata.
 type QualityMatrixItem struct {
-	*model.OpenFlareNetworkQualityMatrix
-	NodeName         string `json:"node_name"`
-	NodeGeo          string `json:"node_geo"`
-	NodeStatus       string `json:"node_status"`
-	NodeGeoSource    string `json:"node_geo_source,omitempty"`
+	*networkquality.OpenFlareNetworkQualityMatrix
+	NodeName      string `json:"node_name"`
+	NodeGeo       string `json:"node_geo"`
+	NodeStatus    string `json:"node_status"`
+	NodeGeoSource string `json:"node_geo_source,omitempty"`
 }
 
 // QualityMatrixPage wraps paginated network quality matrix results.

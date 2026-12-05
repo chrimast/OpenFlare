@@ -43,7 +43,7 @@ func TestRunSSLRenewJobTriggersDueCertificates(t *testing.T) {
 	defer restore()
 
 	now := time.Now().UTC()
-	due := &model.TLSCertificate{
+	due := &cpcert.TLSCertificate{
 		Name:          "due-cert",
 		Provider:      "acme",
 		AutoRenew:     true,
@@ -53,7 +53,7 @@ func TestRunSSLRenewJobTriggersDueCertificates(t *testing.T) {
 		KeyPEM:        " ",
 		NotAfter:      now.Add(2 * 24 * time.Hour),
 	}
-	fresh := &model.TLSCertificate{
+	fresh := &cpcert.TLSCertificate{
 		Name:          "fresh-cert",
 		Provider:      "acme",
 		AutoRenew:     true,
@@ -63,16 +63,16 @@ func TestRunSSLRenewJobTriggersDueCertificates(t *testing.T) {
 		KeyPEM:        " ",
 		NotAfter:      now.Add(30 * 24 * time.Hour),
 	}
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, due))
-	require.NoError(t, repository.CreateTLSCertificateRecord(ctx, fresh))
+	require.NoError(t, cpcert.CreateCertificate(ctx, due))
+	require.NoError(t, cpcert.CreateCertificate(ctx, fresh))
 
 	require.NoError(t, RunSSLRenewJob(ctx))
 
-	renewed, err := repository.GetTLSCertificateByID(ctx, due.ID)
+	renewed, err := cpcert.GetCertificateByID(ctx, due.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "applying", renewed.ApplyStatus)
 
-	unchanged, err := repository.GetTLSCertificateByID(ctx, fresh.ID)
+	unchanged, err := cpcert.GetCertificateByID(ctx, fresh.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "ready", unchanged.ApplyStatus)
 }

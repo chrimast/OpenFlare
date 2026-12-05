@@ -15,6 +15,28 @@ import (
 	"Wavelet/openflare/plugins/server/kernel/model"
 )
 
+func setupPagesSourceDispatchTest(t *testing.T) {
+	t.Helper()
+	miniRedis, err := miniredis.Run()
+	if err != nil {
+		t.Fatalf("miniredis.Run() error = %v, want nil", err)
+	}
+	redisClient := redis.NewClient(&redis.Options{Addr: miniRedis.Addr()})
+	asynqClient := asynq.NewClient(asynq.RedisClientOpt{Addr: miniRedis.Addr()})
+	previousRedis := db.Redis
+	previousAsynqClient := task.AsynqClient
+	db.Redis = redisClient
+	task.AsynqClient = asynqClient
+	task.RegisterTaskMeta(PagesSourceActionMeta)
+	t.Cleanup(func() {
+		_ = asynqClient.Close()
+		_ = redisClient.Close()
+		miniRedis.Close()
+		task.AsynqClient = previousAsynqClient
+		db.Redis = previousRedis
+	})
+}
+
 func setupPagesSourceTest(t *testing.T) context.Context {
 	t.Helper()
 	cleanup := setupPagesTestDB(t)

@@ -36,8 +36,7 @@ func encryptionKey() string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Seal trims and encrypts plaintext when a session secret is configured.
-// Plaintext storage is preserved for installations without a session secret.
+// Seal trims and encrypts a credential using the configured session secret.
 func Seal(plaintext string) (string, error) {
 	plaintext = strings.TrimSpace(plaintext)
 	if plaintext == "" {
@@ -45,7 +44,7 @@ func Seal(plaintext string) (string, error) {
 	}
 	key := encryptionKey()
 	if key == "" {
-		return plaintext, nil
+		return "", errors.New("cannot encrypt sensitive field without session secret")
 	}
 	return sealWithKey(key, plaintext)
 }

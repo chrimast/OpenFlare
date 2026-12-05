@@ -146,6 +146,9 @@ func PrefixedKey(key string) string {
 // fieldKey: Hash field key
 // data: 要存储的数据（泛型）
 func HSetJSON[T any](ctx context.Context, hashKey, fieldKey string, data T) error {
+	if Redis == nil {
+		return errRedisNotInitialized
+	}
 	jsonData, err := json.Marshal(data)
 	if err != nil {
 		return err
@@ -175,6 +178,9 @@ func HDel(ctx context.Context, hashKey string, fieldKeys ...string) error {
 // fieldKey: Hash field key
 // data: 用于接收数据的指针（泛型）
 func HGetJSON[T any](ctx context.Context, hashKey, fieldKey string, data *T) error {
+	if Redis == nil {
+		return errRedisNotInitialized
+	}
 	val, err := Redis.HGet(ctx, PrefixedKey(hashKey), fieldKey).Result()
 	if err != nil {
 		return err
@@ -192,6 +198,9 @@ func HGetJSON[T any](ctx context.Context, hashKey, fieldKey string, data *T) err
 // key: Redis key
 // data: 用于接收数据的指针（泛型）
 func GetJSON[T any](ctx context.Context, key string, data *T) error {
+	if Redis == nil {
+		return errRedisNotInitialized
+	}
 	val, err := Redis.Get(ctx, PrefixedKey(key)).Bytes()
 	if err != nil {
 		return err
@@ -210,6 +219,9 @@ func GetJSON[T any](ctx context.Context, key string, data *T) error {
 // data: 要存储的数据（泛型）
 // expiration: 过期时间
 func SetJSON[T any](ctx context.Context, key string, data T, expiration time.Duration) error {
+	if Redis == nil {
+		return errRedisNotInitialized
+	}
 	jsonData, err := json.Marshal(data)
 	if err != nil {
 		return fmt.Errorf(errMarshalDataFailed, err)

@@ -36,18 +36,18 @@ func setupSecurityTest(t *testing.T) (*gin.Engine, adminSeed, func()) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.User{},
-		&model.AccessToken{},
-		&model.Origin{},
-		&model.ProxyRoute{},
-		&model.OpenFlareWAFRuleGroup{},
-		&model.OpenFlareWAFRuleGroupBinding{},
-		&model.OpenFlareWAFIPGroup{},
-		&model.TLSCertificate{},
-		&model.Zone{},
-		&model.ZoneDomain{},
-		&model.DNSAccount{},
-		&model.AcmeAccount{},
+		&fixtures.User{},
+		&fixtures.AccessToken{},
+		&fixtures.Origin{},
+		&fixtures.ProxyRoute{},
+		&fixtures.OpenFlareWAFRuleGroup{},
+		&fixtures.OpenFlareWAFRuleGroupBinding{},
+		&fixtures.OpenFlareWAFIPGroup{},
+		&fixtures.TLSCertificate{},
+		&fixtures.Zone{},
+		&fixtures.ZoneDomain{},
+		&fixtures.DNSAccount{},
+		&fixtures.AcmeAccount{},
 		&model.SystemConfig{},
 	))
 

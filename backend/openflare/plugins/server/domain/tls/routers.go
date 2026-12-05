@@ -46,7 +46,7 @@ func GetCertificates(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "证书详情"
+// @Success 200 {object} response.Any{data=CertificateView} "证书详情"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -97,7 +97,7 @@ func GetCertificateContentHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param request body tls.CertificateInput true "证书参数"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "创建成功的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "创建成功的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
@@ -125,7 +125,7 @@ func CreateCertificateHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
 // @Param request body tls.CertificateInput true "证书参数"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "更新后的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "更新后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -159,7 +159,7 @@ func UpdateCertificateHandler(c *gin.Context) {
 // @Param remark formData string false "备注"
 // @Param cert_file formData file true "证书文件"
 // @Param key_file formData file true "私钥文件"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "导入成功的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "导入成功的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
@@ -219,7 +219,7 @@ func DeleteCertificateHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param request body tls.ApplyInput true "ACME 申请参数"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "申请中的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "申请中的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
@@ -247,7 +247,7 @@ func ApplyCertificateHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
 // @Param request body tls.ApplyInput true "ACME 申请参数"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "更新后的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "更新后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -279,7 +279,7 @@ func UpdateACMECertificateHandler(c *gin.Context) {
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
 // @Param request body tls.ApplyInput true "ACME 申请参数"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "转换后的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "转换后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -309,7 +309,7 @@ func ConvertCertificateToACMEHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "续期后的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "续期后的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"
@@ -335,7 +335,7 @@ func RenewCertificateHandler(c *gin.Context) {
 // @Produce json
 // @Security SessionCookie
 // @Param id path int true "证书 ID"
-// @Success 200 {object} response.Any{data=model.TLSCertificate} "轮换中的证书"
+// @Success 200 {object} response.Any{data=CertificateView} "轮换中的证书"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或不存在"
@@ -512,7 +512,7 @@ func DeleteDNSAccountHandler(c *gin.Context) {
 // @Tags openflare-tls
 // @Produce json
 // @Security SessionCookie
-// @Success 200 {object} response.Any{data=model.AcmeAccount} "默认 ACME 账号"
+// @Success 200 {object} response.Any{data=AcmeAccountView} "默认 ACME 账号"
 // @Failure 400 {object} response.Any "参数错误"
 // @Failure 401 {object} response.Any "未登录"
 // @Failure 404 {object} response.Any "无权限或记录不存在"

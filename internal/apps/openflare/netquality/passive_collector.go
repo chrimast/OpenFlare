@@ -13,10 +13,14 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/networkquality"
+
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/netintel"
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
+	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/platform/lifecycle"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	pkgnetintel "github.com/Rain-kl/OpenFlare/pkg/netintel"
 )
@@ -97,7 +101,10 @@ type passiveCollector struct {
 	nodeASNsMu         sync.RWMutex
 	nodeASNs           map[string]uint32
 	nodeASNAt          time.Time
-	startedOnce        sync.Once
+	lifecycleMu        sync.Mutex
+	stopWorker         context.CancelFunc
+	workerDone         chan struct{}
+	stopping           bool
 	running            atomic.Bool
 	flushInFlight      atomic.Bool
 	flushWG            sync.WaitGroup
@@ -194,7 +201,7 @@ func RecordPassiveSampleInput(ctx context.Context, input PassiveSampleInput) {
 		}
 	}()
 
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		return
 	}
 
@@ -347,7 +354,9 @@ func oldestBucketKeyLocked(buckets map[passiveBucketKey]*passiveBucket, coldOnly
 }
 
 func scheduleEarlyFlush(ctx context.Context) {
-	if !defaultCollector.flushInFlight.CompareAndSwap(false, true) {
+	defaultCollector.lifecycleMu.Lock()
+	defer defaultCollector.lifecycleMu.Unlock()
+	if defaultCollector.stopping || !defaultCollector.flushInFlight.CompareAndSwap(false, true) {
 		return
 	}
 	defaultCollector.earlyFlushes.Add(1)
@@ -375,59 +384,81 @@ func warnCollectorSaturation(ctx context.Context) {
 	}
 }
 
-// StartPassiveCollector starts the background 60-second bucket flusher and registers clean shutdown draining.
+// StartPassiveCollector starts the background flusher once for the API process.
 func StartPassiveCollector(ctx context.Context) {
-	defaultCollector.startedOnce.Do(func() {
-		collectorCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
-		defaultCollector.running.Store(true)
+	defaultCollector.lifecycleMu.Lock()
+	defer defaultCollector.lifecycleMu.Unlock()
+	if defaultCollector.stopWorker != nil || defaultCollector.stopping {
+		return
+	}
 
-		stopped := make(chan struct{})
-		lifecycle.OnShutdown("network quality passive collector", func(shutdownCtx context.Context) error {
-			cancel()
-			select {
-			case <-stopped:
-			case <-shutdownCtx.Done():
-			}
-			defaultCollector.flushWG.Wait()
-			flushCtx, flushCancel := context.WithTimeout(context.WithoutCancel(shutdownCtx), passiveFlushTimeout)
-			defer flushCancel()
-			return FlushNow(flushCtx)
-		})
-
-		go func() {
-			defer close(stopped)
-			defer defaultCollector.running.Store(false)
-			defer func() {
-				if r := recover(); r != nil {
-					logger.ErrorF(collectorCtx, "[NetQuality] passive collector panic recovered: %v", r)
-				}
-			}()
-
-			ticker := time.NewTicker(passiveFlushInterval)
-			defer ticker.Stop()
-
-			for {
-				select {
-				case <-collectorCtx.Done():
-					return
-				case <-ticker.C:
-					flushCtx, flushCancel := context.WithTimeout(collectorCtx, passiveFlushTimeout)
-					if err := FlushNow(flushCtx); err != nil {
-						logger.WarnF(collectorCtx, "[NetQuality] flush passive quality buckets failed: %v", err)
-					}
-					flushCancel()
-				}
+	collectorCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	stopped := make(chan struct{})
+	defaultCollector.stopWorker = cancel
+	defaultCollector.workerDone = stopped
+	defaultCollector.running.Store(true)
+	go func() {
+		defer close(stopped)
+		defer defaultCollector.running.Store(false)
+		defer func() {
+			if r := recover(); r != nil {
+				logger.ErrorF(collectorCtx, "[NetQuality] passive collector panic recovered: %v", r)
 			}
 		}()
-	})
+
+		ticker := time.NewTicker(passiveFlushInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-collectorCtx.Done():
+				return
+			case <-ticker.C:
+				flushCtx, flushCancel := context.WithTimeout(collectorCtx, passiveFlushTimeout)
+				if err := FlushNow(flushCtx); err != nil {
+					logger.WarnF(collectorCtx, "[NetQuality] flush passive quality buckets failed: %v", err)
+				}
+				flushCancel()
+			}
+		}
+	}()
+}
+
+// StopPassiveCollector flushes pending samples while the log writers still accept batches.
+func StopPassiveCollector(ctx context.Context) error {
+	defaultCollector.lifecycleMu.Lock()
+	defaultCollector.stopping = true
+	stop, done := defaultCollector.stopWorker, defaultCollector.workerDone
+	defaultCollector.lifecycleMu.Unlock()
+
+	if stop != nil {
+		stop()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+	earlyFlushDone := make(chan struct{})
+	go func() {
+		defaultCollector.flushWG.Wait()
+		close(earlyFlushDone)
+	}()
+	select {
+	case <-earlyFlushDone:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	flushCtx, cancel := context.WithTimeout(ctx, passiveFlushTimeout)
+	defer cancel()
+	return FlushNow(flushCtx)
 }
 
 // FlushNow drains all active 1-minute passive buckets and persists aggregated samples to logstore.
 func FlushNow(ctx context.Context) error {
-	if !repository.Available(ctx) {
+	if !db.Available(ctx) {
 		return nil
 	}
-	if !repository.IsNetworkQualityEnabled(ctx) {
+	if !settings.IsNetworkQualityEnabled(ctx) {
 		defaultCollector.mu.Lock()
 		if len(defaultCollector.buckets) > 0 {
 			defaultCollector.buckets = make(map[passiveBucketKey]*passiveBucket)
@@ -487,8 +518,8 @@ func FlushNow(ctx context.Context) error {
 			ClientCountry:       key.clientCountry,
 			ClientRegion:        key.clientRegion,
 			IPFamily:            key.ipFamily,
-			StatsVersion:        model.NetworkQualityStatsVersionHist64,
-			Source:              model.NetworkQualitySourceTCPPassive,
+			StatsVersion:        networkquality.StatsVersionHist64,
+			Source:              networkquality.SourceTCPPassive,
 			SampleCount:         bucket.sampleCount,
 			RTTMinMs:            round2(rttMin),
 			RTTP50Ms:            round2(p50),
@@ -505,7 +536,7 @@ func FlushNow(ctx context.Context) error {
 			HopCount:            0,
 			CapturedAt:          capturedAt,
 		}
-		if err := repository.InsertOpenFlareNetworkQualitySample(ctx, record); err != nil {
+		if err := networkquality.InsertOpenFlareNetworkQualitySample(ctx, record); err != nil {
 			if firstErr == nil {
 				firstErr = err
 			}
@@ -554,7 +585,7 @@ func lookupCachedNodeASNs(ctx context.Context) map[string]uint32 {
 		return cached
 	}
 
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return cached
 	}

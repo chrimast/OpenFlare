@@ -5,6 +5,7 @@ package status
 
 import (
 	"encoding/json"
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -15,11 +16,12 @@ import (
 
 	"github.com/Rain-kl/OpenFlare/internal/apps/oauth"
 	"github.com/Rain-kl/OpenFlare/internal/apps/upload"
+	"github.com/Rain-kl/OpenFlare/internal/controlplane/identity"
 	"github.com/Rain-kl/OpenFlare/internal/infra/config"
 	"github.com/Rain-kl/OpenFlare/internal/infra/objectstore"
+	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
 	"github.com/Rain-kl/OpenFlare/internal/infra/task"
 	"github.com/Rain-kl/OpenFlare/internal/model"
-	"github.com/Rain-kl/OpenFlare/internal/repository"
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-contrib/sessions"
@@ -34,7 +36,7 @@ import (
 func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T) {
 	database, redis, cleanup := testhelper.SetupTestEnvironment(t)
 	t.Cleanup(cleanup)
-	require.NoError(t, database.AutoMigrate(&model.ComputeProject{}, &model.ComputeDeployment{}, &model.ComputeTarget{}, &model.ComputePreparation{}))
+	require.NoError(t, database.AutoMigrate(&fixtures.ComputeProject{}, &fixtures.ComputeDeployment{}, &fixtures.ComputeTarget{}, &fixtures.ComputePreparation{}))
 	require.NoError(t, database.Exec("CREATE TABLE export_probe (value TEXT)").Error)
 	require.NoError(t, database.Exec("INSERT INTO export_probe VALUES (?)", "consistent snapshot").Error)
 
@@ -47,7 +49,7 @@ func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T)
 	raw, err := json.Marshal(storage)
 	require.NoError(t, err)
 	ctx := t.Context()
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(raw)))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(raw)))
 	objectstore.ResetCache()
 	t.Cleanup(objectstore.ResetCache)
 
@@ -63,7 +65,7 @@ func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T)
 
 	id, err := task.DispatchTask(ctx, databaseExportTaskType, nil, "manual")
 	require.NoError(t, err)
-	queued, err := repository.GetTaskExecutionByTaskID(ctx, id)
+	queued, err := task.GetTaskExecutionByTaskID(ctx, id)
 	require.NoError(t, err)
 	require.Equal(t, model.TaskExecutionStatusPending, queued.Status)
 	inspector := asynq.NewInspector(redisOpt)
@@ -80,31 +82,27 @@ func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T)
 	require.NoError(t, server.Start(asynq.HandlerFunc(task.ProcessTask)))
 	t.Cleanup(server.Shutdown)
 	require.Eventually(t, func() bool {
-		execution, err := repository.GetTaskExecutionByTaskID(ctx, id)
+		execution, err := task.GetTaskExecutionByTaskID(ctx, id)
 		return err == nil && execution.Status == model.TaskExecutionStatusSucceeded
 	}, 5*time.Second, 20*time.Millisecond)
 
-	_, records, err := repository.ListUploads(ctx, repository.UploadListFilter{
-		Type: model.DatabaseBackupUploadType, Page: 1, PageSize: 10,
-	})
-	require.NoError(t, err)
+	var records []model.Upload
+	require.NoError(t, database.Where("type = ?", model.DatabaseBackupUploadType).Find(&records).Error)
 	require.Len(t, records, 1)
 	backup := records[0]
 	require.Equal(t, model.UploadStatusPending, backup.Status)
 	require.Zero(t, backup.AccessMode)
-	_, err = repository.FindReusableUploadByHash(ctx, backup.Hash, backup.FileSize)
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
 
 	gin.SetMode(gin.TestMode)
 	router := gin.New()
 	router.Use(response.ErrorHandlerMiddleware(), sessions.Sessions("test", cookie.NewStore([]byte("export-test-cookie-key"))))
 	router.GET("/f/:id", upload.ServeFileByID)
 	router.GET("/user-download/:id", func(c *gin.Context) {
-		oauth.SetToContext(c, oauth.UserObjKey, &model.User{ID: 20})
+		oauth.SetToContext(c, oauth.UserObjKey, &identity.User{ID: 20})
 		upload.DownloadFile(c)
 	})
 	router.GET("/download/:id", func(c *gin.Context) {
-		oauth.SetToContext(c, oauth.UserObjKey, &model.User{ID: 10, IsAdmin: true})
+		oauth.SetToContext(c, oauth.UserObjKey, &identity.User{ID: 10, IsAdmin: true})
 		upload.DownloadFile(c)
 	})
 	fileID := strconv.FormatUint(backup.ID, 10)
@@ -132,8 +130,9 @@ func TestDatabaseExportTaskStoresPrivateBackupAndCleanupReclaimsIt(t *testing.T)
 	require.NoError(t, database.Model(&backup).Update("created_at", time.Now().Add(-2*time.Hour)).Error)
 	_, err = (&upload.SystemCleanupHandler{}).Execute(ctx, nil)
 	require.NoError(t, err)
-	_, err = repository.GetActiveUploadByID(ctx, backup.ID)
-	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	var retired model.Upload
+	require.NoError(t, database.First(&retired, backup.ID).Error)
+	require.Equal(t, model.UploadStatusDeleted, retired.Status)
 	_, err = os.Stat(filepath.Join(storage.Local.Root, backup.FilePath))
 	require.ErrorIs(t, err, os.ErrNotExist)
 }

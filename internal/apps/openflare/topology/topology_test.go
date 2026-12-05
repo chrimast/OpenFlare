@@ -14,8 +14,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/testhelper/testdb/fixtures"
+
+	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	cpobs "github.com/Rain-kl/OpenFlare/internal/controlplane/observability"
-	"github.com/Rain-kl/OpenFlare/internal/model"
+	cptunnel "github.com/Rain-kl/OpenFlare/internal/controlplane/tunnel"
 	"github.com/Rain-kl/OpenFlare/internal/testhelper"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
@@ -27,14 +30,14 @@ func setupTopologyTestDB(t *testing.T) (context.Context, *gorm.DB) {
 	gdb, _, cleanup := testhelper.SetupTestEnvironment(t)
 	t.Cleanup(cleanup)
 	require.NoError(t, gdb.AutoMigrate(
-		&model.OpenFlareNode{},
-		&model.Tunnel{},
-		&model.TunnelConnector{},
-		&model.TunnelAttachment{},
-		&model.TunnelService{},
-		&model.ProxyRoute{},
-		&model.ComputeEdgeAttachment{},
-		&model.ComputePathObservation{},
+		&fixtures.OpenFlareNode{},
+		&fixtures.Tunnel{},
+		&fixtures.TunnelConnector{},
+		&fixtures.TunnelAttachment{},
+		&fixtures.TunnelService{},
+		&fixtures.ProxyRoute{},
+		&fixtures.ComputeEdgeAttachment{},
+		&fixtures.ComputePathObservation{},
 	))
 	return context.Background(), gdb
 }
@@ -43,27 +46,27 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 	ctx, db := setupTopologyTestDB(t)
 	now := time.Now().UTC()
 
-	edge := model.OpenFlareNode{
+	edge := fixtures.OpenFlareNode{
 		NodeID: "edge-1", Name: "Edge-1", NodeType: "edge_node", Engine: "pingora",
 		HostFingerprint: "host-a", LastSeenAt: &now, OwnerUserID: 42, TunnelIngressPort: 7443,
 	}
-	unprobedCompute := model.OpenFlareNode{
-		NodeID: "compute-unprobed", Name: "Unprobed Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+	unprobedCompute := fixtures.OpenFlareNode{
+		NodeID: "compute-unprobed", Name: "Unprobed Compute", NodeType: cpnode.OpenFlareComputeNodeType, Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-a", ComputeInvokeSocket: "/run/openflare-compute/function.sock",
 		LastSeenAt: &now,
 	}
-	isolatedCompute := model.OpenFlareNode{
-		NodeID: "compute-isolated", Name: "Isolated Compute", NodeType: model.OpenFlareComputeNodeType, Engine: "pingora",
+	isolatedCompute := fixtures.OpenFlareNode{
+		NodeID: "compute-isolated", Name: "Isolated Compute", NodeType: cpnode.OpenFlareComputeNodeType, Engine: "pingora",
 		OwnerUserID: 42, HostFingerprint: "host-isolated", LastSeenAt: &now,
 	}
 	// Normal intranet Tunnel + connector must never generate a fake unix link to Compute.
-	tun := model.Tunnel{TunnelID: "tun-1", Name: "IntranetApp", AccessToken: "tun-tok", Enabled: true}
+	tun := fixtures.Tunnel{TunnelID: "tun-1", Name: "IntranetApp", AccessToken: "tun-tok", Enabled: true}
 	require.NoError(t, db.Create(&edge).Error)
 	require.NoError(t, db.Create(&unprobedCompute).Error)
 	require.NoError(t, db.Create(&isolatedCompute).Error)
 	require.NoError(t, db.Create(&tun).Error)
-	require.NoError(t, db.Create(&model.TunnelConnector{
-		ConnectorID: "conn-1", TunnelID: tun.ID, Hostname: "intranet-box", Status: model.TunnelNodeStatusOnline, LastSeenAt: &now,
+	require.NoError(t, db.Create(&fixtures.TunnelConnector{
+		ConnectorID: "conn-1", TunnelID: tun.ID, Hostname: "intranet-box", Status: cptunnel.TunnelNodeStatusOnline, LastSeenAt: &now,
 	}).Error)
 
 	// Before probes or relay verification, only control heartbeats are visible.
@@ -100,10 +103,10 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 		},
 	}))
 	obsTime := now
-	require.NoError(t, db.Create(&model.ComputeEdgeAttachment{
+	require.NoError(t, db.Create(&fixtures.ComputeEdgeAttachment{
 		ComputeNodeID: isolatedCompute.ID, EdgeNodeID: edge.ID,
 		ServiceName: fmt.Sprintf("compute_node_%d", isolatedCompute.ID),
-		Transport:   model.TunnelTransportNoise, SessionToken: "cmp_tok",
+		Transport:   cptunnel.TunnelTransportNoise, SessionToken: "cmp_tok",
 		RTTMs: 9, ComputeVerified: true, RelayVerified: true,
 		ObservedAt: &obsTime, LeaseExpiresAt: now.Add(time.Minute),
 	}).Error)
@@ -152,7 +155,7 @@ func TestTopologyProjectsOnlyRealComputeObservationsAndDiagnosticStates(t *testi
 func TestTopologyStreamSendsObservedSnapshot(t *testing.T) {
 	ctx, db := setupTopologyTestDB(t)
 	now := time.Now().UTC()
-	require.NoError(t, db.WithContext(ctx).Create(&model.OpenFlareNode{
+	require.NoError(t, db.WithContext(ctx).Create(&fixtures.OpenFlareNode{
 		NodeID: "stream-edge", Name: "Stream Edge", LastSeenAt: &now,
 	}).Error)
 	router := gin.New()

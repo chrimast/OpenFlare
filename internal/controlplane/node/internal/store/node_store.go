@@ -11,14 +11,12 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
 
 const (
-	// NodeTagRegion identifies node tags that represent compute/tunnel execution regions.
-	NodeTagRegion = "region"
+	columnNodeID = "node_id"
 
 	computeRegionTags = `SELECT t.id FROM of_node_tag_bindings AS b
 		JOIN of_node_tags AS t ON t.id = b.tag_id
@@ -222,7 +220,7 @@ func ListComputeMeshEdges(ctx context.Context, ownerID uint64, hosts []string, s
 		Select("node_id, host_fingerprint, capabilities_json").
 		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL AND ofc_peer_port > 0", ownerID).
 		Where("host_fingerprint IN ? AND last_seen_at >= ?", hosts, since).
-		Order("node_id").
+		Order(columnNodeID).
 		Find(&rows).Error
 	return rows, err
 }
@@ -245,18 +243,21 @@ func ListOnlineComputeNodesForProbes(ctx context.Context, ownerID uint64, exclud
 	return rows, err
 }
 
-// ListListeningComputeEdges returns owner Edge nodes actively listening on their tunnel ingress port.
-func ListListeningComputeEdges(ctx context.Context, ownerID uint64, since time.Time) ([]ListeningEdgeRow, error) {
+// ListListeningEdges returns owner Edge nodes actively listening on their tunnel ingress port.
+func ListListeningEdges(ctx context.Context, ownerID uint64, since time.Time, includeAccessToken bool) ([]ListeningEdgeRow, error) {
 	if ownerID == 0 {
 		return nil, nil
 	}
-	conn := db.DB(db.WithPrimaryReads(ctx))
+	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
+	fields := []string{"id", columnNodeID, "name", "ip", "tunnel_ingress_port", "capabilities_json"}
+	if includeAccessToken {
+		fields = append(fields, "access_token")
+	}
 	var rows []ListeningEdgeRow
-	err := conn.Table("of_nodes").
-		Select("id, node_id, name, ip, tunnel_ingress_port, capabilities_json, access_token").
+	err := conn.Table("of_nodes").Select(fields).
 		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", ownerID).
 		Where("last_seen_at >= ? AND tunnel_ingress_port > 0 AND tunnel_ingress_port = tunnel_ingress_live_port", since).
 		Order("id").
@@ -282,17 +283,101 @@ func ListBasicMetaByIDs(ctx context.Context, nodeIDs []uint) ([]BasicMetaRow, er
 }
 
 // UpdateApplySummary records the node's latest application state and returns the prior connectivity fields.
-func UpdateApplySummary(ctx context.Context, nodeID, result, version, message string, now time.Time) (model.OpenFlareNode, error) {
-	var previous model.OpenFlareNode
-	query := db.DB(ctx).Model(&model.OpenFlareNode{}).Where("node_id = ?", nodeID)
+func UpdateApplySummary(ctx context.Context, nodeID, result, version, message string, now time.Time) (OpenFlareNode, error) {
+	var previous openFlareNodeRow
+	query := db.DB(ctx).Model(&openFlareNodeRow{}).Where("node_id = ?", nodeID)
 	if err := query.Session(&gorm.Session{}).Clauses(clause.Locking{Strength: "UPDATE"}).
-		Select("node_id", "name", "node_type", "status", "quarantined_at").Take(&previous).Error; err != nil {
-		return previous, err
+		Select(columnNodeID, "name", "node_type", "status", "quarantined_at").Take(&previous).Error; err != nil {
+		return OpenFlareNode(previous), err
 	}
 	changes := map[string]any{"status": "online", "last_seen_at": now, "last_error": message}
 	if result == "success" {
 		changes["current_version"] = version
 		changes["last_error"] = ""
 	}
-	return previous, query.Updates(changes).Error
+	return OpenFlareNode(previous), query.Updates(changes).Error
+}
+
+// ListNodes returns all nodes ordered by id desc.
+func ListNodes(ctx context.Context) ([]OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []openFlareNodeRow
+	if err := conn.Order("id desc").Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
+}
+
+// ListNodesByNodeIDs returns nodes matching any of nodeIDs.
+func ListNodesByNodeIDs(ctx context.Context, nodeIDs []string) ([]OpenFlareNode, error) {
+	if len(nodeIDs) == 0 {
+		return []OpenFlareNode{}, nil
+	}
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []openFlareNodeRow
+	if err := conn.Where("node_id IN ?", nodeIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
+}
+
+// GetNodeByID loads a single node by numeric primary key.
+func GetNodeByID(ctx context.Context, id uint) (*OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var row openFlareNodeRow
+	if err := conn.First(&row, id).Error; err != nil {
+		return nil, err
+	}
+	return (*OpenFlareNode)(&row), nil
+}
+
+// GetNodeByNodeID loads a single node by its unique node_id slug.
+func GetNodeByNodeID(ctx context.Context, nodeID string) (*OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var row openFlareNodeRow
+	if err := conn.Where("node_id = ?", nodeID).First(&row).Error; err != nil {
+		return nil, err
+	}
+	return (*OpenFlareNode)(&row), nil
+}
+
+// GetNodeByAccessToken loads a single node by its agent access token.
+func GetNodeByAccessToken(ctx context.Context, token string) (*OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var row openFlareNodeRow
+	if err := conn.Where("access_token = ?", token).First(&row).Error; err != nil {
+		return nil, err
+	}
+	return (*OpenFlareNode)(&row), nil
+}
+
+// ListOwnerEdgeNodes returns non-quarantined Pingora Edge nodes owned by ownerID.
+func ListOwnerEdgeNodes(ctx context.Context, ownerID uint64) ([]OpenFlareNode, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return nil, db.ErrDatabaseNotInitialized
+	}
+	var rows []openFlareNodeRow
+	err := conn.
+		Where("owner_user_id = ? AND node_type = 'edge_node' AND engine = 'pingora' AND quarantined_at IS NULL", ownerID).
+		Order("id").Find(&rows).Error
+	if err != nil {
+		return nil, err
+	}
+	return openFlareNodesFromRows(rows), nil
 }

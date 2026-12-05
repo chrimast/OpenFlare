@@ -85,11 +85,12 @@ OpenFlare 已收敛为**单 monorepo**（Go 模块 `OpenFlare`）。控制面 Se
 | --- | --- |
 | `internal/platform/` | 跨模块装配与生命周期（`bootstrap/`、`buildinfo/`、`lifecycle/`） |
 | `internal/router/` | HTTP 路由与中间件（挂载于 `v1/openflare_*.go`） |
-| `internal/apps/openflare/` | OpenFlare 业务域（`agent/`、`cloudflare/`、`dnsaccount/`、`netintel/`、`netquality/`、`node/`、`observability/`、`pages/`、`pow/`、`proxy_route/`、`smartdns/`、`tunnel/`、`waf/`、`zone/` 等） |
+| `internal/controlplane/` | 控制面模块化单体业务模块（`certificate/`、`compute/`、`dns/`、`identity/`、`networkquality/`、`node/`、`nodeops/`、`observability/`、`orchestrator/`、`pages/`、`performance/`、`publication/`、`security/`、`site/`、`tunnel/`），私有持久化隔离在各自 `internal/store/` |
+| `internal/apps/openflare/` | 控制台/Agent/任务接入适配与业务编排（`agent/`、`automation/`、`cloudflare/`、`dashboard/`、`netintel/`、`netquality/`、`node/`、`observability/`、`pow/`、`proxy_route/`、`smartdns/`、`tunnel/`、`waf/`、`zone/` 等） |
 | `internal/openflare/` | 共享域包：`dnsprovider/`、`edgeconfig/`、`pagesarchive/`、`protocol/`、`routeidentity/` |
-| `internal/model/` | GORM 实体、配置键常量与无 IO 规则 |
+| `internal/model/` | 平台共享基础设施表模型、日志分析模型（`analytics/`）与配置键常量 |
 | `internal/infra/persistence/migrator/goose/` | PostgreSQL、SQLite 与 ClickHouse 的 SQL 迁移 |
-| `internal/repository/` | 唯一持久化入口（含业务 CRUD、缓存与 `logstore` 双库层） |
+| `internal/repository/logstore/` | 日志与分析存储双库层（ClickHouse 与 PostgreSQL/SQLite，全局业务仓储已退役） |
 | `internal/infra/task/`、`internal/infra/config/` | Asynq 异步任务与 Viper 配置加载 |
 | `internal/shared/` | 统一 API 响应（`response/`）与绑定助手（`httpx/`） |
 

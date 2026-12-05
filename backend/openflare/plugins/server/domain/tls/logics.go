@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"mime/multipart"
 	"strings"
@@ -63,15 +64,21 @@ type ApplyInput struct {
 	DNS2          string `json:"dns2"`
 }
 
+// CertificateView is a TLS certificate returned by the TLS API.
+type CertificateView = cpcert.TLSCertificate // @name model.TLSCertificate
+
+// AcmeAccountView is an ACME account returned by the TLS API.
+type AcmeAccountView = cpcert.AcmeAccount // @name model.AcmeAccount
+
 // CertificateListItem 包含已签发证书中的 DNS 名称。
 type CertificateListItem struct {
-	model.TLSCertificate
+	cpcert.TLSCertificate
 	DNSNames []string `json:"dns_names"`
 }
 
 // ListCertificates 列出全部证书（不含 PEM）。
 func ListCertificates(ctx context.Context) ([]CertificateListItem, error) {
-	certificates, err := repository.ListTLSCertificates(ctx)
+	certificates, err := cpcert.ListCertificates(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -97,13 +104,13 @@ func ListCertificates(ctx context.Context) ([]CertificateListItem, error) {
 }
 
 // GetCertificate 获取证书详情（不含 PEM）。
-func GetCertificate(ctx context.Context, id uint) (*model.TLSCertificate, error) {
-	return repository.GetTLSCertificateByID(ctx, id)
+func GetCertificate(ctx context.Context, id uint) (*cpcert.TLSCertificate, error) {
+	return cpcert.GetCertificateByID(ctx, id)
 }
 
 // GetCertificateContent 获取证书 PEM 内容。
 func GetCertificateContent(ctx context.Context, id uint) (*CertificateContent, error) {
-	certificate, err := repository.GetTLSCertificateByID(ctx, id)
+	certificate, err := cpcert.GetCertificateByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -134,19 +141,19 @@ func GetCertificateContent(ctx context.Context, id uint) (*CertificateContent, e
 }
 
 // CreateCertificate 从 PEM 创建证书。
-func CreateCertificate(ctx context.Context, input CertificateInput) (*model.TLSCertificate, error) {
+func CreateCertificate(ctx context.Context, input CertificateInput) (*cpcert.TLSCertificate, error) {
 	certificate, err := buildCertificate(ctx, nil, input)
 	if err != nil {
 		return nil, err
 	}
-	if err = mapCertSaveError(repository.CreateTLSCertificateRecord(ctx, certificate)); err != nil {
+	if err = mapCertSaveError(cpcert.CreateCertificate(ctx, certificate)); err != nil {
 		return nil, err
 	}
 	return sanitizeCertificateForResponse(certificate), nil
 }
 
 // CreateCertificateFromFiles 从上传文件创建证书。
-func CreateCertificateFromFiles(ctx context.Context, name string, certFile *multipart.FileHeader, keyFile *multipart.FileHeader, remark string) (*model.TLSCertificate, error) {
+func CreateCertificateFromFiles(ctx context.Context, name string, certFile *multipart.FileHeader, keyFile *multipart.FileHeader, remark string) (*cpcert.TLSCertificate, error) {
 	if certFile == nil || keyFile == nil {
 		return nil, badRequestError(errCertificateFilesRequired)
 	}
@@ -167,8 +174,8 @@ func CreateCertificateFromFiles(ctx context.Context, name string, certFile *mult
 }
 
 // UpdateCertificate 更新上传证书。
-func UpdateCertificate(ctx context.Context, id uint, input CertificateInput) (*model.TLSCertificate, error) {
-	existing, err := repository.GetTLSCertificateByID(ctx, id)
+func UpdateCertificate(ctx context.Context, id uint, input CertificateInput) (*cpcert.TLSCertificate, error) {
+	existing, err := cpcert.GetCertificateByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +183,7 @@ func UpdateCertificate(ctx context.Context, id uint, input CertificateInput) (*m
 	if err != nil {
 		return nil, err
 	}
-	if err = mapCertSaveError(repository.SaveTLSCertificate(ctx, certificate)); err != nil {
+	if err = mapCertSaveError(cpcert.SaveCertificate(ctx, certificate)); err != nil {
 		return nil, err
 	}
 	return sanitizeCertificateForResponse(certificate), nil
@@ -184,18 +191,18 @@ func UpdateCertificate(ctx context.Context, id uint, input CertificateInput) (*m
 
 // DeleteCertificate 删除证书。
 func DeleteCertificate(ctx context.Context, id uint) error {
-	if err := ensureCertificateNotReferenced(ctx, id); err != nil {
+	if err := orchestrator.DeleteTLSCertificate(ctx, id); err != nil {
+		if errors.Is(err, orchestrator.ErrCertificateReferenced) {
+			return conflictError(errCertificateDeleteReferenced)
+		}
 		return err
 	}
-	if _, err := repository.GetTLSCertificateByID(ctx, id); err != nil {
-		return err
-	}
-	return repository.DeleteTLSCertificateRecord(ctx, id)
+	return nil
 }
 
 // ApplyCertificate 申请 ACME 证书。
-func ApplyCertificate(ctx context.Context, input ApplyInput) (*model.TLSCertificate, error) {
-	cert := &model.TLSCertificate{
+func ApplyCertificate(ctx context.Context, input ApplyInput) (*cpcert.TLSCertificate, error) {
+	cert := &cpcert.TLSCertificate{
 		Provider: tlsProviderACME,
 		CertPEM:  " ",
 		KeyPEM:   " ",
@@ -204,7 +211,7 @@ func ApplyCertificate(ctx context.Context, input ApplyInput) (*model.TLSCertific
 	if cert.Name == "" {
 		return nil, badRequestError(errCertificateNameRequired)
 	}
-	if err := mapCertSaveError(repository.CreateTLSCertificateRecord(ctx, cert)); err != nil {
+	if err := mapCertSaveError(cpcert.CreateCertificate(ctx, cert)); err != nil {
 		return nil, err
 	}
 	returned := sanitizeCertificateForResponse(cert)
@@ -219,8 +226,8 @@ func ApplyCertificate(ctx context.Context, input ApplyInput) (*model.TLSCertific
 }
 
 // UpdateACMECertificate 更新 ACME 证书配置。
-func UpdateACMECertificate(ctx context.Context, id uint, input ApplyInput) (*model.TLSCertificate, error) {
-	cert, err := repository.GetTLSCertificateByID(ctx, id)
+func UpdateACMECertificate(ctx context.Context, id uint, input ApplyInput) (*cpcert.TLSCertificate, error) {
+	cert, err := cpcert.GetCertificateByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -231,7 +238,7 @@ func UpdateACMECertificate(ctx context.Context, id uint, input ApplyInput) (*mod
 	if cert.Name == "" {
 		return nil, badRequestError(errCertificateNameRequired)
 	}
-	if err := mapCertSaveError(repository.SaveTLSCertificate(ctx, cert)); err != nil {
+	if err := mapCertSaveError(cpcert.SaveCertificate(ctx, cert)); err != nil {
 		return nil, err
 	}
 	returned := sanitizeCertificateForResponse(cert)
@@ -246,8 +253,8 @@ func UpdateACMECertificate(ctx context.Context, id uint, input ApplyInput) (*mod
 }
 
 // ConvertCertificateToACME 将上传证书转为 ACME 管理。
-func ConvertCertificateToACME(ctx context.Context, id uint, input ApplyInput) (*model.TLSCertificate, error) {
-	cert, err := repository.GetTLSCertificateByID(ctx, id)
+func ConvertCertificateToACME(ctx context.Context, id uint, input ApplyInput) (*cpcert.TLSCertificate, error) {
+	cert, err := cpcert.GetCertificateByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -262,7 +269,7 @@ func ConvertCertificateToACME(ctx context.Context, id uint, input ApplyInput) (*
 		return nil, badRequestError(errCertificateNameRequired)
 	}
 	cert.ApplyMessage = ""
-	if err := mapCertSaveError(repository.SaveTLSCertificate(ctx, cert)); err != nil {
+	if err := mapCertSaveError(cpcert.SaveCertificate(ctx, cert)); err != nil {
 		return nil, err
 	}
 
@@ -286,17 +293,17 @@ func ConvertCertificateToACME(ctx context.Context, id uint, input ApplyInput) (*
 }
 
 // RenewCertificate 续期 ACME 证书。
-func RenewCertificate(ctx context.Context, id uint) (*model.TLSCertificate, error) {
+func RenewCertificate(ctx context.Context, id uint) (*cpcert.TLSCertificate, error) {
 	return dispatchACMERenewal(ctx, id, false, "manual")
 }
 
 // RotateCompromisedCertificate 为疑似泄露的 ACME 证书签发新密钥并吊销旧证书。
-func RotateCompromisedCertificate(ctx context.Context, id uint) (*model.TLSCertificate, error) {
+func RotateCompromisedCertificate(ctx context.Context, id uint) (*cpcert.TLSCertificate, error) {
 	return dispatchACMERenewal(ctx, id, true, "quarantine_rotate")
 }
 
-func dispatchACMERenewal(ctx context.Context, id uint, revokePrevious bool, triggeredBy string) (*model.TLSCertificate, error) {
-	cert, err := repository.GetTLSCertificateByID(ctx, id)
+func dispatchACMERenewal(ctx context.Context, id uint, revokePrevious bool, triggeredBy string) (*cpcert.TLSCertificate, error) {
+	cert, err := cpcert.GetCertificateByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -322,7 +329,7 @@ func dispatchACMERenewal(ctx context.Context, id uint, revokePrevious bool, trig
 
 	cert.ApplyStatus = tlsApplyStatusApplying
 	cert.ApplyMessage = ""
-	if err := repository.SaveTLSCertificate(ctx, cert); err != nil {
+	if err := cpcert.SaveCertificate(ctx, cert); err != nil {
 		return nil, err
 	}
 	return sanitizeCertificateForResponse(cert), nil
@@ -331,7 +338,7 @@ func dispatchACMERenewal(ctx context.Context, id uint, revokePrevious bool, trig
 // DeleteDNSAccount checks all references in the account deletion transaction.
 func DeleteDNSAccount(ctx context.Context, id uint) error {
 	return dnsaccount.Delete(ctx, id, func(txCtx context.Context, accountID uint) error {
-		count, err := repository.CountTLSCertificatesByDNSAccountID(txCtx, accountID)
+		count, err := cpcert.CountCertificatesByDNSAccountID(txCtx, accountID)
 		if err != nil {
 			return err
 		}
@@ -350,20 +357,20 @@ func DeleteDNSAccount(ctx context.Context, id uint) error {
 }
 
 // GetDefaultAcmeAccount 获取默认 ACME 账号。
-func GetDefaultAcmeAccount(ctx context.Context) (*model.AcmeAccount, error) {
-	account, err := repository.GetDefaultAcmeAccount(ctx)
+func GetDefaultAcmeAccount(ctx context.Context) (*cpcert.AcmeAccount, error) {
+	account, err := cpcert.GetDefaultAcmeAccount(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return sanitizeAcmeAccountForResponse(account), nil
 }
 
-func startAsyncCertificateObtain(ctx context.Context, cert *model.TLSCertificate, afterSuccess func(context.Context, uint) error) {
+func startAsyncCertificateObtain(ctx context.Context, cert *cpcert.TLSCertificate, afterSuccess func(context.Context, uint) error) {
 	// Snapshot struct value and capture obtainTLSCertificate before spawning goroutine.
 	certClone := *cert
 	obtainFn := obtainTLSCertificate
 	asyncCtx := context.WithoutCancel(ctx)
-	go func(c *model.TLSCertificate) {
+	go func(c *cpcert.TLSCertificate) {
 		if err := obtainFn(asyncCtx, c); err != nil {
 			logger.WarnF(asyncCtx, "[TLS] async ACME obtain failed for cert %d: %v", c.ID, err)
 			return
@@ -381,13 +388,13 @@ func mapCertSaveError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if repository.IsUniqueConstraintError(err) {
+	if db.IsUniqueConstraintError(err) {
 		return conflictError(errCertificateNameExists)
 	}
 	return err
 }
 
-func buildCertificate(_ context.Context, existing *model.TLSCertificate, input CertificateInput) (*model.TLSCertificate, error) {
+func buildCertificate(_ context.Context, existing *cpcert.TLSCertificate, input CertificateInput) (*cpcert.TLSCertificate, error) {
 	name := strings.TrimSpace(input.Name)
 	certPEM := strings.TrimSpace(input.CertPEM)
 	keyPEM := strings.TrimSpace(input.KeyPEM)
@@ -414,7 +421,7 @@ func buildCertificate(_ context.Context, existing *model.TLSCertificate, input C
 		return nil, err
 	}
 	if existing == nil {
-		existing = &model.TLSCertificate{
+		existing = &cpcert.TLSCertificate{
 			Provider:    "upload",
 			ApplyStatus: tlsApplyStatusReady,
 		}
@@ -428,7 +435,7 @@ func buildCertificate(_ context.Context, existing *model.TLSCertificate, input C
 	return existing, nil
 }
 
-func fillAcmeCertificateFields(cert *model.TLSCertificate, input ApplyInput) {
+func fillAcmeCertificateFields(cert *cpcert.TLSCertificate, input ApplyInput) {
 	cert.Name = strings.TrimSpace(input.Name)
 	cert.Remark = strings.TrimSpace(input.Remark)
 	cert.AcmeAccountID = input.AcmeAccountID
@@ -444,18 +451,7 @@ func fillAcmeCertificateFields(cert *model.TLSCertificate, input ApplyInput) {
 	cert.ApplyStatus = tlsApplyStatusApplying
 }
 
-func ensureCertificateNotReferenced(ctx context.Context, id uint) error {
-	count, err := repository.CountZoneDomainsByCertificateID(ctx, id)
-	if err != nil {
-		return err
-	}
-	if count > 0 {
-		return conflictError(errCertificateDeleteReferenced)
-	}
-	return nil
-}
-
-func sanitizeCertificateForResponse(certificate *model.TLSCertificate) *model.TLSCertificate {
+func sanitizeCertificateForResponse(certificate *cpcert.TLSCertificate) *cpcert.TLSCertificate {
 	if certificate == nil {
 		return nil
 	}
@@ -465,7 +461,7 @@ func sanitizeCertificateForResponse(certificate *model.TLSCertificate) *model.TL
 	return &certCopy
 }
 
-func sanitizeAcmeAccountForResponse(account *model.AcmeAccount) *model.AcmeAccount {
+func sanitizeAcmeAccountForResponse(account *cpcert.AcmeAccount) *cpcert.AcmeAccount {
 	if account == nil {
 		return nil
 	}

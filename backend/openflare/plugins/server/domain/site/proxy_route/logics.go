@@ -111,7 +111,7 @@ type ZoneDomainView struct {
 
 // ListProxyRoutes 列出全部代理规则。
 func ListProxyRoutes(ctx context.Context) ([]*View, error) {
-	routes, err := repository.ListProxyRoutesWithDomains(ctx)
+	routes, err := cpsite.ListProxyRoutesWithDomains(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func ListProxyRoutes(ctx context.Context) ([]*View, error) {
 
 // GetProxyRoute 获取代理规则详情。
 func GetProxyRoute(ctx context.Context, id uint) (*View, error) {
-	route, err := repository.GetProxyRouteByID(ctx, id)
+	route, err := cpsite.GetProxyRouteByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -134,30 +134,29 @@ func CreateProxyRoute(ctx context.Context, input Input) (*View, error) {
 		return nil, err
 	}
 	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
-		tx := db.DB(txCtx)
 		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
 		if err := lockPagesProjectsForRouteMutation(txCtx, 0, route); err != nil {
 			return err
 		}
-		if err := repository.CreateProxyRouteRecordTx(tx, route); err != nil {
+		if err := cpsite.CreateProxyRouteRecord(txCtx, route); err != nil {
 			return err
 		}
-		return repository.ReplaceZoneDomainRouteBindingsTx(tx, route.ID, input.ZoneDomainIDs)
+		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, route.ID, input.ZoneDomainIDs)
 	}); err != nil {
 		if mapped := mapProxyRoutePersistError(err); mapped != nil {
 			return nil, mapped
 		}
 		return nil, err
 	}
-	notifyAffectedTunnels(ctx, 0, tunnelIDForRoute(route))
+	tunnel.SiteBindingsChanged(ctx, 0, tunnelIDForRoute(route))
 	return buildProxyRouteView(ctx, route)
 }
 
 // UpdateProxyRoute 更新代理规则。
 func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) {
-	route, err := repository.GetProxyRouteByID(ctx, id)
+	route, err := cpsite.GetProxyRouteByID(ctx, id)
 	if err != nil {
 		return nil, err
 	}
@@ -168,24 +167,23 @@ func UpdateProxyRoute(ctx context.Context, id uint, input Input) (*View, error) 
 		return nil, err
 	}
 	if err = db.WithinTx(ctx, func(txCtx context.Context) error {
-		tx := db.DB(txCtx)
 		if err := lockComputeRegionForRoute(txCtx, route); err != nil {
 			return err
 		}
 		if err := lockPagesProjectsForRouteMutation(txCtx, previousPagesProjectID, route); err != nil {
 			return err
 		}
-		if err := repository.UpdateProxyRouteRecordTx(tx, route); err != nil {
+		if err := cpsite.UpdateProxyRouteRecord(txCtx, route); err != nil {
 			return err
 		}
-		return repository.ReplaceZoneDomainRouteBindingsTx(tx, route.ID, input.ZoneDomainIDs)
+		return cpsite.ReplaceZoneDomainRouteBindings(txCtx, route.ID, input.ZoneDomainIDs)
 	}); err != nil {
 		if mapped := mapProxyRoutePersistError(err); mapped != nil {
 			return nil, mapped
 		}
 		return nil, err
 	}
-	notifyAffectedTunnels(ctx, previousTunnelID, tunnelIDForRoute(route))
+	tunnel.SiteBindingsChanged(ctx, previousTunnelID, tunnelIDForRoute(route))
 	return buildProxyRouteView(ctx, route)
 }
 
@@ -193,26 +191,26 @@ func mapProxyRoutePersistError(err error) error {
 	if err == nil {
 		return nil
 	}
-	if repository.IsUniqueConstraintError(err) {
+	if db.IsUniqueConstraintError(err) {
 		return conflictError(errProxyRouteIdentityExists)
 	}
-	if errors.Is(err, repository.ErrZoneDomainBoundToAnotherRoute) {
+	if errors.Is(err, cpsite.ErrZoneDomainBoundToAnotherRoute) {
 		return conflictError(errProxyRouteZoneDomainBound)
 	}
-	if errors.Is(err, repository.ErrZoneDomainNotFound) {
+	if errors.Is(err, cpsite.ErrZoneDomainNotFound) {
 		return notFoundError(errProxyRouteZoneDomainNotFound, err)
 	}
 	return nil
 }
 
-func pagesProjectIDForRoute(route *model.ProxyRoute) uint {
+func pagesProjectIDForRoute(route *cpsite.ProxyRoute) uint {
 	if route == nil || route.UpstreamType != edgeconfig.UpstreamTypePages || route.PagesProjectID == nil {
 		return 0
 	}
 	return *route.PagesProjectID
 }
 
-func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID uint, route *model.ProxyRoute) error {
+func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID uint, route *cpsite.ProxyRoute) error {
 	nextProjectID := pagesProjectIDForRoute(route)
 	var projectIDs []uint
 	if previousProjectID != 0 {
@@ -237,45 +235,26 @@ func lockPagesProjectsForRouteMutation(ctx context.Context, previousProjectID ui
 
 // DeleteProxyRoute 删除代理规则。
 func DeleteProxyRoute(ctx context.Context, id uint) error {
-	route, err := repository.GetProxyRouteByID(ctx, id)
+	route, err := cpsite.GetProxyRouteByID(ctx, id)
 	if err != nil {
 		return err
 	}
 	previousTunnelID := tunnelIDForRoute(route)
-	if err := repository.DeleteProxyRouteAndUnbind(ctx, id); err != nil {
+	if err := orchestrator.DeleteProxyRouteAndUnbind(ctx, id); err != nil {
 		return err
 	}
-	notifyAffectedTunnels(ctx, previousTunnelID, 0)
+	tunnel.SiteBindingsChanged(ctx, previousTunnelID, 0)
 	return nil
 }
 
-func tunnelIDForRoute(route *model.ProxyRoute) uint {
+func tunnelIDForRoute(route *cpsite.ProxyRoute) uint {
 	if route == nil || route.UpstreamType != edgeconfig.UpstreamTypeTunnel || route.TunnelID == nil {
 		return 0
 	}
 	return *route.TunnelID
 }
 
-func notifyAffectedTunnels(ctx context.Context, prevID, nextID uint) {
-	tunnelIDs := []uint{prevID, nextID}
-	seen := make(map[uint]struct{}, len(tunnelIDs))
-	for _, tid := range tunnelIDs {
-		if tid == 0 {
-			continue
-		}
-		if _, exists := seen[tid]; exists {
-			continue
-		}
-		seen[tid] = struct{}{}
-		if err := repository.IncrementTunnelConfigRevision(ctx, tid); err != nil {
-			logger.WarnF(ctx, "[ProxyRoute] increment tunnel %d config revision failed: %v", tid, err)
-			continue
-		}
-		websocket.NotifyTunnelChanged(ctx, tid)
-	}
-}
-
-func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) (*model.ProxyRoute, error) {
+func buildProxyRoute(ctx context.Context, route *cpsite.ProxyRoute, input Input) (*cpsite.ProxyRoute, error) {
 	domains, err := loadProxyRouteZoneDomains(ctx, input.ZoneDomainIDs)
 	if err != nil {
 		return nil, err
@@ -335,7 +314,7 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 	}
 
 	if route == nil {
-		route = &model.ProxyRoute{}
+		route = &cpsite.ProxyRoute{}
 	}
 	if err := applyProxyRouteAuth(route, &input); err != nil {
 		return nil, err
@@ -360,7 +339,7 @@ func buildProxyRoute(ctx context.Context, route *model.ProxyRoute, input Input) 
 	return route, nil
 }
 
-func buildProxyRouteViews(routes []*model.ProxyRoute) ([]*View, error) {
+func buildProxyRouteViews(routes []*cpsite.ProxyRoute) ([]*View, error) {
 	views := make([]*View, 0, len(routes))
 	for _, route := range routes {
 		view, err := proxyRouteViewWithDomains(route, route.ZoneDomains)
@@ -372,18 +351,18 @@ func buildProxyRouteViews(routes []*model.ProxyRoute) ([]*View, error) {
 	return views, nil
 }
 
-func buildProxyRouteView(ctx context.Context, route *model.ProxyRoute) (*View, error) {
+func buildProxyRouteView(ctx context.Context, route *cpsite.ProxyRoute) (*View, error) {
 	if route == nil {
 		return nil, errors.New("proxy route is nil")
 	}
-	domains, err := repository.ListZoneDomainsByRouteID(ctx, route.ID)
+	domains, err := cpsite.ListZoneDomainsByRouteID(ctx, route.ID)
 	if err != nil {
 		return nil, err
 	}
 	return proxyRouteViewWithDomains(route, domains)
 }
 
-func proxyRouteViewWithDomains(route *model.ProxyRoute, domains []model.ZoneDomain) (*View, error) {
+func proxyRouteViewWithDomains(route *cpsite.ProxyRoute, domains []cpsite.ZoneDomain) (*View, error) {
 	upstreams := []string{}
 	if route.UpstreamType != edgeconfig.UpstreamTypeCompute {
 		var err error

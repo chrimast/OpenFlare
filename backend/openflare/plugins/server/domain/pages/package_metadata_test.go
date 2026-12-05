@@ -27,10 +27,10 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 		Local:  objectstore.LocalConfig{Root: t.TempDir()},
 	})
 	require.NoError(t, err)
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(settings)))
+	require.NoError(t, infrasettings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyStorageConfig, string(settings)))
 	objectstore.ResetCache()
 	t.Cleanup(func() {
-		require.NoError(t, repository.InvalidateSystemConfigCache(ctx, model.ConfigKeyStorageConfig))
+		require.NoError(t, infrasettings.InvalidateSystemConfigCache(ctx, model.ConfigKeyStorageConfig))
 		objectstore.ResetCache()
 	})
 

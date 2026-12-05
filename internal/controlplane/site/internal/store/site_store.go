@@ -8,7 +8,6 @@ import (
 	"context"
 
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	"gorm.io/gorm"
 )
 
@@ -60,6 +59,17 @@ func CountRoutesByPagesProject(ctx context.Context, projectID uint) (int64, erro
 	return count, err
 }
 
+// CountRoutesByTunnelID counts proxy routes referencing tunnelID.
+func CountRoutesByTunnelID(ctx context.Context, tunnelID uint) (int64, error) {
+	conn := db.DB(ctx)
+	if conn == nil {
+		return 0, db.ErrDatabaseNotInitialized
+	}
+	var count int64
+	err := conn.Table("of_proxy_routes").Where("tunnel_id = ?", tunnelID).Count(&count).Error
+	return count, err
+}
+
 // SnapshotRoute contains only route fields consumed by the site compiler.
 type SnapshotRoute struct {
 	ID                   uint
@@ -108,7 +118,7 @@ func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 		return nil, db.ErrDatabaseNotInitialized
 	}
 	var routes []SnapshotRoute
-	if err := conn.Session(&gorm.Session{}).Model(&model.ProxyRoute{}).
+	if err := conn.Session(&gorm.Session{}).Model(&proxyRouteRow{}).
 		Where("enabled = ?", true).Order("id asc").Find(&routes).Error; err != nil {
 		return nil, err
 	}
@@ -122,7 +132,7 @@ func ListSnapshotRoutes(ctx context.Context) ([]SnapshotRoute, error) {
 		ids[i] = route.ID
 	}
 	var domains []SnapshotDomain
-	if err := conn.Model(&model.ZoneDomain{}).Select("proxy_route_id", "domain", "cert_id").
+	if err := conn.Model(&zoneDomainRow{}).Select("proxy_route_id", "domain", "cert_id").
 		Where("proxy_route_id IN ?", ids).Order("id asc").Find(&domains).Error; err != nil {
 		return nil, err
 	}

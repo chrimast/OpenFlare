@@ -7,6 +7,7 @@ package logwriter
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"time"
@@ -35,6 +36,7 @@ const (
 	// flushAttempts is total tries (1 initial + short retries) before giving up a batch.
 	flushAttempts     = 2
 	flushRetryBackoff = 50 * time.Millisecond
+	maxMigrationWait  = 30 * time.Minute
 )
 
 var (
@@ -133,51 +135,6 @@ func Stop(ctx context.Context) error {
 		}
 	}
 	return firstErr
-}
-
-// Drain 等待所有 OpenFlare 日志 writer 的在途批次落库：轮询队列 Depth 归零后
-// 再保持一个最大 flush 周期（observabilityFlushEvery）持续为空才返回；
-// 不停止 writer（迁移冻结后由 ensureWritable 拒绝新写入）。未初始化时直接返回 nil。
-func Drain(ctx context.Context) error {
-	return drainWriters(ctx, WriterStats, observabilityFlushEvery)
-}
-
-// drainWriters 轮询 stats 直至所有队列 Depth=0 并持续 quietPeriod 无新积压。
-func drainWriters(ctx context.Context, stats func() []batchwriter.Stats, quietPeriod time.Duration) error {
-	if !running() {
-		return nil
-	}
-	ticker := time.NewTicker(drainPollInterval)
-	defer ticker.Stop()
-	var quietSince time.Time
-	for {
-		if allDepthZero(stats()) {
-			if quietSince.IsZero() {
-				quietSince = time.Now()
-			} else if time.Since(quietSince) >= quietPeriod {
-				return nil
-			}
-		} else {
-			quietSince = time.Time{}
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
-}
-
-// drainPollInterval 队列轮询间隔。
-const drainPollInterval = 50 * time.Millisecond
-
-func allDepthZero(stats []batchwriter.Stats) bool {
-	for _, s := range stats {
-		if s.Depth > 0 {
-			return false
-		}
-	}
-	return true
 }
 
 // WriterStats returns queue depth and failure counters for all OpenFlare writers.
@@ -327,7 +284,7 @@ func withFlushRetries[T any](flush batchwriter.FlushFunc[T]) batchwriter.FlushFu
 			if err == nil {
 				return nil
 			}
-			if attempt == flushAttempts {
+			if attempt == flushAttempts || errors.Is(err, context.DeadlineExceeded) {
 				break
 			}
 			select {
@@ -358,11 +315,23 @@ func wireModelInsertHooks() {
 // newActiveStoreFlusher 构造经 logstore.Active 写入当前激活日志库的通用批写回调。
 func newActiveStoreFlusher[T any](insert func(*logstore.Store, context.Context, []T) error) batchwriter.FlushFunc[T] {
 	return withFlushRetries(func(ctx context.Context, rows []T) error {
-		s, err := logstore.Active(ctx)
-		if err != nil {
-			return err
+		// Existing batches stay in memory during a migration and resolve the active
+		// database again when the freeze lifts.
+		ctx, cancel := context.WithTimeout(ctx, maxMigrationWait)
+		defer cancel()
+		for {
+			err := logstore.WriteActive(ctx, func(ctx context.Context, store *logstore.Store) error {
+				return insert(store, ctx, rows)
+			})
+			if !errors.Is(err, logstore.ErrMigrating) {
+				return err
+			}
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(time.Second):
+			}
 		}
-		return insert(s, ctx, rows)
 	})
 }
 

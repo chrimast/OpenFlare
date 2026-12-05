@@ -63,8 +63,8 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 		t.Fatalf("gorm.Open() error = %v", err)
 	}
 	if err := conn.AutoMigrate(
-		&model.CFConnection{}, &model.CFPointingGroup{}, &model.CFPointingMember{},
-		&model.Zone{}, &model.ZoneDomain{}, &model.OpenFlareNode{}, &model.DNSAccount{},
+		&fixtures.CFConnection{}, &fixtures.CFPointingGroup{}, &fixtures.CFPointingMember{},
+		&fixtures.Zone{}, &fixtures.ZoneDomain{}, &fixtures.OpenFlareNode{}, &fixtures.DNSAccount{},
 	); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
@@ -75,26 +75,26 @@ func setupCloudflareLogicDB(t *testing.T) (context.Context, uint) {
 	if err != nil {
 		t.Fatalf("credential.Seal() error = %v", err)
 	}
-	if err := repository.UpsertCFConnection(ctx, &model.CFConnection{Source: model.CFConnectionSourceStandalone, Authorization: sealed, Status: model.CFConnectionStatusReady}); err != nil {
+	if err := pointing.UpsertCFConnection(ctx, &pointing.CFConnection{Source: pointing.CFConnectionSourceStandalone, Authorization: sealed, Status: pointing.CFConnectionStatusReady}); err != nil {
 		t.Fatalf("UpsertCFConnection() error = %v", err)
 	}
-	zone := model.Zone{Domain: "example.com"}
-	node := model.OpenFlareNode{Name: "edge", NodeID: "node-1", NodeType: "edge_node", IP: "203.0.113.10"}
+	zone := fixtures.Zone{Domain: "example.com"}
+	node := fixtures.OpenFlareNode{Name: "edge", NodeID: "node-1", NodeType: "edge_node", IP: "203.0.113.10"}
 	if err := conn.Create(&zone).Error; err != nil {
 		t.Fatalf("Create(zone) error = %v", err)
 	}
 	if err := conn.Create(&node).Error; err != nil {
 		t.Fatalf("Create(node) error = %v", err)
 	}
-	domain := model.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com"}
+	domain := fixtures.ZoneDomain{ZoneID: zone.ID, Domain: "api.example.com"}
 	if err := conn.Create(&domain).Error; err != nil {
 		t.Fatalf("Create(domain) error = %v", err)
 	}
-	group := model.CFPointingGroup{Name: "primary", PrimaryNodeID: node.ID, ActiveNodeID: node.ID, DefaultProxied: true, Enabled: true}
+	group := fixtures.CFPointingGroup{Name: "primary", PrimaryNodeID: node.ID, ActiveNodeID: node.ID, DefaultProxied: true, Enabled: true}
 	if err := conn.Create(&group).Error; err != nil {
 		t.Fatalf("Create(group) error = %v", err)
 	}
-	member := model.CFPointingMember{GroupID: group.ID, ZoneDomainID: domain.ID, Proxied: true, SyncStatus: model.CFMemberSyncPending}
+	member := fixtures.CFPointingMember{GroupID: group.ID, ZoneDomainID: domain.ID, Proxied: true, SyncStatus: pointing.CFMemberSyncPending}
 	if err := conn.Create(&member).Error; err != nil {
 		t.Fatalf("Create(member) error = %v", err)
 	}
@@ -113,11 +113,11 @@ func TestReconcileMemberCreatesMissingARecord(t *testing.T) {
 	if fake.created == nil || fake.created.Content != "203.0.113.10" || !fake.created.Proxied || fake.created.TTL != 1 {
 		t.Errorf("CreateARecord input = %+v", fake.created)
 	}
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	if member.SyncStatus != model.CFMemberSyncOK || member.CFRecordID != "record-created" || member.DesiredIP != "203.0.113.10" {
+	if member.SyncStatus != pointing.CFMemberSyncOK || member.CFRecordID != "record-created" || member.DesiredIP != "203.0.113.10" {
 		t.Errorf("reconciled member = %+v", member)
 	}
 }
@@ -131,22 +131,22 @@ func TestReconcileMemberRejectsMultipleSameNameARecords(t *testing.T) {
 	if err := ReconcileMember(ctx, memberID); err == nil {
 		t.Fatal("ReconcileMember() error = nil, want duplicate record error")
 	}
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	if member.SyncStatus != model.CFMemberSyncError || member.LastError == "" {
+	if member.SyncStatus != pointing.CFMemberSyncError || member.LastError == "" {
 		t.Errorf("failed member = %+v", member)
 	}
 }
 
 func TestCreateMemberCopiesGroupDefaultProxied(t *testing.T) {
 	ctx, existingMemberID := setupCloudflareLogicDB(t)
-	existing, err := repository.GetCFPointingMemberByID(ctx, existingMemberID)
+	existing, err := pointing.GetCFPointingMemberByID(ctx, existingMemberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	group, err := repository.GetCFPointingGroup(ctx, existing.GroupID)
+	group, err := pointing.GetCFPointingGroup(ctx, existing.GroupID)
 	if err != nil {
 		t.Fatalf("GetCFPointingGroup() error = %v", err)
 	}
@@ -172,7 +172,7 @@ func TestCreateMemberCopiesGroupDefaultProxied(t *testing.T) {
 
 func TestDeleteManagedRecordFallsBackWhenCachedRecordIsStale(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	if err := repository.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{
+	if err := pointing.UpdateCFPointingMemberColumns(ctx, memberID, map[string]any{
 		"cf_zone_id":   "zone-1",
 		"cf_record_id": "stale-record",
 	}); err != nil {
@@ -195,16 +195,16 @@ func TestDeleteManagedRecordFallsBackWhenCachedRecordIsStale(t *testing.T) {
 
 func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
-	member, err := repository.GetCFPointingMemberByID(ctx, memberID)
+	member, err := pointing.GetCFPointingMemberByID(ctx, memberID)
 	if err != nil {
 		t.Fatalf("GetCFPointingMemberByID() error = %v", err)
 	}
-	group, err := repository.GetCFPointingGroup(ctx, member.GroupID)
+	group, err := pointing.GetCFPointingGroup(ctx, member.GroupID)
 	if err != nil {
 		t.Fatalf("GetCFPointingGroup() error = %v", err)
 	}
 	group.Enabled = false
-	if err = repository.SaveCFPointingGroup(ctx, group); err != nil {
+	if err = pointing.SaveCFPointingGroup(ctx, group); err != nil {
 		t.Fatalf("SaveCFPointingGroup() error = %v", err)
 	}
 	dispatchCount := 0
@@ -218,8 +218,8 @@ func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 	if err != nil {
 		t.Fatalf("UpdateMember() error = %v", err)
 	}
-	if updated.SyncStatus != model.CFMemberSyncPending {
-		t.Errorf("UpdateMember() sync status = %q, want %q", updated.SyncStatus, model.CFMemberSyncPending)
+	if updated.SyncStatus != pointing.CFMemberSyncPending {
+		t.Errorf("UpdateMember() sync status = %q, want %q", updated.SyncStatus, pointing.CFMemberSyncPending)
 	}
 	if dispatchCount != 0 {
 		t.Errorf("dispatch count = %d, want 0", dispatchCount)
@@ -229,20 +229,20 @@ func TestUpdateMemberDoesNotDispatchWhenGroupIsDisabled(t *testing.T) {
 func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing.T) {
 	ctx, memberID := setupCloudflareLogicDB(t)
 	now := time.Now().UTC()
-	parent := model.DNSAccount{
+	parent := fixtures.DNSAccount{
 		Name: "parent", Type: "cloudflare", Authorization: `{"api_token":"test-token"}`,
-		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now,
-		Scopes: []model.DNSAccountScope{{ID: "zone-1", Name: "example.com"}},
+		VerificationStatus: fixtures.DNSAccountStatusReady, LastCheckedAt: &now,
+		Scopes: []fixtures.DNSAccountScope{{ID: "zone-1", Name: "example.com"}},
 	}
-	child := model.DNSAccount{
+	child := fixtures.DNSAccount{
 		Name: "child", Type: "tencentcloud", Authorization: `{"secret_id":"test-id","secret_key":"test-key"}`,
-		VerificationStatus: model.DNSAccountStatusReady, LastCheckedAt: &now,
-		Scopes: []model.DNSAccountScope{{ID: "api.example.com", Name: "api.example.com"}},
+		VerificationStatus: fixtures.DNSAccountStatusReady, LastCheckedAt: &now,
+		Scopes: []fixtures.DNSAccountScope{{ID: "api.example.com", Name: "api.example.com"}},
 	}
 	require.NoError(t, db.DB(ctx).Create(&parent).Error)
 	require.NoError(t, db.DB(ctx).Create(&child).Error)
 
-	state, err := repository.GetCFPointingMemberContext(ctx, memberID)
+	state, err := pointing.GetCFPointingMemberContext(ctx, memberID)
 	require.NoError(t, err)
 	target, err := resolveMemberDNS(ctx, state)
 	require.NoError(t, err)
@@ -250,11 +250,11 @@ func TestDNSRoutingUsesLongestSavedScopeAndPreservesItOnFailedRefresh(t *testing
 	assert.Equal(t, child.ID, *target.accountID)
 	assert.False(t, target.supportsProxy)
 
-	require.NoError(t, db.DB(ctx).Model(&child).Update("verification_status", model.DNSAccountStatusError).Error)
+	require.NoError(t, db.DB(ctx).Model(&child).Update("verification_status", fixtures.DNSAccountStatusError).Error)
 	_, err = resolveMemberDNS(ctx, state)
 	require.ErrorContains(t, err, "API is unavailable")
 
-	delegation, err := dnsaccount.Resolve(ctx, state.Domain.Domain, true)
+	delegation, err := dnsaccount.Resolve(ctx, state.DomainName, true)
 	require.NoError(t, err)
 	require.NotNil(t, delegation)
 	assert.Equal(t, parent.ID, delegation.AccountID)

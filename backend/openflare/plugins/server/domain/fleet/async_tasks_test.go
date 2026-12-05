@@ -26,7 +26,7 @@ func TestUptimeKumaSyncHandlerSkipsWhenDisabled(t *testing.T) {
 	t.Cleanup(func() { repository.SetDBForTest(nil) })
 
 	ctx := context.Background()
-	require.NoError(t, repository.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyUptimeKumaEnabled, "false"))
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyUptimeKumaEnabled, "false"))
 
 	result, err := (&UptimeKumaSyncHandler{}).Execute(ctx, nil)
 	require.NoError(t, err)

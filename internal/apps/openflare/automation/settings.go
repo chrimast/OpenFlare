@@ -4,10 +4,12 @@
 package automation
 
 import (
+	"context"
 	"errors"
 	"net/http"
 
-	"github.com/Rain-kl/OpenFlare/internal/repository"
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/automation/internal/store"
+
 	"github.com/Rain-kl/OpenFlare/internal/shared/response"
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 	"github.com/gin-gonic/gin"
@@ -90,15 +92,21 @@ func revokeBrowserGrants(c *gin.Context) {
 	if !ok {
 		return
 	}
-	if err := repository.RevokeUserAutomationGrants(c.Request.Context(), userID); err != nil {
+	if err := store.RevokeUserAutomationGrants(c.Request.Context(), userID); err != nil {
 		settingsError(c, errRevokeGrants, err)
 		return
 	}
 	c.JSON(http.StatusOK, response.OKNil())
 }
 
+// RevokeUserGrants removes all automation OAuth sessions owned by the given user.
+func RevokeUserGrants(ctx context.Context, userID uint64) error {
+	return store.RevokeUserAutomationGrants(ctx, userID)
+}
+
 // RegisterSettings mounts administrator endpoints for the MCP settings tab.
 func RegisterSettings(group *gin.RouterGroup) {
 	group.GET("/mcp", getMCPSettings)
+	group.GET("/audit-logs", getAutomationAudit)
 	group.DELETE("/grants", revokeBrowserGrants)
 }

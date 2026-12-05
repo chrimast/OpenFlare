@@ -130,24 +130,24 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 	now := time.Now()
 	since := now.Add(-24 * time.Hour)
 
-	nodes, err := repository.ListOpenFlareNodes(ctx)
+	nodes, err := cpnode.ListNodes(ctx)
 	if err != nil {
 		return nil, err
 	}
 	// Latest-per-node health: dedicated LIMIT 1 BY queries (not a global raw LIMIT).
-	latestSnapshotRows, err := repository.ListOpenFlareLatestMetricSnapshotsSince(ctx, "", since)
+	latestSnapshotRows, err := cpobs.ListLatestMetricSnapshotsSince(ctx, "", since)
 	if err != nil {
 		return nil, err
 	}
-	snapshots, err := repository.ListOpenFlareMetricSnapshotsSince(ctx, "", since, dashboardOverviewSnapshotLimit)
+	snapshots, err := cpobs.ListMetricSnapshotsSince(ctx, "", since, dashboardOverviewSnapshotLimit)
 	if err != nil {
 		return nil, err
 	}
-	accessLogRegions, err := repository.ListOpenFlareAccessLogRegionCounts(ctx, "", since, dashboardCountryLatencyLimit)
+	accessLogRegions, err := cpobs.ListAccessLogRegionCounts(ctx, "", since, dashboardCountryLatencyLimit)
 	if err != nil {
 		return nil, err
 	}
-	activeEvents, err := repository.ListOpenFlareActiveHealthEvents(ctx)
+	activeEvents, err := cpobs.ListActiveHealthEvents(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -164,7 +164,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 	}
 
 	// Global traffic summary uses true window uniqExact for UV (not sum of hourly uniques).
-	if summary, sumErr := repository.TrafficSummaryOpenFlareAccessLogs(ctx, model.OpenFlareAccessLogQuery{
+	if summary, sumErr := cpobs.TrafficSummaryAccessLogs(ctx, model.OpenFlareAccessLogQuery{
 		Since: since,
 		Until: now,
 	}); sumErr == nil {
@@ -182,8 +182,8 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 		applyTrafficTotalsFromTrend(&view.Traffic, view.Trends.Traffic24h)
 	}
 
-	nodeTraffic := map[string]model.OpenFlareAccessLogNodeAggregate{}
-	if aggregates, aggErr := repository.NodeAggregatesOpenFlareAccessLogs(ctx, model.OpenFlareAccessLogQuery{
+	nodeTraffic := map[string]analytics.OpenFlareAccessLogNodeAggregate{}
+	if aggregates, aggErr := cpobs.NodeAggregatesAccessLogs(ctx, model.OpenFlareAccessLogQuery{
 		Since: since,
 		Until: now,
 	}); aggErr == nil {

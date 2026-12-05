@@ -70,7 +70,7 @@ func isUniqueConstraintError(err error) bool {
 
 func resolvePagesLimits(ctx context.Context) pagesLimits {
 	packageMB := defaultPagesMaxPackageSizeMB
-	if value, err := appconfig.IntValue(ctx, model.ConfigKeyPagesMaxPackageSizeMB); err == nil && value > 0 {
+	if value, err := settings.GetIntByKey(ctx, model.ConfigKeyPagesMaxPackageSizeMB); err == nil && value > 0 {
 		packageMB = value
 	}
 	if packageMB > maxPagesMaxPackageSizeMB {
@@ -78,7 +78,7 @@ func resolvePagesLimits(ctx context.Context) pagesLimits {
 	}
 
 	historyCount := defaultPagesMaxHistoryCount
-	if value, err := appconfig.IntValue(ctx, model.ConfigKeyPagesMaxHistoryCount); err == nil {
+	if value, err := settings.GetIntByKey(ctx, model.ConfigKeyPagesMaxHistoryCount); err == nil {
 		historyCount = max(value, 0)
 	}
 
