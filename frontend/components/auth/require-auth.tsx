@@ -57,7 +57,7 @@ export function RequireAdminAuth({ children }: RequireAdminAuthProps) {
     }
   }, [loading, user, router]);
 
-  if (loading) {
+  if (loading || publicConfigLoading) {
     return (
       <div className='flex min-h-[400px] items-center justify-center'>
         <Loader2 className='size-6 animate-spin text-primary' />

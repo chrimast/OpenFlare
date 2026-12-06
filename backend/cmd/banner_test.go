@@ -38,4 +38,16 @@ func TestFormatStartupBanner(t *testing.T) {
 			t.Errorf("banner missing %q:\n%s", want, banner)
 		}
 	}
+	if strings.Contains(banner, "Demo Mode:") {
+		t.Errorf("banner unexpectedly includes Demo Mode when disabled:\n%s", banner)
+	}
+
+	config.Config.DemoMode = true
+	demoBanner := formatStartupBanner(startupState{
+		mode:           "API",
+		listensForHTTP: true,
+	})
+	if !strings.Contains(demoBanner, "Demo Mode:   enabled (read-only whitelist)") {
+		t.Errorf("demoBanner missing Demo Mode line:\n%s", demoBanner)
+	}
 }
