@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package nettools
 
@@ -31,6 +31,11 @@ const (
 type ComputeProbeInput struct {
 	EdgeID     uint `json:"edge_id" binding:"required"`
 	ExecutorID uint `json:"executor_id" binding:"required"`
+}
+
+// DispatchComputeProbe starts an authenticated HEAD connectivity probe from an Edge node to a Compute executor.
+func DispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeTaskState, error) {
+	return dispatchComputeProbe(ctx, input)
 }
 
 func dispatchComputeProbe(ctx context.Context, input ComputeProbeInput) (*ProbeTaskState, error) {

@@ -69,7 +69,7 @@ impl Runtime {
             let update = updates.borrow_and_update().clone();
             if let Some(config) = self.state.current() {
                 match update {
-                    Update::Catalog(resource) if resource.revision == config.version => {
+                    Update::Catalog(resource) => {
                         if catalog
                             .as_ref()
                             .is_none_or(|(digest, _)| *digest != resource.sha256)
@@ -89,14 +89,16 @@ impl Runtime {
                             .filter(|(digest, _)| *digest == resource.sha256)
                         {
                             self.pages_ofpd.renew_catalog();
-                            self.sync_pages_projects(
-                                &syncer,
-                                &config,
-                                Some(active),
-                                &mut retry_after,
-                                &mut legacy,
-                            )
-                            .await;
+                            if resource.revision == config.version {
+                                self.sync_pages_projects(
+                                    &syncer,
+                                    &config,
+                                    Some(active),
+                                    &mut retry_after,
+                                    &mut legacy,
+                                )
+                                .await;
+                            }
                         }
                     }
                     Update::Legacy => {
@@ -122,11 +124,14 @@ impl Runtime {
     }
 
     async fn load_pages_catalog(&self, resource: &Resource) -> anyhow::Result<Catalog> {
-        let catalog: Catalog = resource.read_bounded(self, KEY, MAX_CATALOG_BYTES).await?;
+        let mut catalog: Catalog = resource.read_bounded(self, KEY, MAX_CATALOG_BYTES).await?;
         anyhow::ensure!(
             catalog.site_revision == resource.revision,
             "Pages delivery catalog does not match the site revision"
         );
+        catalog
+            .projects
+            .sort_unstable_by_key(|entry| entry.project_id);
         let current = catalog.projects.iter().filter_map(|latest| {
             latest
                 .delivery()
@@ -229,11 +234,20 @@ impl Runtime {
                 PreparedPages::Legacy(hash) => {
                     legacy.due.remove(&project_id);
                     if releases.get(&project_id) != Some(&hash) {
-                        releases.insert(project_id, hash);
+                        releases.insert(project_id, hash.clone());
                         dirty = true;
                     }
                     if dirty {
                         dirty = self.publish_pages_releases(&releases).await.is_err();
+                    }
+                    if !dirty {
+                        if let Err(error) = syncer.prune_legacy_releases(project_id, &hash).await {
+                            tracing::warn!(
+                                project_id,
+                                %error,
+                                "could not prune superseded Pages legacy releases"
+                            );
+                        }
                     }
                 }
                 PreparedPages::Ofpd if legacy.ready(project_id, Instant::now()) => {

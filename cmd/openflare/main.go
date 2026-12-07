@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Command openflare connects to an OpenFlare control plane for routine operations.
 package main
@@ -58,10 +58,10 @@ func rootCommand() *cobra.Command {
 	options.profile = defaultProfile
 	root.PersistentFlags().StringVar(&options.output, "output", jsonOutput, "Output format (json)")
 	operations := automationcontract.Operations()
+	root.AddCommand(authCommand(options), catalogCommand(options, operations), computeCommand())
 	for _, operation := range operations {
 		registerOperation(root, options, operation)
 	}
-	root.AddCommand(authCommand(options), catalogCommand(options, operations), computeCommand())
 	return root
 }
 

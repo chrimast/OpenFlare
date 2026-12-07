@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package topology projects observed network links for the operations console.
 package topology
@@ -67,6 +67,11 @@ type Snapshot struct {
 	CapturedAt time.Time `json:"captured_at"`
 	Nodes      []Node    `json:"nodes"`
 	Links      []Link    `json:"links"`
+}
+
+// Read returns a point-in-time topology snapshot without credentials.
+func Read(ctx context.Context) (*Snapshot, error) {
+	return read(ctx)
 }
 
 func read(ctx context.Context) (*Snapshot, error) {

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package agent
 
@@ -38,10 +38,12 @@ func setupAgentAuthTestDB(t *testing.T) func() {
 
 	repository.SetDBForTest(sqliteDB)
 	tokenCache.reset()
+	resetMeshSnapshotCache()
 
 	return func() {
 		repository.SetDBForTest(nil)
 		tokenCache.reset()
+		resetMeshSnapshotCache()
 	}
 }
 

@@ -76,7 +76,7 @@ pub(crate) struct Startup {
     pub ipv6_only: bool,
     pub dscp: u8,
     #[serde(flatten)]
-    pub ofc: crate::ofc::Settings,
+    pub ofc: openflare_ofc::Settings,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -97,9 +97,15 @@ pub(crate) struct Upstream {
     h2_connection_window_size: u32,
 }
 
+const fn default_true() -> bool {
+    true
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize, Serialize)]
 pub(crate) struct Cache {
     pub cache_enabled: bool,
+    #[serde(default = "default_true")]
+    pub cache_distributed_enabled: bool,
     pub cache_max_object_mib: usize,
     pub cache_lock_wait_timeout: u64,
     pub cache_max_lock_retries: usize,
@@ -154,6 +160,8 @@ impl NodePolicy {
                 && startup.max_send_buffer_size <= 16777216
                 && startup.ofc.is_valid()
                 && (1..=1024).contains(&settings.cache.cache_max_object_mib)
+                && (1..=60).contains(&settings.cache.cache_lock_wait_timeout)
+                && settings.cache.cache_max_lock_retries <= 16
                 && (1..=1024).contains(&settings.upstream.max_h2_streams)
                 && settings.upstream.h2_stream_window_size <= i32::MAX as u32
                 && settings.upstream.h2_connection_window_size <= i32::MAX as u32
@@ -492,6 +500,41 @@ mod tests {
         assert_eq!(
             pingora::connectors::ConnectorOptions::from_server_conf(&conf).keepalive_pool_size,
             expected.0 * expected.1
+        );
+    }
+
+    #[test]
+    fn toggling_distributed_cache_hot_reloads_without_restart() {
+        let dir = tempfile::tempdir().unwrap();
+        let raw = include_str!("../../tests/performance_policy.json");
+        let mut settings: Settings =
+            serde_json::from_str(raw).expect("default performance settings");
+        assert!(settings.cache.cache_distributed_enabled);
+
+        let listeners = Listeners::new("127.0.0.1:18080", None).unwrap();
+        let live = LivePolicy::new(NodePolicy {
+            settings: Some(settings.clone()),
+        });
+        settings.cache.cache_distributed_enabled = false;
+        let needs_reload = live
+            .reconcile(
+                dir.path(),
+                &listeners,
+                NodePolicy {
+                    settings: Some(settings),
+                },
+            )
+            .unwrap();
+        assert!(!needs_reload);
+        assert!(
+            !live
+                .current()
+                .policy
+                .settings
+                .as_ref()
+                .unwrap()
+                .cache
+                .cache_distributed_enabled
         );
     }
 }

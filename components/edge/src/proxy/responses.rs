@@ -14,6 +14,9 @@ impl ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut RequestLogContext,
     ) -> Result<()> {
+        if session.as_downstream().is_subrequest() {
+            return Ok(());
+        }
         let Some(snapshot) = ctx.snapshot.as_ref() else {
             return Ok(());
         };
@@ -103,6 +106,7 @@ impl ProxyService {
     ) -> pingora::proxy::FailToProxy {
         if let Some(response) = ctx.deferred_waf_response.take() {
             if session.as_downstream().response_written().is_some() {
+                ctx.waf_responded = true;
                 return pingora::proxy::FailToProxy {
                     error_code: 0,
                     can_reuse_downstream: false,
@@ -110,10 +114,8 @@ impl ProxyService {
             }
             match response {
                 super::request::DeferredWafResponse::Block { status, body } => {
-                    if let Err(error) = session
-                        .respond_error_with_body(status, body.into_bytes().into())
-                        .await
-                    {
+                    ctx.waf_responded = true;
+                    if let Err(error) = respond_waf_block(session, status, body).await {
                         tracing::debug!(
                             %error,
                             status,
@@ -131,6 +133,7 @@ impl ProxyService {
                             .route_for_host(&ctx.host)
                             .map(|route| (snapshot, route))
                     }) {
+                        ctx.waf_responded = true;
                         if let Err(error) = self
                             .issue_pow(session, route, &pow, snapshot.pow_page(), &context)
                             .await
@@ -220,7 +223,15 @@ fn origin_error_body(
 }
 
 fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
+    if response.status != http::StatusCode::OK {
+        return false;
+    }
     let headers = &response.headers;
+    if headers.contains_key(http::header::CONTENT_RANGE)
+        || headers.contains_key(http::header::CONTENT_ENCODING)
+    {
+        return false;
+    }
     let size = headers
         .get("content-length")
         .and_then(|value| value.to_str().ok())
@@ -235,6 +246,32 @@ fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
             || content.starts_with("application/javascript")
             || content.starts_with("application/xml")
             || content.starts_with("image/svg+xml"))
+}
+
+pub(super) async fn respond_waf_block(
+    session: &mut Session,
+    status: u16,
+    body: String,
+) -> Result<()> {
+    if body.is_empty() {
+        return session.respond_error(status).await;
+    }
+    session.set_keepalive(None);
+    let mut response = ResponseHeader::build(status, Some(4))
+        .map_err(|error| Error::because(InternalError, "failed to build block response", error))?;
+    let _ = response.insert_header("Content-Type", "text/html; charset=utf-8");
+    let _ = response.insert_header("Cache-Control", "private, no-store");
+    let _ = response.insert_header("Content-Length", body.len());
+    let end_of_stream = session.req_header().method == http::Method::HEAD;
+    session
+        .write_response_header(Box::new(response), end_of_stream)
+        .await?;
+    if !end_of_stream {
+        session
+            .write_response_body(Some(body.into_bytes().into()), true)
+            .await?;
+    }
+    Ok(())
 }
 
 pub(super) async fn respond_policy_decision(
@@ -323,6 +360,9 @@ impl ProxyService {
         page: &crate::protocol::config::PoWPageConfig,
         context: &RequestContext,
     ) -> Result<bool> {
+        if !session.as_downstream_mut().is_body_empty() {
+            session.set_keepalive(None);
+        }
         let Some((id, challenge)) = self.pow.issue(config, route, context, policy::unix_now())
         else {
             let _ = session.respond_error(503).await;
@@ -401,5 +441,39 @@ impl ProxyService {
                 Ok(true)
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::should_compress;
+    use pingora_http::ResponseHeader;
+
+    #[test]
+    fn should_compress_skips_partial_and_already_encoded_responses() {
+        let mut ok_html = ResponseHeader::build(200, None).unwrap();
+        ok_html
+            .insert_header("Content-Type", "text/html; charset=utf-8")
+            .unwrap();
+        assert!(should_compress(&ok_html, 1024));
+
+        let mut partial = ResponseHeader::build(206, None).unwrap();
+        partial
+            .insert_header("Content-Type", "text/html; charset=utf-8")
+            .unwrap();
+        partial
+            .insert_header("Content-Range", "bytes 0-99/2048")
+            .unwrap();
+        assert!(!should_compress(&partial, 0));
+
+        let mut with_range = ok_html.clone();
+        with_range
+            .insert_header("Content-Range", "bytes 0-99/2048")
+            .unwrap();
+        assert!(!should_compress(&with_range, 0));
+
+        let mut preencoded = ok_html;
+        preencoded.insert_header("Content-Encoding", "br").unwrap();
+        assert!(!should_compress(&preencoded, 0));
     }
 }

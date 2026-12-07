@@ -11,7 +11,7 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use url::Url;
 
@@ -46,23 +46,26 @@ impl ProxyService {
         session: &mut Session,
         ctx: &mut RequestLogContext,
     ) -> Result<Box<HttpPeer>> {
-        let route = ctx
+        let snapshot = ctx
             .snapshot
             .as_ref()
-            .and_then(|config| config.route_for_host(&ctx.host))
             .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
-        let websocket_upgrade = is_websocket_upgrade_header(session.req_header());
+        let route = snapshot
+            .route_for_host(&ctx.host)
+            .ok_or_else(|| Error::explain(HTTPStatus(503), "configuration is not ready"))?;
         if route.is_compute() {
             return self.select_compute_upstream(session, ctx).await;
         }
+        let pages_target = route.pages.as_ref().and_then(|deployment| {
+            crate::pages::pages_api_target(deployment, session.req_header().uri.path())
+        });
+        let websocket_upgrade = (snapshot.config.websocket || pages_target.is_some())
+            && is_websocket_upgrade_header(session.req_header());
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             return self
                 .select_tunnel_upstream(tunnel_id, websocket_upgrade, ctx)
                 .await;
         }
-        let pages_target = route.pages.as_ref().and_then(|deployment| {
-            crate::pages::pages_api_target(deployment, session.req_header().uri.path())
-        });
         let upstreams = pages_target.map_or_else(|| route.upstreams(), |target| vec![target]);
         let mut last_error = None;
         while ctx.upstream_index < upstreams.len() {
@@ -314,14 +317,17 @@ impl ProxyService {
         if ctx.upstream_index == 0 {
             ctx.tunnel_relays = self.tunnel_routing.endpoints_for_tunnel(tunnel_id);
         }
+        let now_unix = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         while ctx.upstream_index < ctx.tunnel_relays.len() {
             let endpoint = &ctx.tunnel_relays[ctx.upstream_index];
             ctx.upstream_index += 1;
-            if endpoint.mesh_target.is_empty()
-                || endpoint.valid_until_unix <= crate::mesh::route::now_millis() / 1000
-            {
+            if endpoint.mesh_target.is_empty() || endpoint.valid_until_unix <= now_unix {
                 continue;
             }
+            ctx.using_mesh_tunnel = false;
             let mut peer = if endpoint.is_colocated {
                 let Some(address) = self
                     .tunnel_ingress
@@ -346,7 +352,9 @@ impl ProxyService {
                     websocket_upgrade,
                 );
                 peer.group_key = rand::random();
+                peer.options.idle_timeout = Some(Duration::ZERO);
                 peer.options.custom_l4 = Some(Arc::new(connector));
+                ctx.using_mesh_tunnel = true;
                 peer
             };
             peer.options.alpn = ALPN::H1;
@@ -431,13 +439,22 @@ impl ProxyService {
         upstream_request: &mut pingora_http::RequestHeader,
         ctx: &mut RequestLogContext,
     ) -> Result<()> {
-        let Some(route) = ctx
-            .snapshot
-            .as_ref()
-            .and_then(|config| config.route_for_host(&ctx.host))
-        else {
+        let Some(snapshot) = ctx.snapshot.as_ref() else {
             return Ok(());
         };
+        let Some(route) = snapshot.route_for_host(&ctx.host) else {
+            return Ok(());
+        };
+        let pages_api = route.pages.as_ref().is_some_and(|deployment| {
+            crate::pages::pages_api_target(deployment, session.req_header().uri.path()).is_some()
+        });
+        if !snapshot.config.websocket
+            && !pages_api
+            && upstream_request.headers.contains_key(http::header::UPGRADE)
+        {
+            upstream_request.remove_header(&http::header::UPGRADE);
+            upstream_request.remove_header(&http::header::CONNECTION);
+        }
         let mut set_header = |name: &'static str, value: &str| {
             upstream_request
                 .insert_header(name, value)
@@ -487,10 +504,28 @@ impl ProxyService {
                 })?;
             upstream_request.insert_header(name, header.value.as_str())?;
         }
+        if route.site_auth_ttl_hours != 0
+            && !route
+                .custom_headers
+                .iter()
+                .any(|header| header.key.eq_ignore_ascii_case("cookie"))
+            && upstream_request.headers.contains_key(http::header::COOKIE)
+        {
+            let cookie = super::request::request_cookie_header(&upstream_request.headers);
+            let filtered_cookie = crate::policy::strip_site_auth_cookie(&cookie);
+            upstream_request.remove_header(&http::header::COOKIE);
+            if !filtered_cookie.is_empty() {
+                upstream_request.insert_header(http::header::COOKIE, filtered_cookie)?;
+            }
+        }
         if let Some(tunnel_id) = route.tunnel_id.filter(|_| route.is_tunnel()) {
             upstream_request.insert_header("x-openflare-tunnel-id", tunnel_id.to_string())?;
             upstream_request.insert_header("x-openflare-route-id", route.id.to_string())?;
             upstream_request.remove_header("x-openflare-relay-auth");
+        }
+        if ctx.using_mesh_tunnel && !is_websocket_upgrade_header(session.req_header()) {
+            // Custom L4 virtual sockets have fd = -1 and must never be returned to Pingora's keepalive pool.
+            upstream_request.insert_header(http::header::CONNECTION, "close")?;
         }
         if let Some(deployment) = ctx.compute_deployment {
             for name in [
@@ -555,6 +590,15 @@ impl ProxyService {
         let Some(path_and_query) = rewrite_upstream_uri(route, request_uri)? else {
             return Ok(());
         };
+        if pages_api
+            && route.basic_auth_enabled
+            && !route
+                .custom_headers
+                .iter()
+                .any(|header| header.key.eq_ignore_ascii_case("authorization"))
+        {
+            upstream_request.remove_header(&http::header::AUTHORIZATION);
+        }
         let uri = Uri::builder()
             .path_and_query(path_and_query)
             .build()

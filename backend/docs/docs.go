@@ -14,8 +14,8 @@ const docTemplate = `{
             "url": "https://github.com/Rain-kl/OpenFlare"
         },
         "license": {
-            "name": "Apache 2.0",
-            "url": "http://www.apache.org/licenses/LICENSE-2.0.html"
+            "name": "AGPL-3.0-only",
+            "url": "https://www.gnu.org/licenses/agpl-3.0.html"
         },
         "version": "{{.Version}}"
     },
@@ -6552,6 +6552,498 @@ const docTemplate = `{
                             "$ref": "#/definitions/response.Any"
                         }
                     }
+                }
+            }
+        },
+        "/api/v1/automation/zones/{zone_id}/domains/cleanup-unlinked": {
+            "post": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Remove every domain record in the specified Zone that is not bound to a site.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Delete all unbound domains in a Zone",
+                "operationId": "openflare_domain_cleanup_unlinked",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Zone record ID from openflare_zone_list",
+                        "name": "zone_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_automation.CleanupDomainsResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "domain cleanup-unlinked",
+                    "effect": "write",
+                    "parameters": {
+                        "zone_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                    },
+                    "scope": "sites:write"
+                }
+            }
+        },
+        "/api/v1/automation/zones/{zone_id}/domains/{domain_record_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Delete a domain record from a Zone. Fails if the domain is currently bound to any site.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Delete an unbound domain record",
+                "operationId": "openflare_domain_delete",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Zone record ID from openflare_zone_list",
+                        "name": "zone_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Domain record ID from openflare_domain_list",
+                        "name": "domain_record_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_automation.DomainDeleted"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "domain delete",
+                    "effect": "write",
+                    "parameters": {
+                        "domain_record_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        },
+                        "zone_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                    },
+                    "scope": "sites:write"
+                }
+            },
+            "patch": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Update the hostname or associated TLS certificate ID for a domain under a Zone.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Update hostname or certificate on a domain record",
+                "operationId": "openflare_domain_update",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Zone record ID from openflare_zone_list",
+                        "name": "zone_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "type": "string",
+                        "description": "Domain record ID from openflare_domain_list",
+                        "name": "domain_record_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "description": "Updated hostname and certificate binding",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.UpdateDomainBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_automation.DomainSummary"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "domain update",
+                    "effect": "write",
+                    "parameters": {
+                        "certificate_id": {
+                            "pattern": "^([1-9][0-9]{0,18})?$"
+                        },
+                        "domain_record_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        },
+                        "zone_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                    },
+                    "scope": "sites:write"
+                }
+            }
+        },
+        "/api/v1/automation/zones/{zone_id}/overview": {
+            "get": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Return a Zone summary together with all hostname records under it.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Get Zone overview and domain bindings",
+                "operationId": "openflare_zone_overview",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Zone record ID from openflare_zone_list",
+                        "name": "zone_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_automation.ZoneOverview"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "zone overview",
+                    "effect": "read",
+                    "parameters": {
+                        "zone_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                    },
+                    "scope": "sites:read"
+                }
+            }
+        },
+        "/api/v1/automation/zones/{zone_id}/stats": {
+            "get": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Return request, bandwidth, status distribution, and bucketed traffic trends for one Zone over 24h, 7d, or 30d.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Read traffic analytics for one Zone",
+                "operationId": "openflare_zone_stats",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Zone record ID from openflare_zone_list",
+                        "name": "zone_id",
+                        "in": "path",
+                        "required": true
+                    },
+                    {
+                        "enum": [
+                            "24h",
+                            "7d",
+                            "30d"
+                        ],
+                        "type": "string",
+                        "default": "24h",
+                        "description": "Time window: 24h, 7d, or 30d",
+                        "name": "range",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_apps_openflare_zone.Stats"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "zone stats",
+                    "effect": "read",
+                    "parameters": {
+                        "zone_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                    },
+                    "scope": "metrics:read"
                 }
             }
         },

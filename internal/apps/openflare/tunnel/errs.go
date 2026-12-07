@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package tunnel
 
@@ -45,6 +45,9 @@ type logicError struct {
 }
 
 func (e *logicError) Error() string { return e.msg }
+
+// StatusCode returns the HTTP status code associated with this error.
+func (e *logicError) StatusCode() int { return e.status }
 
 func newValidationError(msg string) error {
 	return &logicError{status: http.StatusBadRequest, msg: msg}

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package tunnel
 
@@ -715,4 +715,9 @@ func RequestTunnelBinaryUpdate(ctx context.Context, id uint, input BinaryUpdateI
 		return nil, err
 	}
 	return &detail.Tunnel, nil
+}
+
+// SetOwner assigns the owning user ID on TunnelInput for internal control-plane callers.
+func (in *TunnelInput) SetOwner(ownerID uint64) {
+	in.ownerID = ownerID
 }

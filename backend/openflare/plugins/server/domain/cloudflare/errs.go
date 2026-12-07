@@ -1,7 +1,9 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package cloudflare
+
+import "net/http"
 
 const (
 	errDNSProviderScopeUnavailable = "no DNS account covers this domain"
@@ -41,6 +43,9 @@ type validationError struct {
 
 func (e *validationError) Error() string { return e.msg }
 
+// StatusCode returns HTTP 400 for Cloudflare validation failures.
+func (e *validationError) StatusCode() int { return http.StatusBadRequest }
+
 func newValidationError(msg string) error {
 	return &validationError{msg: msg}
 }
@@ -50,6 +55,9 @@ type conflictError struct {
 }
 
 func (e *conflictError) Error() string { return e.msg }
+
+// StatusCode returns HTTP 409 for Cloudflare state conflicts.
+func (e *conflictError) StatusCode() int { return http.StatusConflict }
 
 type dispatchError struct {
 	err error

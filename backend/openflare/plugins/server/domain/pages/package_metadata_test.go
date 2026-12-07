@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package pages
 
@@ -114,6 +114,7 @@ func TestGetProjectLatestPackageMetadataPreservesZeroTotalSize(t *testing.T) {
 	grant, err := PresignPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag)
 	require.NoError(t, err)
 	require.Empty(t, grant.URL, "local storage retains controller range reads")
+	require.Greater(t, grant.TTLSec, int64(0))
 	rootRange := fmt.Sprintf("bytes=%d-%d", origin.OFPD.RootOffset, origin.OFPD.Size-1)
 	verifyOFPD := func() {
 		pinned, err := OpenPinnedOFPD(ctx, project.ID, deployment.ID, ofpdETag, rootRange)

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package automation
 
@@ -56,7 +56,7 @@ func (call operationCall) keyedWrite(ctx context.Context, input map[string]strin
 		if snapshot != "" {
 			state = store.Succeeded
 		}
-	case failure.Status >= 400 && failure.Status < 500 && failure.Code != "NOT_FOUND":
+	case failure.Status >= 400 && failure.Status < 500 && failure.Code != errCodeNotFound:
 		// Some operations reload the resource after committing and can return
 		// NOT_FOUND if a concurrent operation deleted it.
 		state = ""

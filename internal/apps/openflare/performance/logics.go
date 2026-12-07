@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 // Package performance manages node performance policies and assignments.
 package performance
@@ -118,6 +118,24 @@ func SetParameter(ctx context.Context, id uint, key, value string) (any, error) 
 	}
 	websocket.NotifyAgentConfigChanged(ctx)
 	return result, nil
+}
+
+// PolicyRequest describes a create or full-update payload for a performance policy.
+type PolicyRequest = policyRequest
+
+// SavePolicy validates and creates or updates a performance policy.
+func SavePolicy(ctx context.Context, id uint, request PolicyRequest) (*PolicyView, error) {
+	return savePolicy(ctx, id, request)
+}
+
+// AssignPolicy replaces the edge nodes assigned to a performance policy.
+func AssignPolicy(ctx context.Context, id uint, nodeIDs []string) error {
+	return assignPolicy(ctx, id, nodeIDs)
+}
+
+// DeletePolicy removes a non-default performance policy and clears its assignments.
+func DeletePolicy(ctx context.Context, id uint) error {
+	return deletePolicy(ctx, id)
 }
 
 func savePolicy(ctx context.Context, id uint, request policyRequest) (*PolicyView, error) {

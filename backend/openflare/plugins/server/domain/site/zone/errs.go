@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package zone
 
@@ -56,6 +56,9 @@ func (e *apiError) Unwrap() error {
 	}
 	return e.err
 }
+
+// StatusCode returns the HTTP status code associated with this error.
+func (e *apiError) StatusCode() int { return e.status }
 
 func badRequestErr(err error) error {
 	if err == nil {

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package router
 
@@ -138,9 +138,8 @@ var demoWhitelistedRoutes = map[demoRouteKey]demoResponseTransform{
 	{http.MethodPost, "/api/v1/agent/nodes/heartbeat"}:                                                    nil,
 	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/latest/hash"}:                              nil,
 	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/latest/package"}:                           nil,
-	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/deployments/:deployment_id/ofpd"}:          nil,
-	{http.MethodPost, "/api/v1/agent/pages/projects/:project_id/deployments/:deployment_id/ofpd/seed-lease"}: nil,
-	{http.MethodPost, "/api/v1/agent/apply-logs"}:                                                         nil,
+	{http.MethodGet, "/api/v1/agent/pages/projects/:project_id/deployments/:deployment_id/ofpd"}:         nil,
+	{http.MethodPost, "/api/v1/agent/apply-logs"}:                                                        nil,
 	{http.MethodPost, "/api/v1/agent/ping/result"}:                                                        nil,
 	{http.MethodPost, "/api/v1/agent/net-probe/result"}:                                                   nil,
 	{http.MethodPost, "/api/v1/agent/compute/heartbeat"}:                                                  nil,

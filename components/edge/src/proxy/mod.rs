@@ -42,6 +42,7 @@ pub struct RequestLogContext {
     upstream_start: usize,
     tunnel_relays: Vec<TunnelEdgeRelayEndpoint>,
     using_tunnel_attachment: bool,
+    using_mesh_tunnel: bool,
     compute_release: Option<crate::control::compute_routing::ActiveRelease>,
     compute_deployment: Option<u64>,
     remote_compute: Option<compute_paths::RemoteRequest>,
@@ -55,6 +56,7 @@ pub struct RequestLogContext {
     cache_request_sent_at: Option<Instant>,
     cache_validation: Option<ResponseHeader>,
     cache_validation_changed_vary: bool,
+    pages_cache_status: Option<&'static str>,
     origin_error_body: Option<bytes::Bytes>,
     origin_error_replaced: bool,
     permit: Option<policy::RequestPermit>,
@@ -62,6 +64,7 @@ pub struct RequestLogContext {
     waf: Option<policy::WafAudit>,
     deferred_waf: Option<request::DeferredWaf>,
     deferred_waf_response: Option<request::DeferredWafResponse>,
+    waf_responded: bool,
 }
 
 impl Default for RequestLogContext {
@@ -77,6 +80,7 @@ impl Default for RequestLogContext {
             upstream_start: 0,
             tunnel_relays: Vec::new(),
             using_tunnel_attachment: false,
+            using_mesh_tunnel: false,
             compute_release: None,
             compute_deployment: None,
             remote_compute: None,
@@ -90,6 +94,7 @@ impl Default for RequestLogContext {
             cache_request_sent_at: None,
             cache_validation: None,
             cache_validation_changed_vary: false,
+            pages_cache_status: None,
             origin_error_body: None,
             origin_error_replaced: false,
             permit: None,
@@ -97,6 +102,7 @@ impl Default for RequestLogContext {
             waf: None,
             deferred_waf: None,
             deferred_waf_response: None,
+            waf_responded: false,
         }
     }
 }
@@ -122,7 +128,7 @@ impl RequestLogContext {
                 .as_downstream()
                 .client_addr()
                 .and_then(|addr| addr.as_inet())
-                .map(|addr| addr.ip().to_string())
+                .map(|addr| policy::normalize_ip(addr.ip()).to_string())
                 .unwrap_or_default(),
             user_agent: req
                 .headers
@@ -151,7 +157,7 @@ pub struct ProxyService {
     connections: policy::ConcurrencyLimiter,
     pages_releases: crate::pages::PagesReleases,
     pages_ofpd: crate::pages::ofpd::Reader,
-    mesh: Arc<std::sync::OnceLock<Arc<crate::mesh::Mesh>>>,
+    mesh: Arc<std::sync::OnceLock<Arc<openflare_mesh::Mesh>>>,
     geo_ip: crate::geoip::GeoIpStore,
     pow: policy::PowState,
     access_logs: AccessLogBuffer,
@@ -267,15 +273,45 @@ impl ProxyHttp for ProxyService {
         }
         let write_succeeded = !session.req_header().method.is_safe()
             && (response.status.is_success() || response.status.is_redirection());
-        if write_succeeded || ctx.cache_validation_changed_vary {
-            if let Some(route) = ctx
-                .snapshot
-                .as_ref()
-                .and_then(|config| config.route_for_host(&ctx.host))
-                .filter(|route| route.cache.is_some() && !route.is_pages())
-            {
-                self.cache
-                    .notify_write(route.id, &ctx.host, session.req_header());
+        let revalidation_turned_uncacheable = session.cache.enabled()
+            && session.cache.maybe_cache_meta().is_some()
+            && cache::response_forbids_caching(response);
+        if write_succeeded || ctx.cache_validation_changed_vary || revalidation_turned_uncacheable {
+            if let Some(snapshot) = ctx.snapshot.as_ref() {
+                if let Some(route) = snapshot
+                    .route_for_host(&ctx.host)
+                    .filter(|route| route.cache.is_some() && !route.is_pages())
+                {
+                    let cache_pair = snapshot.config.cache.as_ref().zip(route.cache.as_ref());
+                    let path_is_cacheable = |path: &str| {
+                        cache_pair.is_some_and(|(policy, route_cache)| {
+                            cache::path_matches_route(policy, route_cache, path)
+                        })
+                    };
+                    self.cache.notify_write(
+                        route.id,
+                        &ctx.host,
+                        session.req_header(),
+                        path_is_cacheable(session.req_header().uri.path())
+                            || ctx.cache_validation_changed_vary
+                            || revalidation_turned_uncacheable,
+                    );
+                    if write_succeeded {
+                        for target in
+                            cache::invalidation_targets(session.req_header(), response, &ctx.host)
+                        {
+                            let target_path = std::str::from_utf8(&target)
+                                .ok()
+                                .map(|s| s.split('?').next().unwrap_or(s));
+                            self.cache.notify_write_target(
+                                route.id,
+                                &ctx.host,
+                                &target,
+                                target_path.is_some_and(path_is_cacheable),
+                            );
+                        }
+                    }
+                }
             }
         }
         if let Some(attempt) = ctx
@@ -336,9 +372,19 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
-        if ctx.cache_validation_changed_vary {
-            if let Some(validation) = ctx.cache_validation.as_ref() {
+        if let Some(validation) = ctx.cache_validation.as_ref() {
+            if ctx.cache_validation_changed_vary {
                 cache::use_validation_vary(response, validation)?;
+            }
+            for value in validation.headers.get_all(http::header::SET_COOKIE) {
+                if !response
+                    .headers
+                    .get_all(http::header::SET_COOKIE)
+                    .iter()
+                    .any(|existing| existing == value)
+                {
+                    response.append_header(http::header::SET_COOKIE, value)?;
+                }
             }
         }
         self.filter_response(session, response, ctx).await
@@ -361,6 +407,10 @@ impl ProxyHttp for ProxyService {
         ctx: &mut Self::CTX,
     ) -> pingora::proxy::FailToProxy {
         self.respond_to_failure(session, error, ctx).await
+    }
+
+    fn suppress_error_log(&self, _session: &Session, ctx: &Self::CTX, _error: &Error) -> bool {
+        ctx.waf_responded
     }
 
     fn request_cache_filter(&self, session: &mut Session, ctx: &mut Self::CTX) -> Result<()> {
@@ -427,10 +477,23 @@ impl ProxyHttp for ProxyService {
             if ctx.https { "https" } else { "http" },
             &ctx.host,
             release_namespace.as_deref().unwrap_or(route_revision),
-            max_object,
         );
-        self.cache
-            .bind_resource(&mut key, route.id, &ctx.host, session.req_header());
+        let distributed_allowed = cache::allows_distributed_request(session.req_header())
+            && self
+                .performance
+                .current()
+                .policy
+                .settings
+                .as_ref()
+                .is_none_or(|s| s.cache.cache_enabled && s.cache.cache_distributed_enabled);
+        self.cache.bind_request(
+            &mut key,
+            route.id,
+            &ctx.host,
+            session.req_header(),
+            max_object,
+            distributed_allowed,
+        );
         Ok(key)
     }
 
@@ -451,10 +514,15 @@ impl ProxyHttp for ProxyService {
     fn cache_vary_filter(
         &self,
         meta: &pingora::cache::CacheMeta,
-        _: &mut Self::CTX,
+        ctx: &mut Self::CTX,
         request: &pingora_http::RequestHeader,
     ) -> Option<pingora::cache::key::HashBinary> {
-        cache::variance(meta, request)
+        let custom_headers = ctx
+            .snapshot
+            .as_ref()
+            .and_then(|snapshot| snapshot.route_for_host(&ctx.host))
+            .map_or(&[][..], |route| route.custom_headers.as_slice());
+        cache::variance(meta, request, custom_headers)
     }
 
     async fn cache_hit_filter(
@@ -479,6 +547,7 @@ impl ProxyHttp for ProxyService {
     ) -> bool {
         // Pingora checks the response's stale window before calling this hook.
         !cache::only_if_cached(session.req_header())
+            && !cache::request_prohibits_stale(session.req_header())
             && error.is_none_or(|error| error.esource() == &pingora_error::ErrorSource::Upstream)
     }
 
@@ -524,6 +593,9 @@ impl ProxyHttp for ProxyService {
     where
         Self::CTX: Send + Sync,
     {
+        if session.as_downstream().is_subrequest() {
+            return;
+        }
         self.observe_compute_call(session, error, ctx);
         let status = session
             .as_downstream()
@@ -559,7 +631,10 @@ impl ProxyHttp for ProxyService {
             host: std::mem::take(&mut ctx.host),
             path,
             user_agent: std::mem::take(&mut ctx.user_agent),
-            cache_status: cache::status(session).to_owned(),
+            cache_status: ctx
+                .pages_cache_status
+                .unwrap_or_else(|| cache::status(session))
+                .to_owned(),
             status_code: i32::from(status),
             bytes_sent: downstream.body_bytes_sent() as i64,
             request_length: (downstream.body_bytes_read() + ctx.request_header_bytes) as i64,

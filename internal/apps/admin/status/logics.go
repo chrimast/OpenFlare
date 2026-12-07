@@ -1,6 +1,6 @@
 // Copyright 2025 linux.do
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package status
 
@@ -87,6 +87,11 @@ func formatDuration(d time.Duration) string {
 		}
 	}
 	return strings.Join(parts, " ")
+}
+
+// CollectSystemStatus returns current Go runtime memory and goroutine metrics.
+func CollectSystemStatus() SystemStatusResponse {
+	return collectSystemStatus()
 }
 
 func collectSystemStatus() SystemStatusResponse {

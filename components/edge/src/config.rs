@@ -158,6 +158,9 @@ impl AppliedConfig {
                 }
             }
         }
+        if changed {
+            self.waf.sync_ip_groups(&self.config.waf.ip_groups);
+        }
         changed
     }
 
@@ -241,8 +244,8 @@ pub fn decode(
         .iter()
         .filter(|route| route.enabled && route.cache.is_some())
         .map(|route| {
-            // RouteCache is omitted by Route's wire representation.
-            let encoded = serde_json::to_vec(&(route, &route.cache))?;
+            // RouteCache is omitted by Route's wire representation; include global cache policy so defaults/extensions invalidate cleanly.
+            let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
             Ok((route.id, hex::encode(Sha256::digest(encoded))))
         })
         .collect::<Result<HashMap<_, _>>>()?;
@@ -617,6 +620,7 @@ fn restore_snapshot_from_str(document: &str) -> Result<Option<AppliedConfig>> {
     }
     snapshot.pages_releases = document.pages_releases;
     snapshot.config.waf.ip_groups = document.ip_groups;
+    snapshot.waf.sync_ip_groups(&snapshot.config.waf.ip_groups);
     Ok(Some(snapshot))
 }
 

@@ -1,5 +1,5 @@
 // Copyright 2026 Arctel.net
-// SPDX-License-Identifier: Elastic-2.0
+// SPDX-License-Identifier: AGPL-3.0-only
 
 package agent
 
@@ -160,10 +160,6 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 func applyOFCPeerAndCapabilities(ctx context.Context, node *cpnode.OpenFlareNode, peer *protocol.OFCPeerAdvertisement) {
 	applyOFCPeer(ctx, node, peer)
 	hasPeer := node.OFCPeerPort != 0 && peer != nil
-	updateNodeCapability(ctx, node, ofcProbeCapability, hasPeer && peer.ProbeSupported)
-	updateNodeCapability(ctx, node, ofcTopologyCapability, hasPeer && peer.TopologySupported)
-	updateNodeCapability(ctx, node, ofcTopologyGraphCapability, hasPeer && peer.TopologyGraphSupported)
-	updateNodeCapability(ctx, node, ofcThreeHopRevision, hasPeer && peer.ThreeHopSupported)
 	updateNodeCapability(ctx, node, protocol.EdgeMeshComputeCapability, hasPeer && peer.ComputeSupported)
 }
 
