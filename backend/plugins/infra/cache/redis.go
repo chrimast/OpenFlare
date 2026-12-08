@@ -66,6 +66,7 @@ func InitRedisWithConfig(cfg RedisConfig) (redis.UniversalClient, error) {
 			PoolTimeout:              time.Duration(cfg.PoolTimeout) * time.Second,
 			ConnMaxIdleTime:          time.Duration(cfg.ConnMaxIdleTime) * time.Second,
 			MaintNotificationsConfig: redisMaintNotificationsConfig(cfg.MaintNotifications),
+			ContextTimeoutEnabled:    true,
 		})
 		log.Println("[Redis] initialized in Cluster mode")
 	} else {
@@ -85,6 +86,7 @@ func InitRedisWithConfig(cfg RedisConfig) (redis.UniversalClient, error) {
 			PoolTimeout:              time.Duration(cfg.PoolTimeout) * time.Second,
 			ConnMaxIdleTime:          time.Duration(cfg.ConnMaxIdleTime) * time.Second,
 			MaintNotificationsConfig: redisMaintNotificationsConfig(cfg.MaintNotifications),
+			ContextTimeoutEnabled:    true,
 		}
 		if cfg.MasterName != "" {
 			failoverClient := redis.NewFailoverClient(options.Failover())

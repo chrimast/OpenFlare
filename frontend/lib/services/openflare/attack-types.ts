@@ -8,13 +8,13 @@ export const attackCategories = [
   'ssrf',
   'xxe',
   'crlf_injection',
+  'csrf',
   'java_injection',
   'java_deserialization',
   'php_injection',
   'php_deserialization',
-  'asp_injection',
   'template_injection',
-  'csrf',
+  'generic_injection',
   'malformed_http',
 ] as const;
 
@@ -70,6 +70,7 @@ export type AttackLog = {
   flow_node_id: string;
   attack_group_id?: number;
   attack_group_name?: string;
+  anomaly_score?: number;
   rules?: {
     id: number;
     category: AttackCategory;

@@ -327,9 +327,9 @@ func validateUACheckNodeConfig(node RuleNode) error {
 		if len(pattern) > maxUACustomPatternBytes {
 			return fmt.Errorf("custom User-Agent pattern in node %s must not exceed %d bytes", node.ID, maxUACustomPatternBytes)
 		}
-		if _, err := regexp.Compile(pattern); err != nil {
-			return fmt.Errorf("invalid custom User-Agent pattern in node %s: %s", node.ID, pattern)
-		}
+	}
+	if _, err := compileUACustomPatterns(cfg.CustomUAPatterns, node.ID); err != nil {
+		return err
 	}
 	if cfg.BlockCustomUA && len(cfg.CustomUAPatterns) == 0 {
 		return fmt.Errorf("node %s requires at least one pattern when custom User-Agent blocking is enabled", node.ID)

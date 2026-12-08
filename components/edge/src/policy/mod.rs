@@ -29,14 +29,17 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(super) fn is_edge_internal_cookie(name: &str) -> bool {
+    matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
+}
+
 pub(crate) fn strip_compute_credentials<'a>(cookies: impl Iterator<Item = &'a str>) -> String {
     cookies
         .flat_map(|value| value.split(';'))
         .map(str::trim)
         .filter(|part| {
-            part.split_once('=').is_some_and(|(name, _)| {
-                !matches!(name.trim(), auth::SITE_AUTH_COOKIE | pow::POW_COOKIE)
-            })
+            part.split_once('=')
+                .is_some_and(|(name, _)| !is_edge_internal_cookie(name))
         })
         .collect::<Vec<_>>()
         .join("; ")
@@ -58,6 +61,7 @@ pub struct RequestContext {
     pub accept_language: String,
     pub authority: String,
     pub geo: Option<GeoResult>,
+    pub trusted_https: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,6 +361,7 @@ mod tests {
             origin_header: None,
             accept_language: String::new(),
             authority: "example.com".into(),
+            trusted_https: false,
             geo: None,
         }
     }
@@ -514,7 +519,20 @@ mod tests {
                 body: "blocked".into()
             }
         );
-        for (host, path, allowed) in [
+        // Whitelist must NOT bypass IP blocks.
+        let blocked_ip_whitelisted_path = RequestContext {
+            host: "example.test".into(),
+            path: "/health".into(),
+            ..context.clone()
+        };
+        assert_eq!(
+            evaluate(&blocked_ip_whitelisted_path, &route).0,
+            WafDecision::Block {
+                status: 403,
+                body: "blocked".into()
+            }
+        );
+        for (host, path, matched) in [
             ("example.test", "/health", true),
             ("example.test", "/public/file", true),
             ("app.example.test", "/images/a.webp", true),
@@ -526,15 +544,7 @@ mod tests {
             ("example.test.other", "/health", false),
             ("app.example.test", "/hooks/name", false),
         ] {
-            let request = RequestContext {
-                host: host.into(),
-                path: path.into(),
-                query: "query=ignored".into(),
-                ..context.clone()
-            };
-            let (decision, audit) = evaluate(&request, &route);
-            assert_eq!(decision == WafDecision::Allow, allowed, "{host}{path}");
-            assert_eq!(audit.is_none(), allowed, "{host}{path}");
+            assert_eq!(waf.is_whitelisted(host, path), matched, "{host}{path}");
         }
         route.id = 2;
         let other = RequestContext {
@@ -1008,10 +1018,15 @@ mod tests {
                 .unwrap()
             };
 
-        // 1. Whitelist skips all groups immediately.
+        // 1. Whitelist skips attack_protection without needing body buffering.
+        let non_whitelisted_ip = RequestContext {
+            remote_addr: "203.0.113.10".into(),
+            ..base_ctx.clone()
+        };
         let exempt_ctx = RequestContext {
             path: "/exempt".into(),
-            ..base_ctx.clone()
+            query: "id=1'%20OR%20'1'%3D'1".into(),
+            ..non_whitelisted_ip.clone()
         };
         assert_eq!(
             run_precheck(&document, &route, &exempt_ctx, &http::HeaderMap::new()),
@@ -1024,19 +1039,40 @@ mod tests {
             WafPrecheck::Complete(WafDecision::Allow, None)
         );
 
-        // 3. Blocking attack_protection hits Phase 1 protocol/CSRF rules without reading body.
-        let non_whitelisted_ip = RequestContext {
-            remote_addr: "203.0.113.10".into(),
-            ..base_ctx.clone()
-        };
-        let mut bad_headers = http::HeaderMap::new();
-        bad_headers.insert("range", http::HeaderValue::from_static("bytes=9-0"));
-        match run_precheck(&document, &route, &non_whitelisted_ip, &bad_headers) {
+        // 3. Single WARNING (920190 score=3 < 5) stays non-blocking (observed), while
+        //    correlating two WARNINGs (920190 + 920660 = 6 >= 5) blocks in Phase 1 precheck.
+        let mut warning_headers = http::HeaderMap::new();
+        warning_headers.insert("range", http::HeaderValue::from_static("bytes=9-0"));
+        assert_eq!(
+            run_precheck(&document, &route, &non_whitelisted_ip, &warning_headers),
+            WafPrecheck::NeedsBody
+        );
+        let (decision, audit) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &non_whitelisted_ip,
+                    headers: &warning_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap();
+        assert_eq!(decision, WafDecision::Allow);
+        let audit = audit.expect("observed audit for single WARNING");
+        assert_eq!(audit.action, "observed");
+        assert!(audit.rules.iter().any(|r| r.id == 920190));
+
+        warning_headers.insert("request-range", http::HeaderValue::from_static("bytes=0-1"));
+        match run_precheck(&document, &route, &non_whitelisted_ip, &warning_headers) {
             WafPrecheck::Complete(WafDecision::Block { status: 403, .. }, Some(audit)) => {
                 assert_eq!(audit.flow_id, 1);
                 assert!(audit.rules.iter().any(|r| r.id == 920190));
+                assert!(audit.rules.iter().any(|r| r.id == 920660));
             }
-            other => panic!("expected Phase 1 block, got {other:?}"),
+            other => panic!("expected Phase 1 correlated block, got {other:?}"),
         }
 
         // 4. Blocking attack_protection passing Phase 1 requires body inspection.
@@ -1332,6 +1368,772 @@ mod tests {
             )
             .unwrap(),
             WafPrecheck::NeedsBody
+        );
+    }
+
+    #[test]
+    fn waf_precheck_skips_body_for_binary_uploads_and_supports_deferred_pow_takeover() {
+        let route = route();
+        let allow = WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let block = WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 406, "response_body": "custom-block"}),
+            next: HashMap::new(),
+        };
+        let pow = WafNode {
+            node_type: "pow".into(),
+            config: serde_json::json!({
+                "difficulty": 1,
+                "algorithm": "fast",
+                "session_ttl": 600,
+                "challenge_ttl": 300
+            }),
+            next: HashMap::from([("next".into(), "allow".into())]),
+        };
+        let attack_to_block = crate::protocol::config::WafRuleGroup {
+            id: 1,
+            name: "strict-custom".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 11,
+                                "name": "strict",
+                                "levels": {"sql_injection": "strict", "malformed_http": "balanced"},
+                                "rule_overrides": {"934180": "enabled"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "block".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                    ("block".into(), block),
+                ]),
+            },
+        };
+        let observe_group = crate::protocol::config::WafRuleGroup {
+            id: 2,
+            name: "observe".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 12,
+                                "name": "observe",
+                                "levels": {"malformed_http": "observe"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "allow".into()),
+                            ]),
+                        },
+                    ),
+                    ("allow".into(), allow.clone()),
+                ]),
+            },
+        };
+        let attack_to_pow = crate::protocol::config::WafRuleGroup {
+            id: 3,
+            name: "pow-fallback".into(),
+            enabled: true,
+            is_global: false,
+            graph: WafGraph {
+                entry: "attack".into(),
+                nodes: HashMap::from([
+                    (
+                        "attack".into(),
+                        WafNode {
+                            node_type: "attack_protection".into(),
+                            config: serde_json::json!({
+                                "id": 13,
+                                "name": "ssti",
+                                "levels": {},
+                                "rule_overrides": {"934180": "enabled"}
+                            }),
+                            next: HashMap::from([
+                                ("true".into(), "allow".into()),
+                                ("false".into(), "pow".into()),
+                            ]),
+                        },
+                    ),
+                    ("pow".into(), pow),
+                    ("allow".into(), allow),
+                ]),
+            },
+        };
+        let mut document = WafDocument {
+            rule_groups: vec![attack_to_block, observe_group, attack_to_pow],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let req_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/upload".into(),
+            ..context()
+        };
+
+        // 1. Explicit binary Content-Type completes in precheck without buffering body.
+        let mut bin_headers = http::HeaderMap::new();
+        bin_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/octet-stream"),
+        );
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &bin_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::Complete(WafDecision::Allow, None)
+        );
+
+        // 2. Binary Content-Type with query injection still blocks immediately in precheck.
+        let bad_query_ctx = RequestContext {
+            query: "id=1'%20UNION%20SELECT%201,2--".into(),
+            ..req_ctx.clone()
+        };
+        match waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &bad_query_ctx,
+                    headers: &bin_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+        {
+            WafPrecheck::Complete(WafDecision::Block { status: 406, body }, _) => {
+                assert_eq!(body, "custom-block");
+            }
+            other => panic!("expected 406 custom-block on binary upload with bad query, got {other:?}"),
+        }
+
+        // 3. Observe-only group with binary Content-Type records header observation without NeedsBody.
+        document.bindings[0].rule_group_ids = vec![2];
+        let mut bad_range_headers = bin_headers.clone();
+        bad_range_headers.insert("range", http::HeaderValue::from_static("bytes=9-0"));
+        match waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &bad_range_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+        {
+            WafPrecheck::Complete(WafDecision::Allow, Some(audit)) => {
+                assert_eq!(audit.action, "observed");
+                assert!(audit.rules.iter().any(|r| r.id == 920190));
+            }
+            other => panic!("expected observed allow on binary upload in observe mode, got {other:?}"),
+        }
+
+        // 4. Structured image/svg+xml still asks for body inspection.
+        let mut svg_headers = http::HeaderMap::new();
+        svg_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("image/svg+xml"),
+        );
+        document.bindings[0].rule_group_ids = vec![1];
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &svg_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::NeedsBody
+        );
+
+        // 5. attack_protection -> pow requires body in precheck and triggers Takeover on execute.
+        document.bindings[0].rule_group_ids = vec![3];
+        assert_eq!(
+            waf.precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &req_ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap(),
+            WafPrecheck::NeedsBody
+        );
+        let mut json_headers = http::HeaderMap::new();
+        json_headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json"),
+        );
+        let attack_ctx = RequestContext {
+            body: br#"{"template":"{% sample %}"}"#.to_vec(),
+            ..req_ctx
+        };
+        let (decision, _) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &attack_ctx,
+                    headers: &json_headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Takeover(_)));
+    }
+
+    #[test]
+    fn waf_ua_check_uses_re2_regex_and_blocks_disguised_bots() {
+        let route = route();
+        let allow = WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let block = WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 403, "response_body": "ua-blocked"}),
+            next: HashMap::new(),
+        };
+        let document = WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "ua-guard".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "ua".into(),
+                    nodes: HashMap::from([
+                        (
+                            "ua".into(),
+                            WafNode {
+                                node_type: "ua_check".into(),
+                                config: serde_json::json!({
+                                    "require_ua": true,
+                                    "browsers": [],
+                                    "operating_systems": [],
+                                    "match_mode": "or",
+                                    "block_common_bots": true,
+                                    "block_abnormal_ua": false,
+                                    "block_custom_ua": true,
+                                    "custom_ua_patterns": [
+                                        "python-requests/[0-9]+\\.[0-9]+",
+                                        "^BadClient$"
+                                    ]
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "allow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        ("allow".into(), allow),
+                        ("block".into(), block),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let eval_ua = |ua: &str| {
+            let ctx = RequestContext {
+                user_agent: ua.into(),
+                ..context()
+            };
+            waf.execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap()
+            .0
+        };
+
+        // Regex custom patterns match real versioned requests and exact anchors, not plain substrings.
+        assert!(matches!(
+            eval_ua("python-requests/2.31.0"),
+            WafDecision::Block { status: 403, .. }
+        ));
+        assert_eq!(eval_ua("python-requests/dev"), WafDecision::Allow);
+        assert!(matches!(
+            eval_ua("BadClient"),
+            WafDecision::Block { status: 403, .. }
+        ));
+        assert_eq!(eval_ua("MyBadClient/1.0"), WafDecision::Allow);
+
+        // Disguised mobile/Chrome crawlers must classify as Bot before Chrome/Android.
+        assert!(matches!(
+            eval_ua("Mozilla/5.0 (Linux; Android 6.0.1; Nexus 5X Build/MMB29P) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36 (compatible; Googlebot/2.1; +http://www.google.com/bot.html)"),
+            WafDecision::Block { status: 403, .. }
+        ));
+        assert!(matches!(
+            eval_ua("Mozilla/5.0 (Linux; Android 8.0) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36; Bytespider"),
+            WafDecision::Block { status: 403, .. }
+        ));
+        assert_eq!(
+            eval_ua("Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 Chrome/124.0.0.0 Mobile Safari/537.36"),
+            WafDecision::Allow
+        );
+
+        // Invalid custom UA regex fails graph compilation just like Go control-plane validation.
+        let mut invalid = document;
+        if let Some(node) = invalid.rule_groups[0].graph.nodes.get_mut("ua") {
+            node.config["custom_ua_patterns"] = serde_json::json!(["[unclosed"]);
+        }
+        assert!(waf::compile(&invalid).is_err());
+    }
+
+    #[test]
+    fn waf_whitelist_only_skips_attack_protection_and_anchors_regex() {
+        let route = route();
+        let allow = WafNode {
+            node_type: "allow".into(),
+            config: serde_json::Value::Null,
+            next: HashMap::new(),
+        };
+        let block = WafNode {
+            node_type: "block".into(),
+            config: serde_json::json!({"status_code": 403, "response_body": "blocked"}),
+            next: HashMap::new(),
+        };
+        let document = WafDocument {
+            request_whitelist: vec![crate::protocol::config::WafWhitelistEntry {
+                domain: "example.com".into(),
+                path: "/webhooks/[0-9]+".into(),
+                path_match: crate::protocol::config::WafPathMatch::Regex,
+            }],
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "full-pipeline".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "ip".into(),
+                    nodes: HashMap::from([
+                        (
+                            "ip".into(),
+                            WafNode {
+                                node_type: "ip_match".into(),
+                                config: serde_json::json!({"ips": ["198.51.100.9"]}),
+                                next: HashMap::from([
+                                    ("true".into(), "block".into()),
+                                    ("false".into(), "ua".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "ua".into(),
+                            WafNode {
+                                node_type: "ua_check".into(),
+                                config: serde_json::json!({
+                                    "require_ua": false,
+                                    "browsers": [],
+                                    "operating_systems": [],
+                                    "match_mode": "or",
+                                    "block_common_bots": false,
+                                    "block_abnormal_ua": false,
+                                    "block_custom_ua": true,
+                                    "custom_ua_patterns": ["^EvilBot$"]
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "attack".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "attack".into(),
+                            WafNode {
+                                node_type: "attack_protection".into(),
+                                config: serde_json::json!({
+                                    "id": 11,
+                                    "name": "sqli",
+                                    "levels": {"sql_injection": "strict"}
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "pow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "pow".into(),
+                            WafNode {
+                                node_type: "pow".into(),
+                                config: serde_json::json!({
+                                    "difficulty": 1,
+                                    "algorithm": "fast",
+                                    "session_ttl": 600,
+                                    "challenge_ttl": 300
+                                }),
+                                next: HashMap::from([("next".into(), "allow".into())]),
+                            },
+                        ),
+                        ("allow".into(), allow),
+                        ("block".into(), block),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+
+        // Regex whitelist must anchor the full path.
+        assert!(waf.is_whitelisted("example.com", "/webhooks/42"));
+        assert!(!waf.is_whitelisted("example.com", "/v1/webhooks/42"));
+        assert!(!waf.is_whitelisted("example.com", "/webhooks/42/secret"));
+
+        let eval = |ctx: &RequestContext, pow_valid: bool| {
+            waf.execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                pow_valid,
+            )
+            .unwrap()
+        };
+
+        // Whitelisted path + SQLi query skips attack_protection, but still stops on ip_match...
+        let ip_bad = RequestContext {
+            path: "/webhooks/42".into(),
+            query: "id=1'%20OR%20'1'%3D'1".into(),
+            remote_addr: "198.51.100.9".into(),
+            ..context()
+        };
+        assert_eq!(eval(&ip_bad, true).1.unwrap().reason, "ip_match");
+
+        // ...and still stops on ua_check...
+        let ua_bad = RequestContext {
+            remote_addr: "203.0.113.10".into(),
+            user_agent: "EvilBot".into(),
+            ..ip_bad.clone()
+        };
+        assert_eq!(eval(&ua_bad, true).1.unwrap().reason, "ua_check");
+
+        // ...and still enforces PoW when pow_valid == false, allowing only once PoW is satisfied.
+        let clean_whitelisted = RequestContext {
+            remote_addr: "203.0.113.10".into(),
+            user_agent: "Mozilla/5.0".into(),
+            ..ip_bad
+        };
+        assert!(matches!(
+            eval(&clean_whitelisted, false).0,
+            WafDecision::Takeover(_)
+        ));
+        assert_eq!(eval(&clean_whitelisted, true), (WafDecision::Allow, None));
+
+        // Unanchored near-match paths remain protected by attack_protection even with valid PoW.
+        let near_match = RequestContext {
+            path: "/v1/webhooks/42".into(),
+            ..clean_whitelisted
+        };
+        assert_eq!(
+            eval(&near_match, true).1.unwrap().reason,
+            "attack_protection"
+        );
+    }
+
+    #[test]
+    fn waf_observe_header_audit_survives_downstream_pow_takeover() {
+        let route = route();
+        let document = WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "observe-then-pow".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "inspect".into(),
+                    nodes: HashMap::from([
+                        (
+                            "inspect".into(),
+                            WafNode {
+                                node_type: "attack_protection".into(),
+                                config: serde_json::json!({
+                                    "id": 77,
+                                    "name": "observe-sqli",
+                                    "levels": {"sql_injection": "observe"}
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "pow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "pow".into(),
+                            WafNode {
+                                node_type: "pow".into(),
+                                config: serde_json::json!({
+                                    "difficulty": 1,
+                                    "algorithm": "fast",
+                                    "session_ttl": 600,
+                                    "challenge_ttl": 300
+                                }),
+                                next: HashMap::from([("next".into(), "allow".into())]),
+                            },
+                        ),
+                        (
+                            "block".into(),
+                            WafNode {
+                                node_type: "block".into(),
+                                config: serde_json::json!({"status_code": 403}),
+                                next: HashMap::new(),
+                            },
+                        ),
+                        (
+                            "allow".into(),
+                            WafNode {
+                                node_type: "allow".into(),
+                                config: serde_json::Value::Null,
+                                next: HashMap::new(),
+                            },
+                        ),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/json"),
+        );
+        let ctx = RequestContext {
+            method: "POST".into(),
+            path: "/submit".into(),
+            query: "id=1'%20OR%20'1'%3D'1".into(),
+            ..context()
+        };
+        let precheck = waf
+            .precheck(
+                &document,
+                &route,
+                WafRequest {
+                    context: &ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                false,
+            )
+            .unwrap();
+        match precheck {
+            WafPrecheck::Complete(WafDecision::Takeover(_), Some(audit)) => {
+                assert_eq!(audit.action, "observed");
+                assert_eq!(audit.reason, "attack_protection");
+                assert_eq!(audit.anomaly_score, 0);
+                assert!(audit.rules.iter().all(|rule| rule.level == "observe"));
+                assert!(!audit.rules.is_empty());
+            }
+            other => panic!("expected PoW Takeover with observed audit, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn legacy_security_check_config_uses_balanced_level() {
+        let route = route();
+        let document = WafDocument {
+            rule_groups: vec![crate::protocol::config::WafRuleGroup {
+                id: 1,
+                name: "legacy-attack".into(),
+                enabled: true,
+                is_global: false,
+                graph: WafGraph {
+                    entry: "inspect".into(),
+                    nodes: HashMap::from([
+                        (
+                            "inspect".into(),
+                            WafNode {
+                                node_type: "security_check".into(),
+                                config: serde_json::json!({
+                                    "xxe": true,
+                                    "command_injection": true
+                                }),
+                                next: HashMap::from([
+                                    ("true".into(), "allow".into()),
+                                    ("false".into(), "block".into()),
+                                ]),
+                            },
+                        ),
+                        (
+                            "block".into(),
+                            WafNode {
+                                node_type: "block".into(),
+                                config: serde_json::json!({"status_code": 403}),
+                                next: HashMap::new(),
+                            },
+                        ),
+                        (
+                            "allow".into(),
+                            WafNode {
+                                node_type: "allow".into(),
+                                config: serde_json::Value::Null,
+                                next: HashMap::new(),
+                            },
+                        ),
+                    ]),
+                },
+            }],
+            bindings: vec![WafBinding {
+                route_id: route.id,
+                site_name: route.site_name.clone(),
+                rule_group_ids: vec![1],
+            }],
+            ..Default::default()
+        };
+        let waf = waf::compile(&document).unwrap();
+        let mut headers = http::HeaderMap::new();
+        headers.insert(
+            http::header::CONTENT_TYPE,
+            http::HeaderValue::from_static("application/xml"),
+        );
+
+        // Essential/Balanced XXE (11071) and Balanced RCE (932236) block; Strict-only 11072 does not.
+        let entity_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE svg [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><svg/>"#.to_vec(),
+            ..context()
+        };
+        let (decision, audit) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &entity_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                true,
+            )
+            .unwrap();
+        assert!(matches!(decision, WafDecision::Block { status: 403, .. }));
+        let audit = audit.unwrap();
+        assert_eq!(audit.anomaly_score, 5);
+        assert!(audit.rules.iter().any(|r| r.id == 11071 && r.level == "balanced"));
+
+        let balanced_rce_ctx = RequestContext {
+            method: "GET".into(),
+            path: "/run".into(),
+            query: "cmd=echo%20pwned%7Csh".into(),
+            ..context()
+        };
+        let (rce_decision, rce_audit) = waf
+            .execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &balanced_rce_ctx,
+                    headers: &http::HeaderMap::new(),
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                true,
+            )
+            .unwrap();
+        assert!(matches!(rce_decision, WafDecision::Block { status: 403, .. }));
+        assert!(rce_audit.unwrap().rules.iter().any(|r| r.id == 932236 && r.level == "balanced"));
+
+        let strict_only_public_ctx = RequestContext {
+            method: "POST".into(),
+            path: "/xml".into(),
+            body: br#"<!DOCTYPE evil PUBLIC "-//Custom//Evil//EN" "http://evil.example/e.dtd"><evil/>"#
+                .to_vec(),
+            ..context()
+        };
+        assert_eq!(
+            waf.execute(
+                &document,
+                &route,
+                WafRequest {
+                    context: &strict_only_public_ctx,
+                    headers: &headers,
+                    version: http::Version::HTTP_2,
+                    https: true,
+                },
+                true,
+            )
+            .unwrap(),
+            (WafDecision::Allow, None)
         );
     }
 }
