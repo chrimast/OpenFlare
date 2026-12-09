@@ -1588,6 +1588,19 @@ definitions:
         items:
           $ref: '#/definitions/handler.distributionItem'
         type: array
+      scale_id:
+        type: string
+      score_complete:
+        type: boolean
+      snapshot_id:
+        type: string
+    type: object
+  github_com_Rain-kl_OpenFlare_internal_openflare_protocol.WAFFamilyContribution:
+    properties:
+      family_id:
+        type: string
+      units:
+        type: integer
     type: object
   handler.listFilesResponse:
     properties:
