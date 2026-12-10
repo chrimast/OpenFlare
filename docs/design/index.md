@@ -25,11 +25,22 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 | **网络质量与主动探测** | 融合多源网络情报、被动 `TCP_INFO`、受控探测、自适应质量矩阵与 5 级预测器 | [网络情报与链路质量感知架构](./network-quality-design.md) |
 | **边缘配置同步** | 保存即编译版本化快照，节点校验后原子切换并保留最后一份健康快照 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) |
 | **WAF 与 PoW 防护** | 可视化 DAG 规则、OWASP CRS 攻击检测、多种 IP 组、GeoIP 匹配与客户端 PoW 验证 | [WAF 可编排规则设计](./waf-orchestration-design.md) / [PoW 防护设计](./pow-design.md) |
-| **内网穿透** | 原生 Rust 中继（`openflare-relay`）与连接器（`openflared`），支持跨可用区调度与 L4/L7 转发 | [内网穿透隧道设计](./tunnel-design.md) |
-| **Pages 静态托管** | 导入预构建归档并生成 OFPD，Edge 按块读取和缓存 | [OFPD 与区域取件](./ofpd-ofc-design.md) |
-| **边缘计算** | 导入 WASI HTTP 应用，选择执行节点并发布版本。通过本机、认证 HTTPS 或 Tunnel 接入 | [边缘计算设计](./edge-compute-design.md) |
+| **内网穿透** | 连接器（`openflared`）向 Edge 建立 Noise 会话（默认 `19944/TCP`），经同用户 Edge Mesh 完成 L4/L7 转发 | [内网穿透隧道设计](./tunnel-design.md) |
+| **Pages 静态托管** | 导入预构建归档并生成 OFPD，Edge 按块读取和缓存 | [OFPD、OFC 与区域取件设计](./ofpd-ofc-design.md) |
+| **边缘计算** | 导入 WASI HTTP 应用，选择执行节点并发布版本。通过本机 Unix Socket 或接入 Edge 的 Noise 隧道调用 | [边缘计算设计](./edge-compute-design.md) |
 | **观测与日志存储** | 访问日志为业务流量唯一真相，可观测数据经 `logstore` 落盘（PostgreSQL / SQLite / ClickHouse） | [边缘可观测性与流量统计架构](./observability-design.md) / [日志存储解耦](./logstore.md) |
 | **运行语言与国际化** | 前端支持 `zh-CN` / `en` / `ru`（`NEXT_LOCALE` 优先），后端运维日志固定英文 | [运行时语言与国际化](./log-language.md) |
+
+## 设计文档导航
+
+| 分组 | 文档 |
+| --- | --- |
+| 核心架构与拓扑 | [系统架构](./architecture.md) · [控制面架构设计](./control-plane-architecture-design.md) · [Zone 与域名资源设计](./zone-design.md) · [多云 DNS 指向与故障切换设计](./cloudflare-pointing.md) · [SmartDNS 系统架构设计](./smartdns-design.md) · [网络情报与链路质量感知架构](./network-quality-design.md) |
+| 边缘引擎与节点 | [OpenFlare Edge 架构设计](./pingora-edge-design.md) · [OpenFlare 边缘计算设计](./edge-compute-design.md) · [异构边缘计算调度与内网节点接入](./edge-compute-placement-design.md) · [边缘运行时与资源分发设计](./edge-runtime-design.md) |
+| 安全与防护机制 | [WAF 可编排规则设计](./waf-orchestration-design.md) · [WAF 风险评分系统技术设计](./waf-scoring-design.md) · [PoW 防护设计](./pow-design.md) · [登录验证码设计](./login-captcha.md) |
+| 分发、缓存与隧道 | [边缘缓存策略设计](./edge-cache-design.md) · [Pages 静态托管设计](./pages-design.md) · [Pages 与边缘计算资源按需分发设计](./edge-artifact-cache-design.md) · [OFPD、OFC 与区域取件设计](./ofpd-ofc-design.md) · [OFC 通用与分布式缓存设计](./edge-artifact-cache-framework.md) · [内网穿透隧道设计](./tunnel-design.md) · [源站错误页设计](./origin-error-page.md) |
+| 可观测性与数据存储 | [边缘可观测性与流量统计架构](./observability-design.md) · [OpenFlare Edge 上报协议与观测数据模型](./observability-data-model.md) · [日志存储解耦](./logstore.md) |
+| 集成与国际化 | [Uptime Kuma 监控同步设计](./kuma-design.md) · [运行时语言与国际化](./log-language.md) |
 
 ## 核心产品边界与约束
 
@@ -46,8 +57,8 @@ OpenFlare 适用于需要集中管理多台 OpenFlare Edge 代理节点与 OpenF
 * **运行时解耦**：边缘节点仅消费内存快照，不直接连接 Server 数据库；IP 组成员通过独立清单增量刷新。
 
 ### 3. 内网穿透边界
-* **L4 与 L7 双协议**：L7 HTTP/WebSocket 由 OpenFlare Edge 调度至 Relay Gateway；L4 TCP/UDP 由 `openflare-relay` 直接监听端口并通过内嵌 `rathole` 转发。
-* **域隔离与鉴权**：中继池、中继、隧道、连接器与服务归属独立 `/tunnels` 控制域，使用 `oftok1_` 引导令牌、`X-Relay-Token` 与 `X-Tunnel-Token` 鉴权，采用独立 `tunnel-v*` 版本线发布。
+* **Edge 统一接入**：L7 HTTP/WebSocket 由站点入口 Edge 经同用户 QUIC Mesh 转发至接入 Edge；L4 TCP/UDP 的业务端口监听在同一台接入 Edge，连接器始终只向该 Edge 的单一 Noise 端口建连。
+* **域隔离与鉴权**：隧道、连接器与服务归属独立 `/tunnels` 控制域，使用 `oftok1_` 引导令牌与 `X-Tunnel-Token` 鉴权，连接器按独立 `tunnel-v*` 版本线发布。
 * **回源防线**：`openflared` 在发起内网建连前对解析后的目标 IP 执行允许/禁止 CIDR 校验（默认封锁 `169.254.169.254/32`）。
 
 ### 4. Pages 静态托管边界
@@ -101,6 +112,5 @@ OpenFlare 已收敛为**单 monorepo**（Go 模块 `OpenFlare`）。控制面 Se
 | `/api/v1/d/*` | OpenFlare 控制台 API | Session Cookie + 可选 `X-Access-Token` |
 | `/api/v1/agent/*` | OpenFlare Edge 协议 | `X-Agent-Token` |
 | `/api/v1/dns-agent/*` | OpenFlare DNS 协议 | `X-DNS-Discovery-Token` / `X-DNS-Token` |
-| `/api/v1/relay/*` | Relay 中继协议 | `X-Relay-Bootstrap-Token` / `X-Relay-Token` |
 | `/api/v1/tunnel/*` | OpenFlared 连接器协议 | `X-Tunnel-Token` |
 | `/api/v1/admin/*` | 平台管理 API | 管理员 Session |

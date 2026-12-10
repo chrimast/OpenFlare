@@ -22,16 +22,16 @@ import (
 )
 
 const (
-	nodeStatusOnline         = "online"
-	nodeStatusOffline        = "offline"
-	nodeStatusPending        = "pending"
-	nodeStatusQuarantined    = "quarantined"
-	openrestyStatusHealthy   = "healthy"
-	openrestyStatusUnhealthy = "unhealthy"
-	openrestyStatusUnknown   = "unknown"
-	githubReleasesAPIBase    = "https://api.github.com/repos/%s/releases"
-	nodeTypeEdgeNode         = "edge_node"
-	enginePingora            = "pingora"
+	nodeStatusOnline      = "online"
+	nodeStatusOffline     = "offline"
+	nodeStatusPending     = "pending"
+	nodeStatusQuarantined = "quarantined"
+	edgeStatusHealthy     = "healthy"
+	edgeStatusUnhealthy   = "unhealthy"
+	edgeStatusUnknown     = "unknown"
+	githubReleasesAPIBase = "https://api.github.com/repos/%s/releases"
+	nodeTypeEdgeNode      = "edge_node"
+	enginePingora         = "pingora"
 
 	maxNodeIPLength      = 64
 	maxNodeGeoNameLength = 128
@@ -87,14 +87,14 @@ func (channel releaseChannel) String() string {
 	return string(releaseChannelStable)
 }
 
-func normalizeOpenrestyStatus(status string) string {
+func normalizeEdgeStatus(status string) string {
 	switch strings.ToLower(strings.TrimSpace(status)) {
-	case openrestyStatusHealthy:
-		return openrestyStatusHealthy
-	case openrestyStatusUnhealthy:
-		return openrestyStatusUnhealthy
+	case edgeStatusHealthy:
+		return edgeStatusHealthy
+	case edgeStatusUnhealthy:
+		return edgeStatusUnhealthy
 	default:
-		return openrestyStatusUnknown
+		return edgeStatusUnknown
 	}
 }
 
@@ -238,50 +238,50 @@ func buildNodeView(node *cpnode.OpenFlareNode) *View {
 	}
 	status := computeNodeStatus(node)
 	view := &View{
-		ID:                        node.ID,
-		OwnerUserID:               node.OwnerUserID,
-		NodeID:                    node.NodeID,
-		Name:                      node.Name,
-		IP:                        node.IP,
-		TunnelIngressPort:         node.TunnelIngressPort,
-		TunnelIngressLivePort:     node.TunnelIngressLivePort,
-		IPManualOverride:          node.IPManualOverride,
-		ASN:                       node.ASN,
-		ASNOrg:                    strings.TrimSpace(node.ASNOrg),
-		GeoName:                   strings.TrimSpace(node.GeoName),
-		GeoLatitude:               node.GeoLatitude,
-		GeoLongitude:              node.GeoLongitude,
-		GeoManualOverride:         node.GeoManualOverride,
-		GeoSource:                 strings.TrimSpace(node.GeoSource),
-		CapacityBandwidthMbps:     node.CapacityBandwidthMbps,
-		CapacityConnections:       node.CapacityConnections,
-		CapacityWeight:            normalizeNodeCapacityWeight(node.CapacityWeight),
-		Tags:                      []cpnode.TagSummary{},
-		AccessToken:               node.AccessToken,
-		UpdateChannel:             strings.TrimSpace(node.UpdateChannel),
-		UpdateTag:                 strings.TrimSpace(node.UpdateTag),
-		RestartOpenrestyRequested: node.RestartOpenrestyRequested,
-		Version:                   node.Version,
-		ExtVersion:                node.ExtVersion,
-		OpenrestyStatus:           normalizeOpenrestyStatus(node.OpenrestyStatus),
-		OpenrestyMessage:          strings.TrimSpace(node.OpenrestyMessage),
-		Status:                    status,
-		CurrentVersion:            node.CurrentVersion,
-		LastSeenAt:                nodeViewLastSeenAt(node),
-		LastHeartbeatAt:           node.LastSeenAt,
-		LastError:                 node.LastError,
-		CreatedAt:                 node.CreatedAt,
-		UpdatedAt:                 node.UpdatedAt,
-		AutoUpdateEnabled:         node.AutoUpdateEnabled,
-		EdgeUpdateSupported:       node.HasCapability(cpnode.EdgeUpdateCapability),
-		UpdateRequested:           node.UpdateRequested,
-		NodeType:                  node.NodeType,
-		ComputeInvokeSocket:       node.ComputeInvokeSocket,
-		ComputeTargetExecutor:     cpnode.IsComputeTargetExecutor(node.Engine, node.NodeType, node.IsQuarantined(), node.HasCapability(protocol.ComputeExecutorCapability)),
-		HostFingerprint:           node.HostFingerprint,
-		QuarantinedAt:             node.QuarantinedAt,
-		QuarantineReason:          strings.TrimSpace(node.QuarantineReason),
-		IsQuarantined:             node.IsQuarantined(),
+		ID:                    node.ID,
+		OwnerUserID:           node.OwnerUserID,
+		NodeID:                node.NodeID,
+		Name:                  node.Name,
+		IP:                    node.IP,
+		TunnelIngressPort:     node.TunnelIngressPort,
+		TunnelIngressLivePort: node.TunnelIngressLivePort,
+		IPManualOverride:      node.IPManualOverride,
+		ASN:                   node.ASN,
+		ASNOrg:                strings.TrimSpace(node.ASNOrg),
+		GeoName:               strings.TrimSpace(node.GeoName),
+		GeoLatitude:           node.GeoLatitude,
+		GeoLongitude:          node.GeoLongitude,
+		GeoManualOverride:     node.GeoManualOverride,
+		GeoSource:             strings.TrimSpace(node.GeoSource),
+		CapacityBandwidthMbps: node.CapacityBandwidthMbps,
+		CapacityConnections:   node.CapacityConnections,
+		CapacityWeight:        normalizeNodeCapacityWeight(node.CapacityWeight),
+		Tags:                  []cpnode.TagSummary{},
+		AccessToken:           node.AccessToken,
+		UpdateChannel:         strings.TrimSpace(node.UpdateChannel),
+		UpdateTag:             strings.TrimSpace(node.UpdateTag),
+		RestartEdgeRequested:  node.RestartEdgeRequested,
+		Version:               node.Version,
+		ExtVersion:            node.ExtVersion,
+		EdgeStatus:            normalizeEdgeStatus(node.EdgeStatus),
+		EdgeMessage:           strings.TrimSpace(node.EdgeMessage),
+		Status:                status,
+		CurrentVersion:        node.CurrentVersion,
+		LastSeenAt:            nodeViewLastSeenAt(node),
+		LastHeartbeatAt:       node.LastSeenAt,
+		LastError:             node.LastError,
+		CreatedAt:             node.CreatedAt,
+		UpdatedAt:             node.UpdatedAt,
+		AutoUpdateEnabled:     node.AutoUpdateEnabled,
+		EdgeUpdateSupported:   node.HasCapability(cpnode.EdgeUpdateCapability),
+		UpdateRequested:       node.UpdateRequested,
+		NodeType:              node.NodeType,
+		ComputeInvokeSocket:   node.ComputeInvokeSocket,
+		ComputeTargetExecutor: cpnode.IsComputeTargetExecutor(node.Engine, node.NodeType, node.IsQuarantined(), node.HasCapability(protocol.ComputeExecutorCapability)),
+		HostFingerprint:       node.HostFingerprint,
+		QuarantinedAt:         node.QuarantinedAt,
+		QuarantineReason:      strings.TrimSpace(node.QuarantineReason),
+		IsQuarantined:         node.IsQuarantined(),
 	}
 	if capacity := cpnode.CurrentComputeCapacity(node, time.Now()); capacity != nil {
 		view.ComputeCapacity = capacity
@@ -319,10 +319,7 @@ func buildNodeAgentReleaseView(node *cpnode.OpenFlareNode, release *githubReleas
 	view.HTMLURL = release.HTMLURL
 	view.PublishedAt = release.PublishedAt
 	view.Prerelease = release.Prerelease
-	view.HasUpdate = isVersionNewer(currentVersion, release.TagName)
-	if isPingoraNode(node) {
-		view.HasUpdate = isNewerEdgeRelease(currentVersion, release.TagName)
-	}
+	view.HasUpdate = isNewerEdgeRelease(currentVersion, release.TagName)
 	return view
 }
 

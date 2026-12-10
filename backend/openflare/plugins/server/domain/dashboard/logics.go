@@ -52,7 +52,7 @@ type NodeHealth struct {
 	GeoLatitude         *float64 `json:"geo_latitude"`
 	GeoLongitude        *float64 `json:"geo_longitude"`
 	Status              string   `json:"status"`
-	OpenrestyStatus     string   `json:"openresty_status"`
+	EdgeStatus          string   `json:"edge_status"`
 	CurrentVersion      string   `json:"current_version"`
 	LastSeenAt          any      `json:"last_seen_at"`
 	ActiveEventCount    int      `json:"active_event_count"`
@@ -207,7 +207,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 		case nodeStatusPending:
 			view.Summary.PendingNodes++
 		}
-		if node.OpenrestyStatus == "unhealthy" {
+		if node.EdgeStatus == "unhealthy" {
 			view.Summary.UnhealthyNodes++
 		}
 
@@ -222,7 +222,7 @@ func buildOverviewView(ctx context.Context) (*OverviewView, error) {
 			GeoLatitude:      node.GeoLatitude,
 			GeoLongitude:     node.GeoLongitude,
 			Status:           computedStatus,
-			OpenrestyStatus:  node.OpenrestyStatus,
+			EdgeStatus:       node.EdgeStatus,
 			CurrentVersion:   node.CurrentVersion,
 			LastSeenAt:       nodeViewLastSeenAt(&node),
 			ActiveEventCount: len(nodeActiveEvents),
@@ -450,7 +450,7 @@ func compressDashboardNodes(nodes []NodeHealth) [][]any {
 			node.GeoLatitude,
 			node.GeoLongitude,
 			node.Status,
-			node.OpenrestyStatus,
+			node.EdgeStatus,
 			node.CurrentVersion,
 			node.LastSeenAt,
 			node.ActiveEventCount,

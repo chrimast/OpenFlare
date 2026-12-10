@@ -2,7 +2,9 @@
 
 `openflare-compute` 从主控领取部署，在 Wasmtime 中运行 WASI HTTP 应用。进入 **边缘计算 → 实例管理 → 新增实例**，设置实例名称和标签。实例详情的 **部署与设置** 提供安装命令和实例凭证。
 
-同机调用优先使用 Unix Socket。异机 Compute 自动发现同一用户已启用内网穿透的 Edge，并主动向它建立 Noise 连接。来自其他 Edge 的请求经 Mesh 转到已验证的接入 Edge。若实例仍依赖公网直连或独立 Relay，请先在「节点 → Edge 详情 → 内网穿透」启用接入端口，升级实例并确认它可经 Edge 调用，再升级主控。主控升级会清除旧公网端点配置和独立 Relay 接入记录。
+同机调用优先使用 Unix Socket。异机 Compute 自动发现同一用户已启用内网穿透的 Edge，并主动向它建立 Noise 连接。来自其他 Edge 的请求经 Mesh 转到已验证的接入 Edge。
+
+Compute 不提供公网直连监听。若旧实例的 systemd unit 或启动命令仍带 `--direct-listen`、`--direct-url`、`--tls-cert`、`--tls-key`，升级后这些参数会被拒绝并导致启动失败，须先移除。请先在「节点 → Edge 详情 → 内网穿透」启用接入端口，升级实例并确认它可经 Edge 调用，再升级主控；主控升级会清除旧公网端点配置和独立 Relay 接入记录。
 
 有备路时，入口先确认目标 Edge 接受流，再发送请求，因此可以在接入失败时切备。只剩一条路径时，入口在同一 QUIC 流上发送授权和请求。目标 Edge 验证授权并接通 Socket 后转交请求，入口发送请求后遇到断线会结束本次转发，由调用方决定如何处理。
 
@@ -59,6 +61,58 @@ services:
 ```
 
 运行 `docker compose up -d`。更新时在同一目录运行 `docker compose pull compute && docker compose up -d compute`。在 Compose 的 `.env` 中设置 `COMPUTE_TAG=canary` 或某个 `compute-v*` 标签可切换版本。
+
+## 本地构建与验证执行器
+
+在 Linux 上构建独立的 WASI HTTP 执行器。使用 [OpenFlare CLI](../guide/automation.md#5-生成边缘函数部署包) 生成 `deployment.zip`，用部署记录的 `package_sha256` 指定获准运行的 ZIP 摘要。
+
+```bash
+make build-compute
+
+run_dir="$(mktemp -d)"
+bin/openflare-compute \
+  --package ./deployment.zip \
+  --sha256 "$PACKAGE_SHA256" \
+  --socket "$run_dir/function.sock"
+```
+
+从同一用户的另一终端向该 socket 发送请求，将 `run_dir` 设为上一条命令使用的目录。
+
+```bash
+curl --unix-socket "$run_dir/function.sock" http://localhost/hello
+```
+
+执行器在实例化成功后创建 socket，进程正常退出时清理 socket。此命令用于本机验证部署包。
+
+如需从源码生成 Linux 归档，在同架构 Linux 构建机运行 `make package-compute VERSION=compute-v0.1.0`。归档位于 `dist/openflare-compute_compute-v0.1.0_linux_<arch>.tar.gz`，包含执行器、安装脚本、版本文件与 `SHA256SUMS`。正式版和 Canary 的安装方式见上文 [Linux 主机安装](#linux-主机安装)。
+
+```bash
+sha256sum -c SHA256SUMS
+sudo install -m 0755 openflare-compute /usr/local/bin/openflare-compute
+```
+
+### 在同一执行进程准备多个版本
+
+使用 `--control-socket` 启动版本管理模式。`--socket` 接收调用，`--control-socket` 接收准备与回收指令。两个 socket 只供同一部署服务账户在本机访问。
+
+```bash
+bin/openflare-compute \
+  --control-socket "$run_dir/control.sock" \
+  --socket "$run_dir/function.sock"
+```
+
+用管理 socket 为部署 ID `42` 加载指定部署包，然后用调用 socket 向该版本发起请求。
+
+```bash
+curl --fail-with-body --unix-socket "$run_dir/control.sock" \
+  -H "X-OpenFlare-Package-SHA256: $PACKAGE_SHA256" \
+  --upload-file deployment.zip http://localhost/v1/deployments/42
+
+curl --unix-socket "$run_dir/function.sock" \
+  -H 'X-OpenFlare-Compute-Deployment: 42' http://localhost/hello
+```
+
+管理 socket 的 `GET /v1/deployments` 返回已加载的部署 ID。`GET /v1/deployments/{id}` 返回该版本的摘要，`DELETE /v1/deployments/{id}` 停止接收该版本的新调用，已开始的请求可在原期限内完成。默认最多驻留四个版本，同一时刻准备一个。由 Edge Agent 托管执行器版本时，Edge 侧的 `--compute-control-socket` / `--compute-invoke-socket` 配置见 [本机计算执行器接入](./openflare-edge.md#本机计算执行器接入)。
 
 ## 部署应用
 
