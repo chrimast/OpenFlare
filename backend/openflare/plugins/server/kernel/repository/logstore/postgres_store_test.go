@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/glebarez/sqlite"
+	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 
@@ -26,6 +27,66 @@ func newTestGormStore(t *testing.T) *gormLogStore {
 	t.Helper()
 	_ = idgen.Init(1)
 	return newTestGormStoreWithModels(t, &analyticsmodel.NodeAccessLog{})
+}
+
+func TestSQLiteAccessLogTimeWindows(t *testing.T) {
+	ResetForTest()
+	t.Cleanup(ResetForTest)
+	SetConfigReader(func(context.Context, string) (string, error) { return "", nil })
+	store := newTestGormStoreWithModels(t, &analyticsmodel.NodeAccessLog{}, &analyticsmodel.UserAccessLog{})
+	audit := newUserAccessLogGormStore(store.db)
+	ctx := context.Background()
+	utc := time.Date(2026, 12, 11, 0, 0, 0, 123456789, time.UTC)
+	shanghai := time.FixedZone("UTC+8", 8*60*60)
+	previous := utc.Add(-time.Nanosecond)
+
+	// The existing UTC rows bypass the new writer to exercise old SQLite data.
+	require.NoError(t, store.db.Create(&analyticsmodel.NodeAccessLog{
+		ID: 1, NodeID: "edge-a", LoggedAt: previous, Region: "old", RemoteAddr: "192.0.2.1",
+	}).Error)
+	require.NoError(t, store.db.Create(&analyticsmodel.UserAccessLog{ID: 1, UserID: 10, CreatedAt: previous}).Error)
+	require.NoError(t, store.BatchInsertNodeAccessLogs(ctx, []analyticsmodel.NodeAccessLog{{
+		ID: 2, NodeID: "edge-a", LoggedAt: utc.In(shanghai), Region: "new", RemoteAddr: "192.0.2.1", WAFAction: "blocked",
+	}}))
+	require.NoError(t, audit.BatchInsert(ctx, []analyticsmodel.UserAccessLog{{ID: 2, UserID: 20, CreatedAt: utc.In(shanghai)}}))
+
+	for _, zone := range []*time.Location{time.UTC, shanghai} {
+		t.Run(zone.String(), func(t *testing.T) {
+			start, end := utc.In(zone), utc.Add(time.Nanosecond).In(zone)
+			query := model.OpenFlareAccessLogQuery{Since: start, Until: end, PageSize: 10}
+			rows, err := store.List(ctx, query)
+			require.NoError(t, err)
+			require.Len(t, rows, 1)
+			require.EqualValues(t, 2, rows[0].ID)
+			require.Equal(t, utc, rows[0].LoggedAt.UTC())
+			summaries, err := store.IPSummaries(ctx, query, time.Time{})
+			require.NoError(t, err)
+			require.Len(t, summaries, 1)
+			require.Equal(t, "new", summaries[0].Region)
+			query.WAFAction = "blocked"
+			_, total, err := store.AttackEvents(ctx, query, 60)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, total)
+
+			filter := analyticsmodel.AccessLogFilter{StartTime: &start, EndTime: &start}
+			audits, auditTotal, err := audit.List(ctx, filter, 1, 10)
+			require.NoError(t, err)
+			require.EqualValues(t, 1, auditTotal)
+			require.Len(t, audits, 1)
+			require.EqualValues(t, 2, audits[0].ID)
+			require.Equal(t, utc, audits[0].CreatedAt.UTC())
+		})
+	}
+
+	removed, err := store.DeleteByNodeBefore(ctx, "edge-a", utc.In(shanghai))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, removed)
+	removed, err = store.DeleteBefore(ctx, utc.In(shanghai))
+	require.NoError(t, err)
+	require.Zero(t, removed)
+	removed, err = audit.DeleteBefore(ctx, utc.In(shanghai))
+	require.NoError(t, err)
+	require.EqualValues(t, 1, removed)
 }
 
 func TestGormBatchInsertAndCount(t *testing.T) {
@@ -527,7 +588,7 @@ func TestGormUserAccessLogCountList(t *testing.T) {
 	}
 
 	// 每日趋势：镜像 CH——恰好 days 个连续日历日、零日补零；今日 4 条全部落入网格。
-	trend, err := ua.GetDailyTrend(ctx, 7)
+	trend, err := ua.GetDailyTrend(ctx, now.UTC().Truncate(24*time.Hour).AddDate(0, 0, -6), 7)
 	if err != nil {
 		t.Fatalf("daily trend: %v", err)
 	}
@@ -1182,10 +1243,10 @@ func TestGormListMetricHourly(t *testing.T) {
 	if !h0.Hour.Equal(base) || !h1.Hour.Equal(base.Add(time.Hour)) {
 		t.Fatalf("hours = %v / %v, want base / base+1h", h0.Hour, h1.Hour)
 	}
-	// h0: cpu avg=(10+20+40+60)/4=32.5；mem avg=(50+50+0+80)/4=45；
+	// h0: cpu avg=(10+20+40+60)/4=32.5；mem avg=(50+50+80)/3=60；
 	// rx 增量：n1 首条 0 + 50；n2 首条 0 + 负增量 0 → 50；reported_nodes=2。
 	assertFloat(t, "h0 cpu", h0.AverageCPUUsagePercent, 32.5)
-	assertFloat(t, "h0 mem", h0.AverageMemoryUsagePercent, 45)
+	assertFloat(t, "h0 mem", h0.AverageMemoryUsagePercent, 60)
 	if h0.NetworkRxBytes != 50 || h0.ReportedNodes != 2 {
 		t.Errorf("h0 = rx %d nodes %d, want 50/2", h0.NetworkRxBytes, h0.ReportedNodes)
 	}

@@ -26,7 +26,7 @@ var chNodeAccessLogFilterDialect = nodeAccessLogFilterDialect{
 	lowerHostExpr: "lowerUTF8(trim(host))",
 	likeOp:        "LIKE ?",
 	inSliceArg:    false,
-	utcTimes:      true,
+	clickhouse:    true,
 	emptyClause:   "1",
 }
 

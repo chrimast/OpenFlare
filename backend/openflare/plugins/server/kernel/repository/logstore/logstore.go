@@ -19,6 +19,8 @@ var ErrMigrating = errors.New("log database is migrating, writes are disabled")
 
 // AccessLogStore 节点访问日志（of_node_access_logs）。
 type AccessLogStore interface {
+	// CheckAccessLogExport verifies raw paging keys and any persisted access-hour totals.
+	CheckAccessLogExport(ctx context.Context, now time.Time) error
 	// InsertBatch 为写入入口：冻结检查 + 经 hook 入队（异步），不直接落库。
 	InsertBatch(ctx context.Context, records []*model.OpenFlareAccessLog) error
 	// BatchInsertNodeAccessLogs 为 batchwriter flush 目标：直接批量写入当前存储。
@@ -113,13 +115,15 @@ type ObservabilityStore interface {
 
 // UserAccessLogStore 用户访问日志（w_user_access_logs）。
 type UserAccessLogStore interface {
+	ValidateForExport(ctx context.Context) error
 	BatchInsert(ctx context.Context, logs []analyticsmodel.UserAccessLog) error
 	// DeleteAll 清空全部用户访问日志（迁移「覆盖目标库已有日志」幂等前提用）。
 	DeleteAll(ctx context.Context) (int64, error)
 	DeleteBefore(ctx context.Context, cutoff time.Time) (int64, error)
 	Count(ctx context.Context, filter analyticsmodel.AccessLogFilter) (uint64, error)
 	List(ctx context.Context, filter analyticsmodel.AccessLogFilter, page, pageSize int) ([]analyticsmodel.UserAccessLog, uint64, error)
-	GetDailyTrend(ctx context.Context, days int) ([]analyticsmodel.DailyTrend, error)
+	// GetDailyTrend returns consecutive UTC calendar days starting at a UTC midnight.
+	GetDailyTrend(ctx context.Context, start time.Time, days int) ([]analyticsmodel.DailyTrend, error)
 	GetBrowserDistribution(ctx context.Context, startTime time.Time) ([]analyticsmodel.BrowserShare, error)
 	GetTopActiveUsers(ctx context.Context, startTime time.Time, limit int) ([]analyticsmodel.TopUser, error)
 	// ListForMigration 按 id 升序分页读取（迁移复制用）。

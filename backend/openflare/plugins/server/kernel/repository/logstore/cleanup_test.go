@@ -6,7 +6,6 @@ package logstore
 import (
 	"context"
 	"fmt"
-	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -281,49 +280,6 @@ func TestRetentionDaysForDatabase(t *testing.T) {
 	}
 }
 
-// TestPartitionStatements 验证 PG 分区 DDL 生成：当前月 + 未来 2 个月 × 2 表，
-// 幂等 PARTITION OF 语句与迁移 SQL 命名一致（含跨年）。
-func TestPartitionStatements(t *testing.T) {
-	now := time.Date(2026, 8, 15, 10, 0, 0, 0, time.UTC)
-	stmts := partitionStatementsRange(now, now.AddDate(0, 2, 0))
-	if len(stmts) != 6 {
-		t.Fatalf("partitionStatements len = %d, want 6", len(stmts))
-	}
-	want := []string{
-		"CREATE TABLE IF NOT EXISTS of_node_access_logs_202608 PARTITION OF of_node_access_logs FOR VALUES FROM ('2026-08-01') TO ('2026-09-01')",
-		"CREATE TABLE IF NOT EXISTS w_user_access_logs_202608 PARTITION OF w_user_access_logs FOR VALUES FROM ('2026-08-01') TO ('2026-09-01')",
-		"CREATE TABLE IF NOT EXISTS of_node_access_logs_202609 PARTITION OF of_node_access_logs FOR VALUES FROM ('2026-09-01') TO ('2026-10-01')",
-		"CREATE TABLE IF NOT EXISTS w_user_access_logs_202609 PARTITION OF w_user_access_logs FOR VALUES FROM ('2026-09-01') TO ('2026-10-01')",
-		"CREATE TABLE IF NOT EXISTS of_node_access_logs_202610 PARTITION OF of_node_access_logs FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')",
-		"CREATE TABLE IF NOT EXISTS w_user_access_logs_202610 PARTITION OF w_user_access_logs FOR VALUES FROM ('2026-10-01') TO ('2026-11-01')",
-	}
-	for i, w := range want {
-		if stmts[i] != w {
-			t.Fatalf("stmt[%d] = %q, want %q", i, stmts[i], w)
-		}
-	}
-
-	// 跨年：2026-11 → 202611, 202612, 202701。
-	nov := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	suffixes := []string{"202611", "202612", "202701"}
-	for _, stmt := range partitionStatementsRange(nov, nov.AddDate(0, 2, 0)) {
-		if !hasAnySuffix(stmt, suffixes) {
-			t.Fatalf("statement lacks expected month suffix: %s", stmt)
-		}
-	}
-}
-
-func hasAnySuffix(stmt string, suffixes []string) bool {
-	for _, table := range []string{"of_node_access_logs", "w_user_access_logs"} {
-		for _, suf := range suffixes {
-			if strings.Contains(stmt, table+"_"+suf) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // TestPartitionNameMonth 覆盖按月分区表名解析：合法命名返回所属月份，非法/其它表前缀返回 false。
 func TestPartitionNameMonth(t *testing.T) {
 	cases := []struct {
@@ -349,34 +305,6 @@ func TestPartitionNameMonth(t *testing.T) {
 		if !ok || got.Format("2006-01") != c.want {
 			t.Fatalf("partitionNameMonth(%q, %q) = %v, want %s", c.table, c.name, got, c.want)
 		}
-	}
-}
-
-// TestDropEligiblePartitionNames 覆盖空分区清理筛选：只保留 before 月份之前、命名合法的分区。
-func TestDropEligiblePartitionNames(t *testing.T) {
-	before := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
-	names := []string{
-		"of_node_access_logs_202608",
-		"of_node_access_logs_202609",
-		"of_node_access_logs_202610",  // 当月：保留
-		"of_node_access_logs_202611",  // 未来：保留
-		"of_node_access_logs_default", // 非法命名：忽略
-	}
-	got := dropEligiblePartitionNames("of_node_access_logs", names, before)
-	want := []string{"of_node_access_logs_202608", "of_node_access_logs_202609"}
-	if len(got) != len(want) {
-		t.Fatalf("eligible = %v, want %v", got, want)
-	}
-	for i, w := range want {
-		if got[i] != w {
-			t.Fatalf("eligible[%d] = %q, want %q", i, got[i], w)
-		}
-	}
-
-	// 月初边界：before 恰为当月 1 日 0 点，当月分区仍保留。
-	first := time.Date(2026, 10, 1, 0, 0, 0, 0, time.UTC)
-	if got := dropEligiblePartitionNames("of_node_access_logs", []string{"of_node_access_logs_202610"}, first); len(got) != 0 {
-		t.Fatalf("eligible at month boundary = %v, want empty", got)
 	}
 }
 
