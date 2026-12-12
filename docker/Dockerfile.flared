@@ -1,0 +1,45 @@
+# syntax=docker/dockerfile:1.7
+FROM rust:1.95-alpine3.23 AS builder
+
+WORKDIR /build/tunnel
+RUN apk add --no-cache build-base ca-certificates git
+COPY components/tunnel/Cargo.toml components/tunnel/Cargo.lock ./
+COPY components/tunnel/common/ common/
+COPY components/tunnel/relay/ relay/
+COPY components/tunnel/flared/ flared/
+COPY components/shared/compute-call/ /build/shared/compute-call/
+COPY components/shared/rathole-client/ /build/shared/rathole-client/
+ARG VERSION=dev
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=tunnel-musl-cargo-target-${TARGETARCH},target=/target \
+    ver="${VERSION#tunnel-v}"; \
+    ver="${ver#v}"; \
+    OPENFLARE_TUNNEL_VERSION="$ver" CARGO_PROFILE_RELEASE_STRIP=symbols \
+    CARGO_TARGET_DIR=/target cargo build --locked --release -p openflared \
+    && install -D -m 0755 /target/release/openflared /out/openflared \
+    && elf="$(readelf --program-headers --dynamic --wide /out/openflared)" \
+    && ! printf '%s\n' "$elf" | grep -E 'INTERP|\(NEEDED\)'
+
+FROM alpine:3.23 AS runtime
+
+RUN apk add --no-cache ca-certificates \
+    && test -s /etc/ssl/certs/ca-certificates.crt \
+    && addgroup -S -g 10001 openflare \
+    && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
+    && install -d -m 0750 -o openflare -g openflare /var/lib/openflared
+
+COPY --from=builder /out/openflared /usr/local/bin/openflared
+
+ARG VERSION=dev
+ARG SOURCE_URL=https://github.com/Rain-kl/OpenFlare
+LABEL org.opencontainers.image.source=$SOURCE_URL \
+      org.opencontainers.image.version=$VERSION
+
+ENV OPENFLARE_TUNNEL_STATE_DIR=/var/lib/openflared
+
+VOLUME ["/var/lib/openflared"]
+USER 10001:10001
+STOPSIGNAL SIGTERM
+ENTRYPOINT ["/usr/local/bin/openflared"]

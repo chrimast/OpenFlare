@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1.7
+FROM rust:1.95-alpine3.23 AS builder
+
+WORKDIR /build/edge
+RUN apk add --no-cache build-base ca-certificates cmake git perl pkgconf
+COPY components/edge/Cargo.toml components/edge/Cargo.lock ./
+COPY components/edge/src/ src/
+COPY components/shared/probe/ /build/shared/probe/
+COPY components/shared/mesh/ /build/shared/mesh/
+COPY components/shared/ofc/ /build/shared/ofc/
+COPY components/shared/security/ /build/shared/security/
+COPY components/shared/compute-call/ /build/shared/compute-call/
+COPY components/shared/rathole-client/ /build/shared/rathole-client/
+COPY components/tunnel/ /build/tunnel/
+COPY components/shared/edgeassets/pow_static/ /build/shared/edgeassets/pow_static/
+COPY components/shared/edgeassets/pow_templates/ /build/shared/edgeassets/pow_templates/
+COPY components/shared/edgeassets/site_auth.html /build/shared/edgeassets/
+ARG VERSION=dev
+ARG TARGETARCH
+RUN --mount=type=cache,target=/usr/local/cargo/registry \
+    --mount=type=cache,target=/usr/local/cargo/git \
+    --mount=type=cache,id=edge-musl-cargo-target-${TARGETARCH},target=/target \
+    OPENFLARE_EDGE_VERSION="${VERSION#edge-v}" CARGO_PROFILE_RELEASE_STRIP=symbols \
+    CARGO_TARGET_DIR=/target cargo build --locked --release \
+    && install -D -m 0755 /target/release/openflare-edge /out/openflare-edge \
+    && elf="$(readelf --program-headers --dynamic --wide /out/openflare-edge)" \
+    && ! printf '%s\n' "$elf" | grep -E 'INTERP|\(NEEDED\)'
+
+FROM alpine:3.23 AS runtime
+
+RUN test -s /etc/ssl/certs/ca-certificates.crt \
+    && addgroup -S -g 10001 openflare \
+    && adduser -S -D -H -u 10001 -G openflare -s /sbin/nologin openflare \
+    && install -d -m 0750 -o openflare -g openflare /var/lib/openflare-edge
+
+COPY --chmod=0755 docker/entrypoints/edge-entrypoint.sh /usr/local/bin/edge-entrypoint
+COPY --from=builder /out/openflare-edge /usr/local/bin/openflare-edge
+RUN apk add --no-cache --virtual .cap-deps libcap-setcap \
+    && setcap cap_net_raw+p /usr/local/bin/openflare-edge \
+    && apk del .cap-deps
+
+ARG VERSION=dev
+ARG SOURCE_URL=https://github.com/Rain-kl/OpenFlare
+LABEL org.opencontainers.image.source=$SOURCE_URL \
+      org.opencontainers.image.version=$VERSION
+
+VOLUME ["/var/lib/openflare-edge"]
+EXPOSE 8080/tcp 8443/tcp 19943/udp
+USER 10001:10001
+STOPSIGNAL SIGTERM
+HEALTHCHECK --interval=10s --start-period=30s --timeout=3s CMD test -s "${OPENFLARE_EDGE_STATE_DIR:-/var/lib/openflare-edge}/ready.json"
+ENTRYPOINT ["/usr/local/bin/edge-entrypoint"]
