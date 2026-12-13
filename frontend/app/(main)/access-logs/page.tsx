@@ -1,29 +1,21 @@
 'use client';
 
 import { Suspense, useCallback, useEffect, useState } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { RefreshCw, ScrollText, Trash2 } from 'lucide-react';
+import { redirect, useSearchParams } from 'next/navigation';
+import { useQuery } from '@tanstack/react-query';
 import { useTranslations } from 'next-intl';
-import { toast } from 'sonner';
 
-import {
-  LoadingStateWithBorder,
-  PageContainer,
-  PageHeader,
-} from '@/components/common';
+import { LoadingStateWithBorder, PageContainer } from '@/components/common';
 import { Button } from '@/components/ui/button';
-import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { AccessLogService } from '@/lib/services/openflare';
 
 import { AccessLogFilters } from './components/access-log-filters';
 import {
-  type AccessLogTab,
   type OverviewRangeHours,
   parseSortValue,
   type SearchDraft,
 } from './components/access-log-utils';
-import { CleanupDialog } from './components/cleanup-dialog';
+import { AccessLogHeader } from './components/access-log-header';
 import { DetailTab } from './components/detail-tab';
 import {
   buildIpSummaryTimeParams,
@@ -43,18 +35,8 @@ const emptyDraft: SearchDraft = {
   until: '',
 };
 
-function resolveTab(value: string | null): AccessLogTab {
-  if (value === 'list') return 'list';
-  if (value === 'ips') return 'ips';
-  return 'overview';
-}
-
 function AccessLogsPageContent() {
   const t = useTranslations('accessLogs');
-  const router = useRouter();
-  const searchParams = useSearchParams();
-  const queryClient = useQueryClient();
-  const tab = resolveTab(searchParams.get('tab'));
   const [draft, setDraft] = useState<SearchDraft>(emptyDraft);
   const [filters, setFilters] = useState<SearchDraft>(emptyDraft);
   const [pageSize, setPageSize] = useState(20);
@@ -67,10 +49,6 @@ function AccessLogsPageContent() {
   const [ipTimeMode, setIpTimeMode] = useState<IpTabTimeMode>('preset');
   const [ipCustomSince, setIpCustomSince] = useState('');
   const [ipCustomUntil, setIpCustomUntil] = useState('');
-  const [overviewHours, setOverviewHours] = useState<OverviewRangeHours>(24);
-  const [overviewHosts, setOverviewHosts] = useState<string[]>([]);
-  const [cleanupOpen, setCleanupOpen] = useState(false);
-
   const detailSortState = parseSortValue(detailSort);
   const ipSortState = parseSortValue(ipSort);
   const ipTimeParams = buildIpSummaryTimeParams({
@@ -154,21 +132,6 @@ function AccessLogsPageContent() {
     enabled: ipQueryEnabled,
   });
 
-  const cleanupMutation = useMutation({
-    mutationFn: (retentionDays: number) =>
-      AccessLogService.cleanup({ retention_days: retentionDays }),
-    onSuccess: async (result) => {
-      toast.success(t('cleaned', { count: result.deleted_count }));
-      setCleanupOpen(false);
-      await queryClient.invalidateQueries({
-        queryKey: ['openflare', 'access-logs'],
-      });
-    },
-    onError: (error) => {
-      toast.error(error instanceof Error ? error.message : t('cleanupFailed'));
-    },
-  });
-
   const handleSearch = useCallback(() => {
     setFilters({
       nodeId: draft.nodeId.trim(),
@@ -204,14 +167,7 @@ function AccessLogsPageContent() {
     ipSort,
   ]);
 
-  const refreshActive = () => {
-    if (tab === 'overview') void overviewQuery.refetch();
-    if (tab === 'list') void listQuery.refetch();
-    if (tab === 'ips') void ipQuery.refetch();
-  };
-
-  const isFetching =
-    overviewQuery.isFetching || listQuery.isFetching || ipQuery.isFetching;
+  const activeQuery = tab === 'ips' ? ipQuery : listQuery;
 
   return (
     <PageContainer>
@@ -258,57 +214,53 @@ function AccessLogsPageContent() {
             error={
               overviewQuery.error instanceof Error ? overviewQuery.error : null
             }
-            hours={overviewHours}
-            hosts={overviewHosts}
-            onHoursChange={setOverviewHours}
-            onHostsChange={setOverviewHosts}
-            onRetry={() => void overviewQuery.refetch()}
-          />
-        </TabsContent>
-
-        <TabsContent value='ips' className='mt-4'>
-          <IpTab
-            data={ipQuery.data}
-            loading={ipQueryEnabled && ipQuery.isLoading}
-            error={ipQuery.error instanceof Error ? ipQuery.error : null}
-            page={ipPage}
-            pageSize={ipPageSize}
-            sort={ipSort}
-            hours={ipHours}
-            timeMode={ipTimeMode}
-            customSince={ipCustomSince}
-            customUntil={ipCustomUntil}
-            onHoursChange={(next) => {
-              setIpTimeMode('preset');
-              setIpHours(next);
-            }}
-            onTimeModeChange={(mode) => {
-              setIpTimeMode(mode);
-              if (
-                mode === 'custom' &&
-                (!ipCustomSince.trim() || !ipCustomUntil.trim())
-              ) {
-                const range = defaultLocalRangeForHours(ipHours);
-                setIpCustomSince(range.since);
-                setIpCustomUntil(range.until);
-              }
-            }}
-            onApplyCustomRange={(since, until) => {
-              setIpCustomSince(since);
-              setIpCustomUntil(until);
-              setIpTimeMode('custom');
-              setIpPage(0);
-            }}
-            onPageSizeChange={setIpPageSize}
-            onSortChange={setIpSort}
-            onRetry={() => void ipQuery.refetch()}
-            onPrevPage={() => setIpPage((p) => Math.max(0, p - 1))}
-            onNextPage={() => setIpPage((p) => p + 1)}
-            isFetching={ipQuery.isFetching}
-          />
-        </TabsContent>
-
-        <TabsContent value='list' className='mt-4 space-y-4'>
+          >
+            {t(tab === 'ips' ? 'tabList' : 'tabIps')}
+          </Link>
+        </Button>
+      </AccessLogHeader>
+      {tab === 'ips' ? (
+        <IpTab
+          data={ipQuery.data}
+          loading={ipQueryEnabled && ipQuery.isLoading}
+          error={ipQuery.error instanceof Error ? ipQuery.error : null}
+          page={ipPage}
+          pageSize={ipPageSize}
+          sort={ipSort}
+          hours={ipHours}
+          timeMode={ipTimeMode}
+          customSince={ipCustomSince}
+          customUntil={ipCustomUntil}
+          onHoursChange={(next) => {
+            setIpTimeMode('preset');
+            setIpHours(next);
+          }}
+          onTimeModeChange={(mode) => {
+            setIpTimeMode(mode);
+            if (
+              mode === 'custom' &&
+              (!ipCustomSince.trim() || !ipCustomUntil.trim())
+            ) {
+              const range = defaultLocalRangeForHours(ipHours);
+              setIpCustomSince(range.since);
+              setIpCustomUntil(range.until);
+            }
+          }}
+          onApplyCustomRange={(since, until) => {
+            setIpCustomSince(since);
+            setIpCustomUntil(until);
+            setIpTimeMode('custom');
+            setIpPage(0);
+          }}
+          onPageSizeChange={setIpPageSize}
+          onSortChange={setIpSort}
+          onRetry={() => void ipQuery.refetch()}
+          onPrevPage={() => setIpPage((p) => Math.max(0, p - 1))}
+          onNextPage={() => setIpPage((p) => p + 1)}
+          isFetching={ipQuery.isFetching}
+        />
+      ) : (
+        <div className='space-y-4'>
           <div className='rounded-lg border border-dashed bg-background p-4'>
             <AccessLogFilters
               draft={draft}
@@ -331,15 +283,8 @@ function AccessLogsPageContent() {
             onNextPage={() => setPage((p) => p + 1)}
             isFetching={listQuery.isFetching}
           />
-        </TabsContent>
-      </Tabs>
-
-      <CleanupDialog
-        open={cleanupOpen}
-        onOpenChange={setCleanupOpen}
-        onConfirm={(days) => cleanupMutation.mutate(days)}
-        loading={cleanupMutation.isPending}
-      />
+        </div>
+      )}
     </PageContainer>
   );
 }

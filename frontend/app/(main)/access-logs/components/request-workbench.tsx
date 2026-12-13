@@ -1,10 +1,9 @@
 'use client';
-import { useState } from 'react';
+import { Fragment, useState } from 'react';
 import Link from 'next/link';
-import { useQuery } from '@tanstack/react-query';
+import { useInfiniteQuery } from '@tanstack/react-query';
 import { useFormatter, useTranslations } from 'next-intl';
-import { Columns3, RefreshCw, Save, ScrollText } from 'lucide-react';
-import { toast } from 'sonner';
+import { ChevronRight, Columns3, RefreshCw, ScrollText } from 'lucide-react';
 import {
   DataTableFrame,
   EmptyInline,
@@ -14,7 +13,6 @@ import {
   PageHeader,
   StatusBadge,
 } from '@/components/common';
-import { TrendChart } from '@/components/data/trend-chart';
 import { Button } from '@/components/ui/button';
 import {
   DropdownMenu,
@@ -24,12 +22,6 @@ import {
   DropdownMenuCheckboxItem,
 } from '@/components/ui/dropdown-menu';
 import {
-  Sheet,
-  SheetContent,
-  SheetHeader,
-  SheetTitle,
-} from '@/components/ui/sheet';
-import {
   Table,
   TableBody,
   TableCell,
@@ -38,13 +30,12 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs';
-import { useIsMobile } from '@/hooks/use-mobile';
 import {
   AccessLogService,
   type RequestSummary,
-  type RequestPage,
 } from '@/lib/services/openflare';
-import { formatDateTime, copyTextToClipboard } from '@/lib/utils';
+import { useTableEnd } from '@/hooks/use-table-end';
+import { formatDateTime } from '@/lib/utils';
 import {
   assignClause,
   expression,
@@ -53,74 +44,57 @@ import {
   requestQuery,
   type Clauses,
 } from './request-filters';
+import { CacheOutcomeBadge } from './cache-outcome-badge';
 import { RequestFacets, RequestBar } from './request-facets';
 import { RequestInspector, RequestAction } from './request-inspector';
 
 const columns = [
   'time',
+  'domain',
   'remote_addr',
+  'country',
   'status_code',
+  'cache',
   'waf_action',
-  'host',
   'node_id',
   'duration',
 ] as const;
 type Column = (typeof columns)[number];
 const rowKey = (r: RequestSummary) =>
-  r.request_id ?? r.node_id + ':' + r.logged_at + ':' + r.id;
-
-function SearchTrend({ data }: { data: RequestPage }) {
-  const fmt = useFormatter();
-  const t = useTranslations('requestDesk');
-  if (!data.trend?.length) return null;
-  return (
-    <section className='rounded-lg border border-dashed p-3 min-w-0'>
-      <h2 className='text-sm font-medium'>{t('trend')}</h2>
-      <TrendChart
-        labels={data.trend.map((p) =>
-          (data.bucket_seconds ?? 0) >= 1440
-            ? formatDateTime(p.at)
-            : fmt.dateTime(new Date(p.at), {
-                hour: '2-digit',
-                minute: '2-digit',
-                hourCycle: 'h23',
-              }),
-        )}
-        height={156}
-        showSummary={false}
-        series={[
-          {
-            label: t('allRequests'),
-            values: data.trend.map((p) => p.requests),
-            variant: 'area',
-          },
-          {
-            label: t('hits'),
-            values: data.trend.map((p) => p.security_hits),
-            variant: 'line',
-          },
-        ]}
-      />
-    </section>
-  );
-}
+  r.request_id || r.node_id + ':' + r.logged_at + ':' + r.id;
 
 function RequestRows({
   rows,
   visible,
   select,
   active,
+  until,
+  autoLoad,
+  load,
 }: {
   rows: RequestSummary[];
   visible: Column[];
   select: (id: string) => void;
-  active?: string;
+  active: string;
+  until?: string;
+  autoLoad: boolean;
+  load: () => void;
 }) {
   const t = useTranslations('requestDesk');
   const fmt = useFormatter();
+  const { scroll, sentinel } = useTableEnd(autoLoad, load);
   return (
-    <Table className='text-xs'>
-      <TableHeader>
+    <Table
+      className='text-xs max-sm:block'
+      containerProps={{
+        ref: scroll,
+        className: 'min-h-0 flex-1 overflow-auto overscroll-contain',
+        tabIndex: 0,
+        role: 'region',
+        'aria-label': t('title'),
+      }}
+    >
+      <TableHeader className='sticky top-0 z-10 bg-background max-sm:sr-only'>
         <TableRow>
           {visible.includes('time') && <TableHead>{t('time')}</TableHead>}
           <TableHead>{t('methodPath')}</TableHead>
@@ -132,92 +106,137 @@ function RequestRows({
             ))}
         </TableRow>
       </TableHeader>
-      <TableBody>
+      <TableBody className='max-sm:block'>
         {rows.map((row) => {
           const key = rowKey(row);
           const selected = active === key;
           const status = row.status_code;
           return (
-            <TableRow
-              key={key}
-              data-state={selected ? 'selected' : undefined}
-              aria-selected={selected}
-              className='cursor-pointer'
-              onClick={() => select(key)}
-            >
-              {visible.includes('time') && (
-                <TableCell className='tabular-nums'>
-                  <time
-                    dateTime={row.logged_at}
-                    title={formatDateTime(row.logged_at)}
+            <Fragment key={key}>
+              <TableRow
+                data-state={selected ? 'selected' : undefined}
+                className='cursor-pointer max-sm:flex max-sm:flex-wrap max-sm:items-center max-sm:gap-x-3 max-sm:gap-y-1 max-sm:px-3 max-sm:py-2 max-sm:[&>td]:p-0'
+                onClick={() => select(key)}
+              >
+                {visible.includes('time') && (
+                  <TableCell className='tabular-nums max-sm:order-1 max-sm:text-muted-foreground'>
+                    <time
+                      dateTime={row.logged_at}
+                      title={formatDateTime(row.logged_at)}
+                    >
+                      {fmt.dateTime(new Date(row.logged_at), {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                        second: '2-digit',
+                        hourCycle: 'h23',
+                      })}
+                    </time>
+                  </TableCell>
+                )}
+                <TableCell className='max-sm:w-full'>
+                  <Button
+                    variant='link'
+                    className='h-auto min-h-7 max-w-full justify-start gap-1.5 p-0 font-mono text-xs sm:max-w-80'
+                    aria-expanded={selected}
+                    aria-controls={selected ? `details-${key}` : undefined}
+                    onClick={(event) => {
+                      event.stopPropagation();
+                      select(key);
+                    }}
+                    title={row.path}
                   >
-                    {fmt.dateTime(new Date(row.logged_at), {
-                      hour: '2-digit',
-                      minute: '2-digit',
-                      second: '2-digit',
-                      hourCycle: 'h23',
-                    })}
-                  </time>
+                    <ChevronRight
+                      aria-hidden='true'
+                      className={
+                        selected
+                          ? 'size-3.5 shrink-0 rotate-90'
+                          : 'size-3.5 shrink-0'
+                      }
+                    />
+                    <span className='truncate'>
+                      {row.http_method || '—'} {row.path || '/'}
+                    </span>
+                  </Button>
                 </TableCell>
-              )}
-              <TableCell>
-                <Button
-                  variant='link'
-                  className='max-w-48 p-0 h-auto font-mono text-xs'
-                  onClick={(event) => {
-                    event.stopPropagation();
-                    select(key);
-                  }}
-                  title={row.path}
-                >
-                  <span className='truncate'>
-                    {row.http_method || '—'} {row.path || '/'}
-                  </span>
-                </Button>
-              </TableCell>
-              {visible.includes('remote_addr') && (
-                <TableCell className='font-mono'>
-                  {row.remote_addr || '—'}
-                </TableCell>
-              )}
-              {visible.includes('status_code') && (
-                <TableCell>
-                  <StatusBadge
-                    tone={
-                      status >= 500
-                        ? 'destructive'
-                        : status >= 400
-                          ? 'warning'
-                          : status >= 200 && status < 300
-                            ? 'success'
-                            : 'neutral'
-                    }
+                {visible.includes('domain') && (
+                  <TableCell
+                    className='max-w-44 truncate max-sm:order-1'
+                    title={row.host}
                   >
-                    {status}
-                  </StatusBadge>
-                </TableCell>
+                    {row.host || '—'}
+                  </TableCell>
+                )}
+                {visible.includes('remote_addr') && (
+                  <TableCell className='font-mono max-sm:order-2'>
+                    {row.remote_addr || '—'}
+                  </TableCell>
+                )}
+                {visible.includes('country') && (
+                  <TableCell
+                    className='max-w-40 truncate max-sm:order-2'
+                    title={row.region}
+                  >
+                    {row.region || '—'}
+                  </TableCell>
+                )}
+                {visible.includes('status_code') && (
+                  <TableCell className='max-sm:order-3'>
+                    <StatusBadge
+                      tone={
+                        status >= 500
+                          ? 'destructive'
+                          : status >= 400
+                            ? 'warning'
+                            : status >= 200 && status < 300
+                              ? 'success'
+                              : 'neutral'
+                      }
+                    >
+                      {status}
+                    </StatusBadge>
+                  </TableCell>
+                )}
+                {visible.includes('cache') && (
+                  <TableCell className='text-muted-foreground max-sm:order-3'>
+                    <span className='sm:sr-only'>{t('cache')}: </span>
+                    <CacheOutcomeBadge status={row.cache_status} />
+                  </TableCell>
+                )}
+                {visible.includes('waf_action') && (
+                  <TableCell className='max-sm:order-4'>
+                    <RequestAction value={row.waf_action} />
+                  </TableCell>
+                )}
+                {visible.includes('node_id') && (
+                  <TableCell className='max-w-48 truncate max-sm:order-5'>
+                    {row.node_name || row.node_id}
+                  </TableCell>
+                )}
+                {visible.includes('duration') && (
+                  <TableCell className='tabular-nums max-sm:order-5'>
+                    {row.request_time_ms}
+                  </TableCell>
+                )}
+              </TableRow>
+              {selected && (
+                <TableRow className='bg-muted/20 hover:bg-muted/20 max-sm:block'>
+                  <TableCell
+                    colSpan={visible.length + 1}
+                    id={`details-${key}`}
+                    className='whitespace-normal p-3 sm:p-4 max-sm:block'
+                  >
+                    <RequestInspector row={row} until={until} />
+                  </TableCell>
+                </TableRow>
               )}
-              {visible.includes('waf_action') && (
-                <TableCell>
-                  <RequestAction value={row.waf_action} />
-                </TableCell>
-              )}
-              {visible.includes('host') && (
-                <TableCell className='max-w-48 truncate'>{row.host}</TableCell>
-              )}
-              {visible.includes('node_id') && (
-                <TableCell className='max-w-48 truncate'>
-                  {row.node_name || row.node_id}
-                </TableCell>
-              )}
-              {visible.includes('duration') && (
-                <TableCell className='tabular-nums'>
-                  {row.request_time_ms}
-                </TableCell>
-              )}
-            </TableRow>
+            </Fragment>
           );
         })}
+        {autoLoad && (
+          <tr ref={sentinel} aria-hidden='true'>
+            <td colSpan={visible.length + 1} className='h-px p-0' />
+          </tr>
+        )}
       </TableBody>
     </Table>
   );
@@ -225,56 +244,55 @@ function RequestRows({
 
 export function RequestWorkbench({ initial }: { initial: string }) {
   const t = useTranslations('requestDesk');
-  const mobile = useIsMobile();
   const [{ clauses, window: period, valid }, setState] = useState(() =>
     initialRequestSearch(initial),
   );
-  const [page, setPage] = useState(0);
+  const [generation, setGeneration] = useState(0);
   const [selected, setSelected] = useState('');
-  const [visible, setVisible] = useState<Column[]>(columns.slice(0, 4));
-  const filters = requestQuery(clauses, period, page);
-  const result = useQuery({
-    queryKey: ['openflare', 'access-logs', 'requests', filters],
-    queryFn: () => AccessLogService.searchRequests(filters),
+  const [visible, setVisible] = useState<Column[]>(columns.slice(0, 7));
+  const filters = requestQuery(clauses, period, 0);
+  const result = useInfiniteQuery({
+    queryKey: ['openflare', 'access-logs', 'requests', filters, generation],
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) =>
+      AccessLogService.searchRequests({ ...filters, p: pageParam }),
+    getNextPageParam: (last) =>
+      last.has_more && last.items.length && last.page < 10000
+        ? last.page + 1
+        : undefined,
     enabled: valid,
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
   });
-  const { data } = result;
-  const current =
-    data?.items.find((r) => rowKey(r) === selected) ??
-    (!mobile ? data?.items[0] : undefined);
-
-  function changePage(n: number) {
-    setSelected('');
-    setPage(n);
+  const pages = result.data?.pages;
+  const data = pages?.[0];
+  // Late delivery can shift offset pages inside the fixed time window.
+  const seen = new Set<string>();
+  const rows =
+    pages?.flatMap((p) =>
+      p.items.filter((row) => {
+        const id = rowKey(row);
+        if (seen.has(id)) return false;
+        seen.add(id);
+        return true;
+      }),
+    ) ?? [];
+  function load() {
+    if (result.hasNextPage && !result.isFetching)
+      void result.fetchNextPage({ cancelRefetch: false });
   }
   function apply(next: Clauses, hours = period.hours) {
+    setSelected('');
     setState({
       clauses: next,
       valid: true,
       window: hours ? openRequestWindow(hours) : period,
     });
-    changePage(0);
+    setGeneration((n) => n + 1);
   }
   function refresh() {
-    if (period.hours) apply(clauses);
-    else {
-      setSelected('');
-      void result.refetch();
-    }
-  }
-  async function save() {
-    // An explicit, copyable link; no server-side saved search or browser storage.
-    const url = new URL('/access-logs', location.origin);
-    for (const [k, v] of Object.entries(clauses)) url.searchParams.set(k, v);
-    if (filters.since && filters.until) {
-      url.searchParams.set('since', filters.since);
-      url.searchParams.set('until', filters.until);
-    }
-    if (await copyTextToClipboard(url.toString())) toast.success(t('saved'));
-    else toast.error(t('copyFailed'));
+    apply(clauses);
   }
   function mode(value: string) {
     let next = assignClause(
@@ -294,15 +312,8 @@ export function RequestWorkbench({ initial }: { initial: string }) {
       : clauses.waf_action && clauses.waf_action !== 'none'
         ? 'hits'
         : 'allRequests';
-  const inspector = current && (
-    <RequestInspector
-      key={rowKey(current)}
-      row={current}
-      until={filters.until}
-    />
-  );
   return (
-    <PageContainer>
+    <PageContainer fillViewport className='gap-3 sm:gap-4'>
       <PageHeader
         icon={ScrollText}
         title={t('title')}
@@ -310,7 +321,7 @@ export function RequestWorkbench({ initial }: { initial: string }) {
         actions={
           <>
             <Button asChild size='sm' variant='outline'>
-              <Link href='/access-logs?tab=overview'>{t('analytics')}</Link>
+              <Link href='/access-logs?tab=list'>{t('analytics')}</Link>
             </Button>
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -346,17 +357,13 @@ export function RequestWorkbench({ initial }: { initial: string }) {
             >
               <RefreshCw className='size-4' />
             </Button>
-            <Button size='sm' disabled={!valid} onClick={save}>
-              <Save className='size-4' />
-              {t('save')}
-            </Button>
           </>
         }
       />
       {!valid ? (
         <ErrorInline message={t('invalid')} onRetry={() => apply({}, 1)} />
       ) : (
-        <>
+        <div className='@container/desk flex min-h-0 flex-1 flex-col gap-3 [container-type:size]'>
           <RequestBar
             key={expression(clauses)}
             clauses={clauses}
@@ -371,15 +378,17 @@ export function RequestWorkbench({ initial }: { initial: string }) {
             }
             onHours={(n) => apply(clauses, n)}
           />
-          <div className='grid min-w-0 items-start gap-3 md:grid-cols-[minmax(0,1fr)_minmax(17rem,31%)] xl:grid-cols-[11rem_minmax(0,1fr)_minmax(19rem,30%)]'>
-            <aside className='hidden rounded-lg border border-dashed p-3 xl:block'>
-              <RequestFacets clauses={clauses} apply={apply} />
+          <div className='flex min-h-0 min-w-0 flex-1 gap-3'>
+            <aside className='hidden w-48 shrink-0 self-start rounded-lg border border-dashed p-3 [@container_desk_(min-width:48rem)_and_(min-height:36rem)]:block'>
+              <RequestFacets clauses={clauses} apply={apply} compact />
             </aside>
-            <div className='flex flex-col min-w-0 gap-3'>
-              {data && !result.error && <SearchTrend data={data} />}
-              <div className='overflow-x-auto'>
+            <section className='flex min-h-0 min-w-0 flex-1 flex-col gap-2'>
+              <div className='shrink-0'>
                 <Tabs value={active} onValueChange={mode}>
-                  <TabsList variant='line'>
+                  <TabsList
+                    variant='line'
+                    className='max-w-full flex-wrap data-[orientation=horizontal]:h-auto min-h-9'
+                  >
                     {['allRequests', 'hits', 'available'].map((value) => (
                       <TabsTrigger key={value} value={value}>
                         {t(value)}
@@ -390,7 +399,7 @@ export function RequestWorkbench({ initial }: { initial: string }) {
               </div>
               {result.isPending ? (
                 <LoadingStateWithBorder title={t('loading')} />
-              ) : result.error ? (
+              ) : result.error && !data ? (
                 <ErrorInline
                   message={t('loadFailed')}
                   onRetry={() => void result.refetch()}
@@ -398,42 +407,55 @@ export function RequestWorkbench({ initial }: { initial: string }) {
               ) : (
                 data && (
                   <DataTableFrame
+                    className='min-h-0 flex-1 gap-2'
+                    frameClassName='flex min-h-0 flex-1 flex-col'
                     footer={
                       <>
                         <span className='text-xs text-muted-foreground tabular-nums'>
-                          {t('totals', {
+                          {t('loadedTotals', {
                             n: data.total_record,
                             ips: data.total_ip,
-                            page: page + 1,
+                            loaded: rows.length,
                           })}
                         </span>
-                        <div className='flex gap-1'>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            disabled={!page}
-                            onClick={() => changePage(page - 1)}
+                        {result.isFetchingNextPage ? (
+                          <span
+                            role='status'
+                            className='text-xs text-muted-foreground'
                           >
-                            {t('prev')}
-                          </Button>
-                          <Button
-                            size='sm'
-                            variant='outline'
-                            disabled={!data.has_more || page >= 10000}
-                            onClick={() => changePage(page + 1)}
-                          >
-                            {t('next')}
-                          </Button>
-                        </div>
+                            {t('loading')}
+                          </span>
+                        ) : result.isFetchNextPageError ? (
+                          <ErrorInline
+                            message={t('loadFailed')}
+                            onRetry={load}
+                          />
+                        ) : (
+                          result.hasNextPage &&
+                          typeof IntersectionObserver === 'undefined' && (
+                            <Button size='sm' variant='outline' onClick={load}>
+                              {t('loadMore')}
+                            </Button>
+                          )
+                        )}
                       </>
                     }
                   >
                     {data.items.length ? (
                       <RequestRows
                         visible={visible}
-                        active={current && rowKey(current)}
-                        rows={data.items}
-                        select={setSelected}
+                        active={selected}
+                        until={filters.until}
+                        rows={rows}
+                        load={load}
+                        autoLoad={
+                          result.hasNextPage &&
+                          !result.isFetching &&
+                          !result.isFetchNextPageError
+                        }
+                        select={(key) =>
+                          setSelected((open) => (open === key ? '' : key))
+                        }
                       />
                     ) : (
                       <EmptyInline
@@ -447,29 +469,9 @@ export function RequestWorkbench({ initial }: { initial: string }) {
                   </DataTableFrame>
                 )
               )}
-            </div>
-            {!result.error &&
-              (mobile ? (
-                <Sheet
-                  open={Boolean(current)}
-                  onOpenChange={(open) => {
-                    if (!open) setSelected('');
-                  }}
-                >
-                  <SheetContent className='overflow-auto'>
-                    <SheetHeader>
-                      <SheetTitle>{t('title')}</SheetTitle>
-                    </SheetHeader>
-                    <div className='px-4 pb-4'>{inspector}</div>
-                  </SheetContent>
-                </Sheet>
-              ) : (
-                <aside className='rounded-lg border border-dashed min-w-0 p-3 max-h-[80dvh] overflow-auto md:sticky md:top-3'>
-                  {inspector || <EmptyInline message={t('pick')} />}
-                </aside>
-              ))}
+            </section>
           </div>
-        </>
+        </div>
       )}
     </PageContainer>
   );

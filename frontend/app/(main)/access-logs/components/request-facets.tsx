@@ -1,6 +1,6 @@
 'use client';
 import { useState } from 'react';
-import { ChevronRight, Search, SlidersHorizontal, X } from 'lucide-react';
+import { ChevronRight, Search, SlidersHorizontal } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { SearchInput, EmptyInline, ErrorInline } from '@/components/common';
 import { Button } from '@/components/ui/button';
@@ -38,7 +38,12 @@ import {
 
 type Props = { clauses: Clauses; apply: (next: Clauses) => void };
 
-function Facet({ field, clauses, apply }: Props & { field: Field }) {
+function Facet({
+  field,
+  clauses,
+  apply,
+  compact,
+}: Props & { field: Field; compact?: boolean }) {
   const t = useTranslations('requestDesk');
   const [open, setOpen] = useState(false);
   const [value, setValue] = useState(clauses[field] ?? '');
@@ -60,13 +65,23 @@ function Facet({ field, clauses, apply }: Props & { field: Field }) {
       <PopoverTrigger asChild>
         <Button
           variant='ghost'
-          className='justify-between w-full px-1 whitespace-normal h-auto min-h-9 text-start'
+          className={
+            compact
+              ? 'w-full min-w-0 justify-between px-1 text-start'
+              : 'justify-between w-full px-1 whitespace-normal h-auto min-h-9 text-start'
+          }
           size='sm'
         >
-          <span className='min-w-0'>
+          <span className='min-w-0 truncate'>
             {title}
             {clauses[field] && (
-              <span className='block truncate text-primary font-mono'>
+              <span
+                className={
+                  compact
+                    ? 'ml-1 text-primary font-mono'
+                    : 'block truncate text-primary font-mono'
+                }
+              >
                 {clauses[field]}
               </span>
             )}
@@ -127,14 +142,23 @@ function Facet({ field, clauses, apply }: Props & { field: Field }) {
   );
 }
 
-export function RequestFacets(props: Props) {
+export function RequestFacets({
+  compact = false,
+  ...props
+}: Props & { compact?: boolean }) {
   const t = useTranslations('requestDesk');
   const [needle, setNeedle] = useState('');
   const matches = fields.filter((k) =>
     (k + ' ' + t(k)).toLowerCase().includes(needle.trim().toLowerCase()),
   );
   return (
-    <div className='flex flex-col gap-2 min-w-0'>
+    <div
+      className={
+        compact
+          ? 'flex min-w-0 flex-col gap-0.5'
+          : 'flex min-w-0 flex-col gap-2'
+      }
+    >
       <h2 className='font-semibold text-sm'>{t('fields')}</h2>
       <SearchInput
         value={needle}
@@ -145,7 +169,7 @@ export function RequestFacets(props: Props) {
       />
       {!matches.length && <EmptyInline message={t('noMatches')} />}
       {matches.map((k) => (
-        <Facet key={k} field={k} {...props} />
+        <Facet key={k} field={k} {...props} compact={compact} />
       ))}
     </div>
   );
@@ -221,7 +245,11 @@ export function RequestBar({
         )}
         <Sheet open={open} onOpenChange={setOpen}>
           <SheetTrigger asChild>
-            <Button variant='outline' size='sm'>
+            <Button
+              variant='outline'
+              size='sm'
+              className='[@container_desk_(min-width:48rem)_and_(min-height:36rem)]:hidden'
+            >
               <SlidersHorizontal className='size-4' />
               {t('add')}
             </Button>
@@ -245,28 +273,6 @@ export function RequestBar({
       {invalid && <ErrorInline message={t('invalid')} />}
       {hours === 0 && (
         <div className='text-muted-foreground text-xs'>{range}</div>
-      )}
-      {Object.keys(clauses).length > 0 && (
-        <div className='flex flex-wrap gap-1'>
-          {fields.map(
-            (k) =>
-              clauses[k] && (
-                <Button
-                  className='max-w-full'
-                  aria-label={t('removeField', { field: t(k) })}
-                  size='xs'
-                  key={k}
-                  variant='dashed'
-                  onClick={() => apply(assignClause(clauses, k, ''))}
-                >
-                  <span className='truncate'>
-                    {t(k)}: {clauses[k]}
-                  </span>
-                  <X className='size-3' />
-                </Button>
-              ),
-          )}
-        </div>
       )}
     </div>
   );

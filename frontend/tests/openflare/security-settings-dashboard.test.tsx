@@ -87,6 +87,8 @@ const dashboardFixture: DashboardOverviewCompact = {
     error_count: 5,
     status_4xx_count: 4,
     unique_visitors: 120,
+    bytes_provided: 1048576,
+    bytes_received: 512000,
     estimated_qps: 1.5,
     reported_nodes: 1,
   },
@@ -113,8 +115,15 @@ const dashboardFixture: DashboardOverviewCompact = {
   ],
   distributions: {
     source_countries: [['CN', 600]],
-    status_codes: [['2xx', 995]],
+    status_codes: [
+      ['200', 995],
+      ['502', 5],
+    ],
     top_domains: [['example.com', 900]],
+    top_paths: [['/api/v1/health', 420]],
+    top_browsers: [['Chrome', 750]],
+    top_operating_systems: [['macOS', 600]],
+    top_user_agents: [['Mozilla/5.0 Chrome/120', 750]],
   },
   country_latencies: [['CN', 600, 42.5, 18.2]],
   traffic_24h: [['2026-11-20T03:00:00Z', 1000, 5, 120, 995, 4, 1]],
@@ -250,13 +259,46 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       name: '总览',
     });
     expect(screen.queryByText('全球延迟视图')).not.toBeInTheDocument();
+    expect(screen.getByText('提供的流量')).toBeInTheDocument();
+    expect(screen.getByText('1 MB')).toBeInTheDocument();
+    expect(screen.getByText('最近 24 小时 · 接收 500 KB')).toBeInTheDocument();
+    expect(screen.getByText('最近请求成功率')).toBeInTheDocument();
+    expect(screen.getAllByText('99.5%').length).toBeGreaterThan(0);
+    expect(screen.getByText('5xx 错误 5 · 占比 0.5%')).toBeInTheDocument();
+    expect(screen.queryByText('4xx 请求')).not.toBeInTheDocument();
+    expect(screen.queryByText('5xx 请求')).not.toBeInTheDocument();
+
     const reqTrend = await screen.findByText('24 小时请求趋势');
     const pressure = await screen.findByText('请求压力');
-    const topDomain = await screen.findByText('Top Domain');
     expect(screen.queryByText('平均 RPS 最高域名')).not.toBeInTheDocument();
     stream.emit('pressure', JSON.stringify(pressureFixture));
     const topHostRps = await screen.findByText('平均 RPS 最高域名');
     const topIpRps = await screen.findByText('平均 RPS 最高 IP');
+    const statusDist = await screen.findByText('状态码分布');
+    const osDist = await screen.findByText('操作系统分布');
+    const topDomain = await screen.findByText('Top Domain');
+    const topPaths = await screen.findByText('热门路径');
+    const topBrowsers = await screen.findByText('热门浏览器');
+    const topUa = await screen.findByText('热门 User-Agent');
+    expect(screen.getByText('HTTP 200')).toBeInTheDocument();
+    expect(screen.getByText('HTTP 502')).toBeInTheDocument();
+    expect(screen.getByText('0.5%')).toBeInTheDocument();
+    expect(screen.getByText('macOS')).toBeInTheDocument();
+    expect(screen.getByText('100%')).toBeInTheDocument();
+    expect(screen.getByText('/api/v1/health')).toBeInTheDocument();
+    expect(screen.getByText('Chrome')).toBeInTheDocument();
+    expect(screen.getByText('Mozilla/5.0 Chrome/120')).toBeInTheDocument();
+    for (const duplicateTitle of [
+      '来源分布',
+      '设备类型分布',
+      '总请求数',
+      '总访问量',
+      '已传输流量',
+      '热门主机',
+      '热门 IP',
+    ]) {
+      expect(screen.queryByText(duplicateTitle)).not.toBeInTheDocument();
+    }
     const capacityTrend = await screen.findByText('24 小时业务流量与容量趋势');
 
     expect(
@@ -268,19 +310,39 @@ describe('Security menu split, dashboard layout, and global settings', () => {
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      pressure.compareDocumentPosition(topDomain) &
+      pressure.compareDocumentPosition(topHostRps) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      topDomain.compareDocumentPosition(topHostRps) &
+      topHostRps.compareDocumentPosition(topIpRps) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      topHostRps.compareDocumentPosition(capacityTrend) &
+      topIpRps.compareDocumentPosition(statusDist) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
     expect(
-      topIpRps.compareDocumentPosition(capacityTrend) &
+      statusDist.compareDocumentPosition(osDist) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      osDist.compareDocumentPosition(topDomain) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      topDomain.compareDocumentPosition(topPaths) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      topPaths.compareDocumentPosition(topBrowsers) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      topBrowsers.compareDocumentPosition(topUa) &
+        Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+    expect(
+      topUa.compareDocumentPosition(capacityTrend) &
         Node.DOCUMENT_POSITION_FOLLOWING,
     ).toBeTruthy();
 
@@ -334,6 +396,22 @@ describe('Security menu split, dashboard layout, and global settings', () => {
       }),
     );
     expect(await screen.findByText('filtered.example.com')).toBeInTheDocument();
+    filteredStream.emit(
+      'overview',
+      JSON.stringify({
+        ...dashboardFixture,
+        traffic: {
+          ...dashboardFixture.traffic,
+          request_count: 0,
+          error_count: 0,
+          bytes_provided: 0,
+          bytes_received: 0,
+        },
+      }),
+    );
+    expect(await screen.findByText('最近 24 小时暂无请求')).toBeInTheDocument();
+    expect(screen.getAllByText('—').length).toBeGreaterThan(0);
+    expect(screen.queryByText(/NaN|Infinity/)).not.toBeInTheDocument();
     view.unmount();
     expect(filteredStream.close).toHaveBeenCalledOnce();
   });

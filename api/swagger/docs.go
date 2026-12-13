@@ -5830,7 +5830,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\n新版 access_log_batches 与旧版 access_logs 互斥。只可移除 access_log_receipts 中已确认的批次，HTTP 成功不代表请求日志已入库。",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\nschema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。",
                 "consumes": [
                     "application/json"
                 ],
@@ -5918,7 +5918,7 @@ const docTemplate = `{
                 "summary": "注册或发现 Agent 节点",
                 "parameters": [
                     {
-                        "description": "节点上报数据；registration_key 为首次注册重试凭证",
+                        "description": "schema_version=3，access_log_batches 为 []；registration_key 为首次注册重试凭证",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -5939,7 +5939,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_agent.RegistrationResponseDocs"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeResponse"
                                         }
                                     }
                                 }
@@ -16419,6 +16419,131 @@ const docTemplate = `{
                                     }
                                 }
                             ]
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/intelligence/replay": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "重新分析近 30 天保留的请求",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/intelligence/trend": {
+            "get": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "按时段查询完成评分的不同来源 IP 数量",
+                "parameters": [
+                    {
+                        "enum": [
+                            1,
+                            6,
+                            24
+                        ],
+                        "type": "integer",
+                        "default": 1,
+                        "description": "时间范围（小时）",
+                        "name": "hours",
+                        "in": "query"
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "type": "array",
+                                            "items": {
+                                                "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.AssessmentPoint"
+                                            }
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
                     "403": {
@@ -29584,7 +29709,7 @@ const docTemplate = `{
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.TLSCertificate"
+                                            "$ref": "#/definitions/apps_openflare_tls.CertificateDetailView"
                                         }
                                     }
                                 }
@@ -32009,6 +32134,15 @@ const docTemplate = `{
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "enum": [
+                            "countries"
+                        ],
+                        "type": "string",
+                        "description": "传 countries 包含本地 GeoIP 数据库可确认的成员国家代码",
+                        "name": "include",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -37272,25 +37406,8 @@ const docTemplate = `{
                 "config": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ConfigManifest"
                 },
-                "node": {
-                    "$ref": "#/definitions/model.OpenFlareNode"
-                }
-            }
-        },
-        "apps_openflare_agent.RegistrationResponseDocs": {
-            "type": "object",
-            "properties": {
-                "access_token": {
-                    "type": "string"
-                },
-                "agent_token": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "node_id": {
-                    "type": "string"
+                "schema_version": {
+                    "type": "integer"
                 }
             }
         },
@@ -45164,6 +45281,12 @@ const docTemplate = `{
                 "rate": {
                     "type": "number"
                 },
+                "replay_at": {
+                    "type": "string"
+                },
+                "replaying": {
+                    "type": "boolean"
+                },
                 "retention_days": {
                     "type": "integer"
                 },
@@ -47755,6 +47878,74 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_tls.CertificateDetailView": {
+            "type": "object",
+            "properties": {
+                "acme_account_id": {
+                    "type": "integer"
+                },
+                "apply_message": {
+                    "type": "string"
+                },
+                "apply_status": {
+                    "type": "string"
+                },
+                "auto_renew": {
+                    "type": "boolean"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "disable_cname": {
+                    "type": "boolean"
+                },
+                "dns1": {
+                    "type": "string"
+                },
+                "dns2": {
+                    "type": "string"
+                },
+                "dns_account_id": {
+                    "type": "integer"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "key_algorithm": {
+                    "type": "string"
+                },
+                "linked_domains": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "not_after": {
+                    "type": "string"
+                },
+                "not_before": {
+                    "type": "string"
+                },
+                "other_domains": {
+                    "type": "string"
+                },
+                "primary_domain": {
+                    "type": "string"
+                },
+                "provider": {
+                    "type": "string"
+                },
+                "remark": {
+                    "type": "string"
+                },
+                "skip_dns": {
+                    "type": "boolean"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_tls.CertificateInput": {
             "type": "object",
             "properties": {
@@ -47812,6 +48003,9 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "key_algorithm": {
+                    "type": "string"
+                },
+                "leaf_key_algorithm": {
                     "type": "string"
                 },
                 "name": {
@@ -47922,6 +48116,26 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/apps_openflare_topology.NodeTag"
+                    }
+                }
+            }
+        },
+        "apps_openflare_topology.NodeTag": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tag_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -48650,6 +48864,13 @@ const docTemplate = `{
                 },
                 "last_synced_at": {
                     "type": "string"
+                },
+                "member_countries": {
+                    "description": "ISO codes from the local MMDB; absent if not requested or unavailable.",
+                    "type": "object",
+                    "additionalProperties": {
+                        "type": "string"
+                    }
                 },
                 "name": {
                     "type": "string"
@@ -51478,6 +51699,26 @@ const docTemplate = `{
                 },
                 "status": {
                     "type": "string"
+                },
+                "tags": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_apps_openflare_topology.NodeTag"
+                    }
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_apps_openflare_topology.NodeTag": {
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "tag_id": {
+                    "type": "integer"
                 }
             }
         },
@@ -52175,15 +52416,36 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
+                "http_checked": {
+                    "type": "integer"
+                },
+                "http_hits": {
+                    "type": "integer"
+                },
+                "http_unknown": {
+                    "type": "integer"
+                },
+                "legacy_hits": {
+                    "type": "integer"
+                },
                 "model_version": {
                     "type": "string"
                 },
                 "observed": {
                     "type": "integer"
                 },
+                "scan_hits": {
+                    "type": "integer"
+                },
+                "scan_score": {
+                    "type": "integer"
+                },
                 "score": {
                     "type": "integer",
                     "x-nullable": true
+                },
+                "series_hits": {
+                    "type": "integer"
                 },
                 "status": {
                     "type": "string",
@@ -52193,6 +52455,12 @@ const docTemplate = `{
                         "insufficient",
                         "unavailable"
                     ]
+                },
+                "unattributed_hits": {
+                    "type": "integer"
+                },
+                "window_truncated": {
+                    "type": "boolean"
                 }
             }
         },
@@ -52372,6 +52640,17 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_security.AssessmentPoint": {
+            "type": "object",
+            "properties": {
+                "at": {
+                    "type": "string"
+                },
+                "ips": {
+                    "type": "integer"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_controlplane_security.IPGroupTag": {
             "type": "object",
             "properties": {
@@ -52395,8 +52674,20 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
+                "http_checked": {
+                    "type": "integer"
+                },
+                "http_hits": {
+                    "type": "integer"
+                },
+                "http_unknown": {
+                    "type": "integer"
+                },
                 "last_hit": {
                     "type": "string"
+                },
+                "legacy_hits": {
+                    "type": "integer"
                 },
                 "model_version": {
                     "type": "string"
@@ -52407,8 +52698,23 @@ const docTemplate = `{
                 "remote_addr": {
                     "type": "string"
                 },
+                "scan_hits": {
+                    "type": "integer"
+                },
+                "scan_score": {
+                    "type": "integer"
+                },
                 "score": {
                     "type": "integer"
+                },
+                "series_hits": {
+                    "type": "integer"
+                },
+                "unattributed_hits": {
+                    "type": "integer"
+                },
+                "window_truncated": {
+                    "type": "boolean"
                 }
             }
         },
@@ -52785,26 +53091,6 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
-                }
-            }
-        },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord": {
-            "type": "object",
-            "properties": {
-                "access_logs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog"
-                    }
-                },
-                "captured_at_unix": {
-                    "type": "integer"
-                },
-                "edge_health": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth"
-                },
-                "host_metrics": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeMetricSnapshot"
                 }
             }
         },
@@ -53714,6 +54000,10 @@ const docTemplate = `{
                 "attack_group_id": {
                     "type": "integer"
                 },
+                "effective_attack_rule": {
+                    "description": "Positive evidence for a complete primary preset block, never a client assertion.",
+                    "type": "boolean"
+                },
                 "event_id": {
                     "type": "string"
                 },
@@ -53896,23 +54186,6 @@ const docTemplate = `{
                 }
             }
         },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth": {
-            "type": "object",
-            "properties": {
-                "captured_at_unix": {
-                    "type": "integer"
-                },
-                "connections": {
-                    "type": "integer"
-                },
-                "message": {
-                    "type": "string"
-                },
-                "status": {
-                    "type": "string"
-                }
-            }
-        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeHealthEvent": {
             "type": "object",
             "properties": {
@@ -54026,18 +54299,6 @@ const docTemplate = `{
                         "type": "object"
                     }
                 },
-                "access_logs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog"
-                    }
-                },
-                "buffered": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord"
-                    }
-                },
                 "compute_capacity": {
                     "$ref": "#/definitions/model.ComputeCapacity"
                 },
@@ -54059,9 +54320,6 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport"
                     }
                 },
-                "compute_rolling_supported": {
-                    "type": "boolean"
-                },
                 "compute_routing_supported": {
                     "type": "boolean"
                 },
@@ -54074,8 +54332,8 @@ const docTemplate = `{
                 "current_version": {
                     "type": "string"
                 },
-                "edge_health": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth"
+                "edge_connections": {
+                    "type": "integer"
                 },
                 "edge_message": {
                     "type": "string"
@@ -54090,9 +54348,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "engine": {
-                    "type": "string"
-                },
-                "ext_version": {
                     "type": "string"
                 },
                 "health_events": {
@@ -54117,9 +54372,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "name": {
-                    "type": "string"
-                },
-                "node_id": {
                     "type": "string"
                 },
                 "ofc_peer": {
@@ -54439,18 +54691,6 @@ const docTemplate = `{
                         "type": "object"
                     }
                 },
-                "access_logs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog"
-                    }
-                },
-                "buffered": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord"
-                    }
-                },
                 "compute_capacity": {
                     "$ref": "#/definitions/model.ComputeCapacity"
                 },
@@ -54472,9 +54712,6 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ComputePathObservationReport"
                     }
                 },
-                "compute_rolling_supported": {
-                    "type": "boolean"
-                },
                 "compute_routing_supported": {
                     "type": "boolean"
                 },
@@ -54487,8 +54724,8 @@ const docTemplate = `{
                 "current_version": {
                     "type": "string"
                 },
-                "edge_health": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth"
+                "edge_connections": {
+                    "type": "integer"
                 },
                 "edge_message": {
                     "type": "string"
@@ -54503,9 +54740,6 @@ const docTemplate = `{
                     "type": "boolean"
                 },
                 "engine": {
-                    "type": "string"
-                },
-                "ext_version": {
                     "type": "string"
                 },
                 "health_events": {
@@ -54532,9 +54766,6 @@ const docTemplate = `{
                 "name": {
                     "type": "string"
                 },
-                "node_id": {
-                    "type": "string"
-                },
                 "ofc_peer": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.OFCPeerAdvertisement"
                 },
@@ -54552,6 +54783,23 @@ const docTemplate = `{
                 },
                 "version": {
                     "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeResponse": {
+            "type": "object",
+            "properties": {
+                "agent_token": {
+                    "type": "string"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "node_id": {
+                    "type": "string"
+                },
+                "schema_version": {
+                    "type": "integer"
                 }
             }
         },
@@ -55711,141 +55959,6 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "updated_at": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.OpenFlareNode": {
-            "type": "object",
-            "properties": {
-                "asn": {
-                    "type": "integer"
-                },
-                "asn_org": {
-                    "type": "string"
-                },
-                "auto_update_enabled": {
-                    "type": "boolean"
-                },
-                "capabilities_json": {
-                    "type": "string"
-                },
-                "capacity_bandwidth_mbps": {
-                    "type": "integer"
-                },
-                "capacity_connections": {
-                    "type": "integer"
-                },
-                "capacity_weight": {
-                    "type": "integer"
-                },
-                "compute_invoke_socket": {
-                    "type": "string"
-                },
-                "contract_version": {
-                    "type": "integer"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "current_version": {
-                    "type": "string"
-                },
-                "edge_connections": {
-                    "type": "integer"
-                },
-                "edge_message": {
-                    "type": "string"
-                },
-                "edge_status": {
-                    "type": "string"
-                },
-                "engine": {
-                    "type": "string"
-                },
-                "ext_version": {
-                    "type": "string"
-                },
-                "geo_latitude": {
-                    "type": "number"
-                },
-                "geo_longitude": {
-                    "type": "number"
-                },
-                "geo_manual_override": {
-                    "type": "boolean"
-                },
-                "geo_name": {
-                    "type": "string"
-                },
-                "geo_source": {
-                    "type": "string"
-                },
-                "host_fingerprint": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "ip": {
-                    "type": "string"
-                },
-                "ip_manual_override": {
-                    "type": "boolean"
-                },
-                "last_error": {
-                    "type": "string"
-                },
-                "last_seen_at": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "node_id": {
-                    "type": "string"
-                },
-                "node_type": {
-                    "type": "string"
-                },
-                "ofc_peer_listen_port": {
-                    "type": "integer"
-                },
-                "owner_user_id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "quarantine_reason": {
-                    "type": "string"
-                },
-                "quarantined_at": {
-                    "type": "string"
-                },
-                "restart_edge_requested": {
-                    "type": "boolean"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "tunnel_ingress_live_port": {
-                    "type": "integer"
-                },
-                "tunnel_ingress_port": {
-                    "type": "integer"
-                },
-                "update_channel": {
-                    "type": "string"
-                },
-                "update_requested": {
-                    "type": "boolean"
-                },
-                "update_tag": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "version": {
                     "type": "string"
                 }
             }

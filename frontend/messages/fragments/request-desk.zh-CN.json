@@ -1,12 +1,10 @@
 {
   "requestDesk": {
     "title": "请求日志",
-    "subtitle": "按请求查看访问记录和安全命中。新日志批量写入后显示。",
-    "analytics": "流量统计与维护",
+    "subtitle": "按请求查看访问记录和安全命中。",
+    "analytics": "旧版界面",
     "columns": "管理列",
     "refresh": "刷新",
-    "save": "复制筛选链接",
-    "saved": "已复制当前筛选链接",
     "copyFailed": "复制失败",
     "copy": "复制标识",
     "copied": "已复制",
@@ -14,7 +12,7 @@
     "find": "搜索字段",
     "exact_host": "精确域名",
     "site_route_id": "站点路由 ID",
-    "domain": "站点域名",
+    "domain": "访问域名",
     "host": "站点 / 域名前缀",
     "http_method": "HTTP 方法",
     "path": "请求路径前缀",
@@ -27,7 +25,7 @@
     "request_id": "请求 ID",
     "event_id": "检测事件 ID",
     "all": "任意安全命中",
-    "none": "无记录动作",
+    "none": "通过",
     "blocked": "已拦截",
     "observed": "仅观察",
     "available": "仅有详情",
@@ -39,7 +37,6 @@
     "noMatches": "没有符合筛选条件的请求或字段",
     "invalid": "请检查字段名、取值和时间范围。字段用 AND 连接，含空格的值加双引号。",
     "remove": "移除条件",
-    "removeField": "移除筛选条件：{field}",
     "apply": "应用筛选",
     "query": "请求筛选表达式",
     "hint": "例如 host:example.org AND status_code:200",
@@ -77,16 +74,88 @@
     "summary": "概览",
     "headers": "请求头",
     "body": "请求体",
-    "evidence": "安全证据",
+    "evidence": "安全",
     "loadFailed": "请求记录读取失败",
-    "trend": "请求与安全命中趋势",
     "allRequests": "全部请求",
     "hits": "安全命中",
     "methodPath": "方法 / 路径",
-    "totals": "{n} 条请求 · {ips} 个 IP · 第 {page} 页",
     "prev": "上一页",
     "next": "下一页",
     "empty": "当前时段没有请求",
-    "pick": "选择一条请求查看详情"
+    "country": "来源国家/地区",
+    "payload": "请求",
+    "loadedTotals": "{n} 条请求 · {ips} 个 IP · 已加载 {loaded} 条",
+    "loadMore": "加载更多",
+    "cache": "缓存",
+    "event": "事件 {number}",
+    "actions": {
+      "block": "拦截请求",
+      "pass": "放行请求"
+    },
+    "families": {
+      "bg": {
+        "protocol": {
+          "range_noise": "异常范围请求（弱信号）"
+        }
+      },
+      "csrf": {
+        "origin_validation": "跨站请求来源校验"
+      },
+      "file": {
+        "lfi": "本地文件包含",
+        "rfi": "远程文件包含"
+      },
+      "http": {
+        "crlf_injection": "HTTP 换行符注入",
+        "protocol": {
+          "encoding": "HTTP 编码异常",
+          "framing": "HTTP 报文边界异常",
+          "headers": "HTTP 请求头异常",
+          "range": "HTTP 范围请求异常",
+          "smuggling": "HTTP 请求走私"
+        }
+      },
+      "java": {
+        "deserialization": "Java 反序列化",
+        "execution": "Java 代码执行"
+      },
+      "path": {
+        "traversal": "路径遍历"
+      },
+      "php": {
+        "deserialization": "PHP 反序列化",
+        "execution": "PHP 代码执行"
+      },
+      "rce": {
+        "mail_protocol": "邮件协议命令注入",
+        "shell_execution": "Shell 命令执行",
+        "windows": "Windows 命令执行"
+      },
+      "runtime": {
+        "generic_injection": "通用注入特征"
+      },
+      "sqli": {
+        "char_anomaly": "SQL 字符异常",
+        "evasion": "SQL 注入规避特征",
+        "syntax": "SQL 注入语法"
+      },
+      "ssrf": {
+        "network_target": "服务端请求伪造目标"
+      },
+      "ssti": {
+        "template": "服务端模板注入"
+      },
+      "upload": {
+        "executable_artifact": "可执行文件上传",
+        "multipart_evasion": "分段上传规避特征"
+      },
+      "xml": {
+        "xxe": "XML 外部实体"
+      },
+      "xss": {
+        "filter_heuristics": "跨站脚本过滤特征",
+        "syntax": "跨站脚本语法"
+      }
+    }
   }
 }

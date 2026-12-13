@@ -25,6 +25,28 @@ import (
 	"gorm.io/gorm"
 )
 
+func TestAccessDeliveryInsertWaitLiveCH(t *testing.T) {
+	testdb.OpenMigratedSQLite(t)
+	openCHWithShortInsertWait(t)
+	ctx := t.Context()
+	require.NoError(t, settings.SaveOrUpdateSystemConfig(ctx, model.ConfigKeyLogDatabase, "clickhouse"))
+	d, rows := deliveryFixture("fixed-batch")
+	rows[0].DetectionCount = 1
+	rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: primaryEvent, Reason: "policy"}}
+
+	require.NoError(t, logstore.CommitAccessDelivery(ctx, d, rows))
+	committed, err := logstore.AccessDeliveryCommitted(ctx, d)
+	require.NoError(t, err)
+	require.True(t, committed)
+	st, err := logstore.Active(ctx)
+	require.NoError(t, err)
+	found, err := st.AccessLogs.List(ctx, model.OpenFlareAccessLogQuery{NodeID: d.NodeID, RequestID: rows[0].RequestID})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Len(t, found[0].SecurityEvents, 1)
+	require.Equal(t, primaryEvent, found[0].SecurityEvents[0].EventID)
+}
+
 func TestAccessDeliveryLiveCH(t *testing.T) {
 	ch := testdb.OpenMigratedClickHouse(t)
 	testdb.ForEachMigratedDB(t, func(t *testing.T, dialect string, conn *gorm.DB) {
@@ -131,7 +153,8 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	rows[0].DetectionCount = 1
 	rows[0].SecurityEvents = []m.RequestSecurityEvent{{EventID: strings.Repeat("7", 32), Reason: "policy"}}
 	if dialect == "postgres" {
-		rows[0].SecurityEvents[0].EventID = strings.Repeat("8", 32)
+		rows[0].SecurityEvents[0] = m.RequestSecurityEvent{EventID: strings.Repeat("8", 32), Reason: "attack_protection", RuleID: new(uint32(71)), RuleLevel: "strict", EffectiveAttackRule: new(true)}
+		rows[0].WAFAction, rows[0].StatusCode = "blocked", 403
 	}
 	rows[1].StatusCode = 501
 	rows[1].BytesSent = 25
@@ -167,9 +190,18 @@ func checkUncertainAccess(t *testing.T, ch clickhouse.Conn, conn *gorm.DB, diale
 	rows[0].Region = "changed"
 	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	rows[0].Region = ""
+	event := &rows[0].SecurityEvents[0]
+	original := *event
+	if original.EffectiveAttackRule == nil {
+		event.EffectiveAttackRule = new(true)
+	} else {
+		event.EffectiveAttackRule = nil
+	}
+	require.ErrorIs(t, logstore.ReconcileAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
+	*event = original
 	rows[0].SecurityEvents[0].Reason = "changed"
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
-	rows[0].SecurityEvents[0].Reason = "policy"
+	*event = original
 	rows[1].Path = "/changed"
 	require.ErrorIs(t, logstore.CommitAccessDelivery(ctx, d, rows), logstore.ErrDeliveryConflict)
 	rows[1].Path = "/two"
@@ -229,7 +261,7 @@ func checkRebuiltReadback(t *testing.T, d logstore.AccessDelivery, original []m.
 		records := make([]*model.OpenFlareAccessLog, len(original))
 		for i, r := range original {
 			records[i] = &model.OpenFlareAccessLog{NodeID: r.NodeID, RequestID: r.RequestID, LoggedAt: r.LoggedAt, Host: r.Host, Path: r.Path,
-				StatusCode: int(r.StatusCode), BytesSent: int64(r.BytesSent), RequestLength: int64(r.RequestLength), DetectionCount: r.DetectionCount, SecurityEvents: r.SecurityEvents}
+				WAFAction: r.WAFAction, StatusCode: int(r.StatusCode), BytesSent: int64(r.BytesSent), RequestLength: int64(r.RequestLength), DetectionCount: r.DetectionCount, SecurityEvents: r.SecurityEvents}
 		}
 		return records, nil
 	}
@@ -326,6 +358,9 @@ func TestAccessRequestContextLiveCH(t *testing.T) {
 		require.NoError(t, err)
 		require.Empty(t, event)
 		require.NoError(t, store.AccessLogs.ImportNodeAccessLogs(ctx, exported))
+		var counted uint64
+		require.NoError(t, ch.QueryRow(ctx, "SELECT sum(rollup_input) FROM of_node_access_logs").Scan(&counted))
+		require.Zero(t, counted, "imported requests must not be counted again")
 		restored, err := store.AccessLogs.ListForMigration(ctx, 100, 2)
 		require.NoError(t, err)
 		require.Equal(t, exported, restored)

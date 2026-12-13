@@ -37,7 +37,7 @@ flowchart TB
   end
 
   subgraph server [OpenFlare Server 控制面]
-    INGEST["/api/v1/agent/* 心跳 / WS 接收"]
+    INGEST["/api/v1/agent/* HTTP 心跳"]
     GEO["NetIntel 补全 ASN / GeoIP + 写入被动质量分桶"]
     REL[("关系库<br/>of_nodes / profiles / health_events")]
     LS[("logstore<br/>ClickHouse 或 PG/SQLite")]
@@ -45,7 +45,7 @@ flowchart TB
     SSE["GET /api/v1/d/nodes/:id/runtime-logs (SSE)"]
   end
 
-  SUP -->|HTTP 心跳 / WS status<br/>默认间隔 3000 ms| INGEST
+  SUP -->|HTTP 心跳<br/>默认间隔 3000 ms| INGEST
   INGEST --> REL
   INGEST --> GEO --> LS --> AGG
   SUP -->|实时日志帧| SSE
@@ -58,8 +58,8 @@ flowchart TB
 | **访问明细（L1）** | `AccessLogBuffer`（上限 `2048` 条 / `16 MiB` 内存信号量）按 `256` 条或 `100 ms` 刷写至 `$STATE_DIR/access-logs.jsonl`（带 `flock`，`0600`，上限 `2048` 条 / `4 MiB`） | 心跳每次提取最多 `1024` 条上报，仅在控制面返回 HTTP 200 确认后截断已确认前缀；队列满时跳过非关键 `TCP_INFO` 采样并按丢弃计数保护转发主链路 |
 | **节点连接计数（L2）** | 基于 `/proc/self/fd` 统计当前进程处于 `connected` 状态的套接字数量 | 直接写回主库 `of_nodes` 最新状态；历史 `of_node_edge_health` 时序表已移除 |
 | **主机容量（L3）** | 经 `openflare_probe::ProbeCollector` 读取 OS 读数（Komari 模型），按每次心跳节拍上报 | `net_total_up` / `net_total_down` 与 `disk_*_bytes` 上报累计原值；控制面计算相邻非负差分（若差值 `< 0` 视作重启清零，当段记 `0`） |
-| **离线补传** | `buffered[]` 按采集时间窗暂存断网期间的 `host_metrics`、`edge_health` 与 `access_logs` 事实批次 | 默认保留窗口约 `60` 分钟（`observability_replay_minutes`），恢复连接后沿同一入库逻辑回放 |
-| **心跳与离线判定** | 默认心跳间隔 `3000 ms`（`agent_heartbeat_interval`）；连续 `60000 ms` 未收到有效心跳标记为离线（`node_offline_threshold`） | WebSocket 连接正常时复用同一 `NodePayload` 结构上报 `status` 消息，不重复发起 HTTP 心跳 |
+| **离线补传** | 重连或重启后优先从 `access-logs.inflight.json` 读取未确认批次 | 原编号、原内容重传，主机指标与连接数只上报当前读数 |
+| **心跳与离线判定** | 默认心跳间隔 `3000 ms`（`agent_heartbeat_interval`）；连续 `60000 ms` 未收到有效心跳标记为离线（`node_offline_threshold`） | HTTP 负责心跳上报，WebSocket 的配置变更通知可唤醒控制循环 |
 
 ### 2.2 按需实时运行日志（Runtime Logs）
 

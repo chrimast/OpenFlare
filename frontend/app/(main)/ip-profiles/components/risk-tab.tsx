@@ -9,6 +9,7 @@ import {
   LoadingStateWithBorder,
 } from '@/components/common';
 import { AccessLogService } from '@/lib/services/openflare';
+import { ProfileScore } from './profile-score';
 import { requestHref, type ProfileScope } from './profile-scope';
 
 export function RiskTab({ scope }: { scope: ProfileScope }) {
@@ -37,12 +38,7 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
         <div>
           <div className='text-xs text-muted-foreground mb-1'>{t('score')}</div>
           <div className='flex gap-2 items-center'>
-            {a.status === 'scored' && a.score !== null && (
-              <strong className='text-2xl tabular-nums'>{a.score}</strong>
-            )}
-            <StatusBadge tone={a.status === 'scored' ? 'info' : 'neutral'}>
-              {t(a.status)}
-            </StatusBadge>
+            <ProfileScore assessment={a} large />
           </div>
         </div>
         <div>
@@ -78,6 +74,42 @@ export function RiskTab({ scope }: { scope: ProfileScope }) {
             eligible: a.eligible ?? 0,
             observed: a.observed ?? 0,
           })}
+        </p>
+      )}
+      {a.window_truncated && (
+        <p className='text-xs text-muted-foreground'>{t('limited')}</p>
+      )}
+      {!!a.unattributed_hits && (
+        <p className='text-xs text-muted-foreground'>
+          {t('unknownSite', { n: a.unattributed_hits })}
+        </p>
+      )}
+      {a.http_checked !== undefined && (
+        <p className='text-xs text-muted-foreground'>
+          {t('webReview', { count: a.http_checked, matches: a.http_hits ?? 0 })}
+        </p>
+      )}
+      {!!a.http_unknown && (
+        <p className='text-xs text-muted-foreground'>
+          {t('webMissing', { n: a.http_unknown })}
+        </p>
+      )}
+      {!!a.scan_hits && (
+        <p className='text-sm'>{t('scan', { n: a.scan_hits })}</p>
+      )}
+      {!!a.scan_score && (
+        <p className='text-xs text-muted-foreground'>
+          {t('scanScore', { n: a.scan_score })}
+        </p>
+      )}
+      {!!a.legacy_hits && (
+        <p className='text-xs text-muted-foreground'>
+          {t('unverified', { n: a.legacy_hits })}
+        </p>
+      )}
+      {!!a.series_hits && (
+        <p className='text-xs text-muted-foreground'>
+          {t('crowd', { n: a.series_hits })}
         </p>
       )}
       <TemporalEvidence

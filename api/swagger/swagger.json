@@ -5979,7 +5979,7 @@
                 "summary": "注册或发现 Agent 节点",
                 "parameters": [
                     {
-                        "description": "节点上报数据；registration_key 为首次注册重试凭证",
+                        "description": "schema_version=3，access_log_batches 为 []；registration_key 为首次注册重试凭证",
                         "name": "body",
                         "in": "body",
                         "required": true,
@@ -6000,7 +6000,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/apps_openflare_agent.RegistrationResponseDocs"
+                                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RegisterNodeResponse"
                                         }
                                     }
                                 }
@@ -19832,7 +19832,7 @@
                                     "type": "object",
                                     "properties": {
                                         "data": {
-                                            "$ref": "#/definitions/model.TLSCertificate"
+                                            "$ref": "#/definitions/apps_openflare_tls.CertificateDetailView"
                                         }
                                     }
                                 }
@@ -22257,6 +22257,15 @@
                         "name": "id",
                         "in": "path",
                         "required": true
+                    },
+                    {
+                        "enum": [
+                            "countries"
+                        ],
+                        "type": "string",
+                        "description": "传 countries 包含本地 GeoIP 数据库可确认的成员国家代码",
+                        "name": "include",
+                        "in": "query"
                     }
                 ],
                 "responses": {
@@ -28044,26 +28053,6 @@
                 }
             }
         },
-        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.BufferedObservabilityRecord": {
-            "type": "object",
-            "properties": {
-                "access_logs": {
-                    "type": "array",
-                    "items": {
-                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeAccessLog"
-                    }
-                },
-                "captured_at_unix": {
-                    "type": "integer"
-                },
-                "edge_health": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeEdgeHealth"
-                },
-                "host_metrics": {
-                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.NodeMetricSnapshot"
-                }
-            }
-        },
         "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.CompactNodePrior": {
             "type": "object",
             "properties": {
@@ -30143,141 +30132,6 @@
                     "type": "string"
                 },
                 "updated_at": {
-                    "type": "string"
-                }
-            }
-        },
-        "model.OpenFlareNode": {
-            "type": "object",
-            "properties": {
-                "asn": {
-                    "type": "integer"
-                },
-                "asn_org": {
-                    "type": "string"
-                },
-                "auto_update_enabled": {
-                    "type": "boolean"
-                },
-                "capabilities_json": {
-                    "type": "string"
-                },
-                "capacity_bandwidth_mbps": {
-                    "type": "integer"
-                },
-                "capacity_connections": {
-                    "type": "integer"
-                },
-                "capacity_weight": {
-                    "type": "integer"
-                },
-                "compute_invoke_socket": {
-                    "type": "string"
-                },
-                "contract_version": {
-                    "type": "integer"
-                },
-                "created_at": {
-                    "type": "string"
-                },
-                "current_version": {
-                    "type": "string"
-                },
-                "edge_connections": {
-                    "type": "integer"
-                },
-                "edge_message": {
-                    "type": "string"
-                },
-                "edge_status": {
-                    "type": "string"
-                },
-                "engine": {
-                    "type": "string"
-                },
-                "ext_version": {
-                    "type": "string"
-                },
-                "geo_latitude": {
-                    "type": "number"
-                },
-                "geo_longitude": {
-                    "type": "number"
-                },
-                "geo_manual_override": {
-                    "type": "boolean"
-                },
-                "geo_name": {
-                    "type": "string"
-                },
-                "geo_source": {
-                    "type": "string"
-                },
-                "host_fingerprint": {
-                    "type": "string"
-                },
-                "id": {
-                    "type": "integer"
-                },
-                "ip": {
-                    "type": "string"
-                },
-                "ip_manual_override": {
-                    "type": "boolean"
-                },
-                "last_error": {
-                    "type": "string"
-                },
-                "last_seen_at": {
-                    "type": "string"
-                },
-                "name": {
-                    "type": "string"
-                },
-                "node_id": {
-                    "type": "string"
-                },
-                "node_type": {
-                    "type": "string"
-                },
-                "ofc_peer_listen_port": {
-                    "type": "integer"
-                },
-                "owner_user_id": {
-                    "type": "string",
-                    "example": "0"
-                },
-                "quarantine_reason": {
-                    "type": "string"
-                },
-                "quarantined_at": {
-                    "type": "string"
-                },
-                "restart_edge_requested": {
-                    "type": "boolean"
-                },
-                "status": {
-                    "type": "string"
-                },
-                "tunnel_ingress_live_port": {
-                    "type": "integer"
-                },
-                "tunnel_ingress_port": {
-                    "type": "integer"
-                },
-                "update_channel": {
-                    "type": "string"
-                },
-                "update_requested": {
-                    "type": "boolean"
-                },
-                "update_tag": {
-                    "type": "string"
-                },
-                "updated_at": {
-                    "type": "string"
-                },
-                "version": {
                     "type": "string"
                 }
             }

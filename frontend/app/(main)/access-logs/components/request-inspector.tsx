@@ -3,24 +3,22 @@ import Link from 'next/link';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { Copy } from 'lucide-react';
 import { useFormatter, useTranslations } from 'next-intl';
-import { toast } from 'sonner';
 import {
   ErrorInline,
   EmptyInline,
   LoadingState,
   KeyValueGrid,
   StatusBadge,
-  TemporalEvidence,
 } from '@/components/common';
-import { Button } from '@/components/ui/button';
 import { Tabs, TabsList, TabsTrigger, TabsContent } from '@/components/ui/tabs';
 import {
   AccessLogService,
   type RequestSummary,
 } from '@/lib/services/openflare';
-import { copyTextToClipboard } from '@/lib/utils';
+import { CacheOutcomeBadge } from './cache-outcome-badge';
+import { RequestSecurity } from './request-security';
+import { RequestIdentifier } from './request-identifier';
 
 export function RequestAction({ value }: { value?: string }) {
   const t = useTranslations('requestDesk');
@@ -31,68 +29,17 @@ export function RequestAction({ value }: { value?: string }) {
   return <StatusBadge tone='neutral'>{value || t('none')}</StatusBadge>;
 }
 
-function Identifier({ value }: { value: string }) {
-  const t = useTranslations('requestDesk');
-  return (
-    <div className='flex items-center gap-1'>
-      <code className='text-xs break-all'>{value}</code>
-      <Button
-        size='icon'
-        variant='ghost'
-        aria-label={t('copy')}
-        onClick={async () => {
-          if (await copyTextToClipboard(value)) toast.success(t('copied'));
-          else toast.error(t('copyFailed'));
-        }}
-      >
-        <Copy className='size-3' />
-      </Button>
-    </div>
-  );
-}
-
 function RequestOverview({ item }: { item: RequestSummary }) {
   const profile = ipProfileHref(item.remote_addr, item.logged_at);
   const tip = useTranslations('ipProfiles');
   const t = useTranslations('requestDesk');
-  const d = item.decision;
   return (
     <div className='flex flex-col gap-3 text-sm'>
-      {d && (
-        <div className='flex flex-col gap-1 rounded-lg border border-dashed p-3'>
-          {d.display_score != null && (
-            <div className='flex items-center justify-between'>
-              {t('score')}
-              <strong className='tabular-nums text-primary'>
-                {d.display_score}
-              </strong>
-            </div>
-          )}
-          {d.score_complete === false && (
-            <span className='text-muted-foreground text-xs'>
-              {t('incomplete')}
-            </span>
-          )}
-          {d.raw_units != null && (
-            <span>
-              {t('raw')}: {d.raw_units} / {d.raw_block_boundary ?? '—'}
-            </span>
-          )}
-          {d.actual_action && (
-            <span>
-              {t('actual')}: {d.actual_action}
-            </span>
-          )}
-          {d.family_contributions?.map(({ family_id, units }) => (
-            <div key={family_id} className='flex gap-1 justify-between'>
-              <code className='break-all'>{family_id}</code>
-              <span>+{units}</span>
-            </div>
-          ))}
-        </div>
-      )}
       <KeyValueGrid
-        columns={1}
+        columns={4}
+        className='grid-cols-2'
+        dashed={false}
+        compact
         items={[
           {
             label: t('methodPath'),
@@ -116,10 +63,15 @@ function RequestOverview({ item }: { item: RequestSummary }) {
             ),
             mono: true,
           },
+          { label: t('country'), value: item.region || '—' },
           { label: t('source'), value: item.client_ip_source || '—' },
           { label: t('peer'), value: item.peer_addr || '—', mono: true },
           { label: t('node_id'), value: item.node_name || item.node_id || '—' },
           { label: t('status_code'), value: item.status_code },
+          {
+            label: t('cache'),
+            value: <CacheOutcomeBadge status={item.cache_status} />,
+          },
           { label: t('duration'), value: item.request_time_ms },
           {
             label: t('volume'),
@@ -136,73 +88,9 @@ function RequestOverview({ item }: { item: RequestSummary }) {
   );
 }
 
-function Evidence({ item, until }: { item: RequestSummary; until?: string }) {
-  const t = useTranslations('requestDesk');
-  return (
-    <div className='flex flex-col gap-2 text-sm'>
-      <span className='font-medium'>
-        {t('detections', { n: item.detection_count })}
-      </span>
-      {item.detections_truncated && (
-        <span className='text-xs text-muted-foreground'>{t('truncated')}</span>
-      )}
-      {!item.detections?.length && <EmptyInline message={t('noEvidence')} />}
-      {item.request_id &&
-        item.site_route_id &&
-        item.site_route_id !== '0' &&
-        item.host &&
-        item.remote_addr && (
-          <TemporalEvidence
-            filters={{
-              remote_addr: item.remote_addr,
-              site_route_id: item.site_route_id,
-              exact_host: item.host,
-              request_id: item.request_id,
-              until,
-            }}
-          />
-        )}
-      {item.detections?.map((event) => (
-        <div
-          className='flex flex-col gap-1 rounded-lg border border-dashed p-2'
-          key={event.event_id}
-        >
-          <span className='text-xs text-muted-foreground'>{t('event_id')}</span>
-          <Identifier value={event.event_id} />
-          <KeyValueGrid
-            columns={1}
-            items={[
-              {
-                label: t('rule_id'),
-                value:
-                  [event.rule_id, event.rule_level]
-                    .filter(Boolean)
-                    .join(' · ') || '—',
-              },
-              { label: t('reason'), value: event.reason || '—' },
-              {
-                label: t('flow'),
-                value: [event.flow_id, event.flow_node_id]
-                  .filter(Boolean)
-                  .join(' / '),
-                mono: true,
-              },
-              {
-                label: t('group'),
-                value: event.attack_group_id || '—',
-                mono: true,
-              },
-            ]}
-          />
-        </div>
-      ))}
-    </div>
-  );
-}
-
 // Mount only after explicit selection. A tab change or selection change
 // removes the observer; never persist the projection or retry an audited read.
-function Projection({ id, headers }: { id: string; headers: boolean }) {
+function Projection({ id }: { id: string }) {
   const t = useTranslations('requestDesk');
   const detail = useQuery({
     queryKey: ['openflare', 'request-detail', id],
@@ -233,44 +121,45 @@ function Projection({ id, headers }: { id: string; headers: boolean }) {
     );
   }
   const { data } = detail;
-  if (!headers)
-    return data.body_state === 'projected' && data.body != null ? (
-      <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
-        {data.body}
-      </pre>
-    ) : (
-      <EmptyInline message={t(data.body_state)} />
-    );
   return (
-    <div className='flex flex-col gap-2'>
-      {data.headers_truncated && (
-        <span className='text-xs text-muted-foreground'>{t('truncated')}</span>
-      )}
-      {!data.headers?.length && <EmptyInline message={t('absent')} />}
-      {data.headers?.map(({ name, value }, i) => (
-        <div
-          key={name + '-' + i}
-          className='flex flex-col gap-1 border-b border-dashed pb-2 text-xs break-all'
-        >
-          <code className='font-semibold'>{name}</code>
-          {value === null ? (
-            <span className='text-muted-foreground'>{t('withheld')}</span>
-          ) : (
-            <code>{value}</code>
-          )}
-        </div>
-      ))}
+    <div className='grid min-w-0 gap-4 md:grid-cols-2'>
+      <section className='min-w-0'>
+        <h3 className='mb-2 text-xs font-semibold'>{t('headers')}</h3>
+        {data.headers_truncated && (
+          <span className='text-xs text-muted-foreground'>
+            {t('truncated')}
+          </span>
+        )}
+        {!data.headers?.length && <EmptyInline message={t('absent')} />}
+        {data.headers?.map(({ name, value }, i) => (
+          <div
+            key={name + '-' + i}
+            className='grid grid-cols-[minmax(5rem,1fr)_2fr] gap-x-3 border-b border-dashed py-1.5 text-xs break-all'
+          >
+            <code className='font-semibold'>{name}</code>
+            {value === null ? (
+              <span className='text-muted-foreground'>{t('withheld')}</span>
+            ) : (
+              <code>{value}</code>
+            )}
+          </div>
+        ))}
+      </section>
+      <section className='min-w-0'>
+        <h3 className='mb-2 text-xs font-semibold'>{t('body')}</h3>
+        {data.body_state === 'projected' && data.body != null ? (
+          <pre className='whitespace-pre-wrap break-all font-mono text-xs'>
+            {data.body}
+          </pre>
+        ) : (
+          <EmptyInline message={t(data.body_state)} />
+        )}
+      </section>
     </div>
   );
 }
 
-function ProtectedView({
-  item,
-  headers,
-}: {
-  item: RequestSummary;
-  headers: boolean;
-}) {
+function ProtectedView({ item }: { item: RequestSummary }) {
   const t = useTranslations('requestDesk');
   if (!item.request_id || item.detail_state !== 'collected')
     return (
@@ -281,7 +170,7 @@ function ProtectedView({
   return (
     <div className='flex flex-col gap-3'>
       <p className='text-xs text-muted-foreground'>{t('audit')}</p>
-      <Projection id={item.request_id} headers={headers} />
+      <Projection id={item.request_id} />
     </div>
   );
 }
@@ -300,13 +189,7 @@ export function RequestInspector({
   const exact = useQuery({
     queryKey: ['openflare', 'request-summary', id],
     queryFn: () => AccessLogService.searchRequests({ request_id: id }),
-    enabled:
-      Boolean(id) &&
-      !row.detections &&
-      !row.decision &&
-      (Boolean(row.waf_action) ||
-        row.detection_count > 0 ||
-        tab === 'evidence'),
+    enabled: Boolean(id) && row.detections === undefined && tab === 'evidence',
     retry: false,
     refetchOnWindowFocus: false,
     gcTime: 0,
@@ -314,34 +197,37 @@ export function RequestInspector({
   const item = exact.data?.items.find((r) => r.request_id === id) ?? row;
   return (
     <div className='flex flex-col gap-2 min-w-0 [overflow-wrap:anywhere]'>
-      <div className='flex flex-wrap justify-between items-center gap-2'>
+      <div className='flex flex-wrap items-center gap-x-3 gap-y-1'>
         <h2 className='font-semibold text-sm'>{t('inspector')}</h2>
+        {id ? (
+          <RequestIdentifier value={id} />
+        ) : (
+          <span className='text-xs'>{t('historic')}</span>
+        )}
+        <span className='text-xs text-muted-foreground'>
+          <time dateTime={item.logged_at} title={item.logged_at}>
+            {fmt.dateTime(new Date(item.logged_at), {
+              dateStyle: 'short',
+              timeStyle: 'medium',
+            })}
+          </time>
+        </span>
         <RequestAction value={item.waf_action} />
       </div>
-      {id ? (
-        <Identifier value={id} />
-      ) : (
-        <span className='text-xs'>{t('historic')}</span>
-      )}
-      <span className='text-xs text-muted-foreground'>
-        <time dateTime={item.logged_at} title={item.logged_at}>
-          {fmt.dateTime(new Date(item.logged_at), {
-            dateStyle: 'short',
-            timeStyle: 'medium',
-          })}
-        </time>
-      </span>
       <Tabs value={tab} onValueChange={setTab} className='min-w-0'>
-        <div className='overflow-x-auto'>
-          <TabsList variant='line'>
-            {['summary', 'headers', 'body', 'evidence'].map((k) => (
+        <div>
+          <TabsList
+            variant='line'
+            className='max-w-full flex-wrap data-[orientation=horizontal]:h-auto min-h-9'
+          >
+            {['summary', 'payload', 'evidence'].map((k) => (
               <TabsTrigger key={k} value={k}>
                 {t(k)}
               </TabsTrigger>
             ))}
           </TabsList>
         </div>
-        {(tab === 'summary' || tab === 'evidence') &&
+        {tab === 'evidence' &&
           (exact.error || (exact.data && !exact.data.items.length)) && (
             <ErrorInline
               message={t('loadFailed')}
@@ -351,17 +237,14 @@ export function RequestInspector({
         <TabsContent value='summary'>
           <RequestOverview item={item} />
         </TabsContent>
-        <TabsContent value='headers'>
-          {tab === 'headers' && <ProtectedView item={item} headers />}
-        </TabsContent>
-        <TabsContent value='body'>
-          {tab === 'body' && <ProtectedView item={item} headers={false} />}
+        <TabsContent value='payload'>
+          {tab === 'payload' && <ProtectedView item={item} />}
         </TabsContent>
         <TabsContent value='evidence'>
           {exact.isFetching ? (
             <LoadingState title={t('loading')} />
           ) : (
-            <Evidence item={item} until={until} />
+            <RequestSecurity item={item} until={until} />
           )}
         </TabsContent>
       </Tabs>

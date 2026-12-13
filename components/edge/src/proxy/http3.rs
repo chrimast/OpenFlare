@@ -12,7 +12,6 @@ use http::header::{CONTENT_LENGTH, COOKIE, HOST, TE};
 use pingora::apps::HttpServerApp;
 use quinn::{crypto::rustls::QuicServerConfig, Endpoint};
 use rustls::{
-    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer},
     server::{ClientHello, ResolvesServerCert},
     sign::CertifiedKey,
 };
@@ -24,7 +23,7 @@ use std::{
     time::Duration,
 };
 use tokio::{
-    sync::{oneshot, watch},
+    sync::{oneshot, watch, OwnedSemaphorePermit},
     task::JoinSet,
 };
 mod session;
@@ -73,17 +72,7 @@ impl ResolvesServerCert for H3Certificates {
         {
             return None;
         }
-        let private = self.keys.get(cert_id, &cert.cert_sha256)?;
-        let key = PrivateKeyDer::Pkcs8(PrivatePkcs8KeyDer::from(
-            private.private_key_to_pkcs8().ok()?,
-        ));
-        let signing_key = rustls::crypto::ring::sign::any_supported_type(&key).ok()?;
-        let mut chain = Vec::with_capacity(1 + cert.chain.len());
-        chain.push(CertificateDer::from(cert.cert.to_der().ok()?));
-        for intermediate in &cert.chain {
-            chain.push(CertificateDer::from(intermediate.to_der().ok()?));
-        }
-        Some(Arc::new(CertifiedKey::new(chain, signing_key)))
+        self.keys.http3_key(cert_id, cert)
     }
 }
 
@@ -518,6 +507,29 @@ fn validate_fields(
     Ok(length)
 }
 
+// Pingora can retain a slice after H3Session hands off its last chunk. Tie
+// the staging budget to the shared allocation, not to the response lifetime.
+struct StagedBody {
+    data: Vec<u8>,
+    _permit: OwnedSemaphorePermit,
+}
+
+impl AsRef<[u8]> for StagedBody {
+    fn as_ref(&self) -> &[u8] {
+        &self.data
+    }
+}
+
+fn finish_staging(data: Vec<u8>, permit: Option<OwnedSemaphorePermit>) -> Bytes {
+    match permit {
+        Some(permit) if !data.is_empty() => Bytes::from_owner(StagedBody {
+            data,
+            _permit: permit,
+        }),
+        _ => Bytes::from(data),
+    }
+}
+
 /// Admit exactly one QUIC request into the authoritative Pingora HttpProxy.
 /// No intermediate sockets, HTTP/2 framing, reqwest client or TLS decryption
 /// are involved once the QUIC handshake has authenticated the SNI.
@@ -574,10 +586,9 @@ async fn forward(
     if bodyless && declared_size.is_some_and(|size| size != 0) {
         return send_status(&mut send, http::StatusCode::BAD_REQUEST).await;
     }
-    // Strip untrusted forwarding headers. Pingora receives the real QUIC peer
-    // via CustomSession::client_addr(), not via synthetic privileged headers.
+    // The QUIC peer is carried by the session. The shared request filter uses
+    // that peer, not a header, to decide whether to accept a client IP claim.
     for private in [
-        "cf-connecting-ip",
         "x-forwarded-for",
         "x-real-ip",
         "x-openflare-internal-h3-auth",
@@ -612,10 +623,14 @@ async fn forward(
         || declared_size.is_none()
         || declared_size.is_some_and(|n| n <= MAX_EAGER_BODY as u64);
     let mut buffer = None;
-    let _staging = if eager && !bodyless {
-        let max = declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize);
-        let units = max.div_ceil(STAGING_UNIT);
-        if units == 0 {
+    if eager {
+        let limit = if bodyless {
+            0
+        } else {
+            declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize)
+        };
+        let units = limit.div_ceil(STAGING_UNIT);
+        let permit = if units == 0 {
             None
         } else {
             match context
@@ -628,15 +643,6 @@ async fn forward(
                     return send_status(&mut send, http::StatusCode::SERVICE_UNAVAILABLE).await
                 }
             }
-        }
-    } else {
-        None
-    };
-    if eager {
-        let limit = if bodyless {
-            0
-        } else {
-            declared_size.map_or(MAX_UNDECLARED_BODY, |n| n as usize)
         };
         let mut data = Vec::new();
         loop {
@@ -678,7 +684,7 @@ async fn forward(
                 http::HeaderValue::from_str(&data.len().to_string())?,
             );
         }
-        buffer = Some(Bytes::from(data));
+        buffer = Some(finish_staging(data, permit));
     }
     let effective_size = declared_size.or_else(|| buffer.as_ref().map(|bytes| bytes.len() as u64));
     let session = session::H3Session::new(
@@ -689,7 +695,7 @@ async fn forward(
         effective_size.map(|size| size as usize),
         buffer,
         Arc::clone(&context.spool_slots),
-    )?;
+    );
     // The native proxy consumes the H3 CustomSession using the same routing,
     // WAF, pages, cache, audit and upstream connectors as TCP listeners.
     let _flush_guard = session.deferred_flush_guard();

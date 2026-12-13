@@ -13,8 +13,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/geoip"
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/websocket"
 	cpsecurity "github.com/Rain-kl/OpenFlare/internal/controlplane/security"
+	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
 const (
@@ -53,6 +55,7 @@ type IPGroupExtIPView struct {
 
 // IPGroupView is the API view for a WAF IP group.
 type IPGroupView struct {
+	MemberCountries         *map[string]string `json:"member_countries,omitempty"` // ISO codes from the local MMDB; absent if not requested or unavailable.
 	BuiltinKey              string             `json:"builtin_key,omitempty"`
 	ID                      uint               `json:"id"`
 	Name                    string             `json:"name"`
@@ -114,6 +117,10 @@ func ListIPGroups(ctx context.Context) ([]IPGroupView, error) {
 
 // GetIPGroup returns a WAF IP group by id.
 func GetIPGroup(ctx context.Context, id uint) (*IPGroupView, error) {
+	return getIPGroup(ctx, id, false)
+}
+
+func getIPGroup(ctx context.Context, id uint, countries bool) (*IPGroupView, error) {
 	group, err := cpsecurity.GetWAFIPGroupByID(ctx, id)
 	if err != nil {
 		return nil, err
@@ -125,6 +132,17 @@ func GetIPGroup(ctx context.Context, id uint) (*IPGroupView, error) {
 	view, err := buildIPGroupView(group, referenceCounts[group.ID])
 	if err != nil {
 		return nil, err
+	}
+	if countries {
+		found, lookupErr := geoip.MemberCountries(ctx, view.IPList)
+		if lookupErr != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			logger.WarnF(ctx, "[WAF] group member country lookup unavailable: %v", lookupErr)
+		} else {
+			view.MemberCountries = &found
+		}
 	}
 	return &view, nil
 }
@@ -270,18 +288,6 @@ func normalizeIPList(items []string) ([]string, error) {
 	return sortedUnique(normalized), nil
 }
 
-func decodeStringList(raw string) ([]string, error) {
-	text := strings.TrimSpace(raw)
-	if text == "" {
-		return []string{}, nil
-	}
-	var items []string
-	if err := json.Unmarshal([]byte(text), &items); err != nil {
-		return nil, err
-	}
-	return items, nil
-}
-
 func validateSubscriptionURL(rawURL string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawURL))
 	if err != nil || parsed.Host == "" {
@@ -414,7 +420,7 @@ func buildIPGroupView(group *cpsecurity.WAFIPGroup, referenceCount int) (IPGroup
 	if group == nil {
 		return IPGroupView{}, errors.New("waf ip group is nil")
 	}
-	ips, err := decodeStringList(group.IPList)
+	ips, err := cpsecurity.DecodeWAFIPList(group.IPList)
 	if err != nil {
 		return IPGroupView{}, err
 	}

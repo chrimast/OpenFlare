@@ -1,10 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { cleanup, render, screen, waitFor } from '@testing-library/react';
+import {
+  act,
+  cleanup,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MotionConfig } from 'motion/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, expect, it, vi } from 'vitest';
+import { getRuntimeTranslator } from '@/i18n/runtime';
 import { ipProfileHref } from '@/lib/utils/ip-profile';
+import { ProfileScore } from '@/app/(main)/ip-profiles/components/profile-score';
 import IPProfilesPage from '@/app/(main)/ip-profiles/page';
 import {
   requestHref,
@@ -100,13 +109,13 @@ const sample: RequestSummary = {
   detections_truncated: false,
   waf_action: 'observed',
 };
-function mount() {
+function mount(page: IPProfilePage = data) {
   vi.stubGlobal('matchMedia', () => ({
     matches: false,
     addEventListener: vi.fn(),
     removeEventListener: vi.fn(),
   }));
-  const list = vi.spyOn(AccessLogService, 'ipProfiles').mockResolvedValue(data);
+  const list = vi.spyOn(AccessLogService, 'ipProfiles').mockResolvedValue(page);
   const hits = vi.spyOn(AccessLogService, 'searchRequests').mockResolvedValue({
     items: [sample],
     page: 0,
@@ -150,6 +159,42 @@ afterEach(() => {
   gate.admin = true;
   gate.demo = false;
 });
+it('abbreviates observed request counts above 10,000 without changing success rates', async () => {
+  const cases = [
+    [10_000, '10,000'],
+    [10_001, '10k'],
+    [999_949, '999.9k'],
+    [999_950, '1m'],
+    [1_000_000, '1m'],
+    [1_286_685, '1.3m'],
+    [999_949_999, '999.9m'],
+    [999_950_000, '1b'],
+    [1_000_000_000, '1b'],
+  ] as const;
+  const items = cases.map(([count], index) => ({
+    ...row,
+    remote_addr: `192.0.2.${index + 1}`,
+    total_requests: count,
+    success_ratio: 0.773,
+  }));
+  mount({ ...data, items, total_ip: items.length, has_more: false });
+
+  const table = within(await screen.findByRole('region', { name: t.list }));
+  for (const [index, [count, label]] of cases.entries()) {
+    const address = table.getByText(items[index].remote_addr);
+    const result = within(address.closest('tr')!);
+    const exact = new Intl.NumberFormat('zh-CN').format(count);
+    expect(result.getByText('77.3%', { exact: true })).toBeVisible();
+    if (count > 10_000) {
+      const abbreviation = result.getByText(label, { exact: true });
+      expect(abbreviation).toBeVisible();
+      expect(abbreviation.parentElement).toHaveAttribute('title', exact);
+    } else {
+      expect(result.getByText(`${label} /`)).toBeVisible();
+    }
+  }
+});
+
 it('binds risk evidence and lazily selected traffic statistics to the same exact address and cutoff', async () => {
   const user = userEvent.setup();
   const lookup = vi.spyOn(AccessLogService, 'temporal').mockResolvedValue({
@@ -218,9 +263,53 @@ it('binds risk evidence and lazily selected traffic statistics to the same exact
   );
   await user.click(screen.getByRole('tab', { name: t.portrait }));
   expect(await screen.findByText('89%')).toBeTruthy();
-  expect(screen.getByText('0')).toBeTruthy();
+  expect(screen.getAllByText('0')).toHaveLength(2);
   expect(screen.queryByText(t.pendingHint)).toBeNull();
   expect(screen.queryByText('Office')).toBeNull();
+});
+it('shows scan intensity only for the selected assessment and keeps the episode count separate', async () => {
+  const user = userEvent.setup();
+  mount({
+    ...data,
+    items: [
+      {
+        ...row,
+        assessment: {
+          ...scored.assessment,
+          episodes: 2,
+          eligible: 500,
+          observed: 500,
+          scan_hits: 2,
+          scan_score: 87,
+          http_checked: 12,
+          http_hits: 1,
+          http_unknown: 3,
+          unattributed_hits: 2,
+          window_truncated: true,
+          score: 87,
+        },
+      },
+      scored,
+    ],
+  });
+  const explanation = t.scanScore.replace('{n}', '87');
+  expect(await screen.findByText(explanation)).toBeVisible();
+  const basis = t.basis
+    .replace('{eligible}', '500')
+    .replace('{observed}', '500')
+    .replace('{episodes}', '2');
+  expect(screen.getByText(basis)).toBeVisible();
+  const checked = t.webReview
+    .replace('{count}', '12')
+    .replace('{matches}', '1');
+  expect(screen.getByText(checked)).toBeVisible();
+  expect(screen.getByText(t.webMissing.replace('{n}', '3'))).toBeVisible();
+  expect(screen.getByText(t.unknownSite.replace('{n}', '2'))).toBeVisible();
+  expect(screen.getByText(t.limited)).toBeVisible();
+  await user.click(screen.getByText(scored.remote_addr));
+  expect(screen.queryByText(explanation)).toBeNull();
+  expect(screen.queryByText(checked)).toBeNull();
+  expect(screen.queryByText(t.limited)).toBeNull();
 });
 it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a fresh result set', async () => {
   const user = userEvent.setup();
@@ -250,6 +339,55 @@ it('freezes page cutoffs, rejects malformed CIDR without broadening and starts a
     ),
   );
 });
+it('appends on a list-root intersection, preserves earlier rows on failure, and stops on the last page', async () => {
+  let intersect = () => {};
+  let root: Element | Document | null | undefined;
+  vi.stubGlobal(
+    'IntersectionObserver',
+    class {
+      constructor(
+        cb: (entries: { isIntersecting: boolean }[]) => void,
+        options?: IntersectionObserverInit,
+      ) {
+        root = options?.root;
+        intersect = () => cb([{ isIntersecting: true }]);
+      }
+      observe() {}
+      disconnect() {}
+    },
+  );
+  const user = userEvent.setup();
+  const { list } = mount();
+  await screen.findByRole('button', {
+    name: t.open.replace('{ip}', row.remote_addr),
+  });
+  expect(root).toBe(screen.getByRole('region', { name: t.list }));
+  expect(
+    screen.queryByRole('button', { name: messages.requestDesk.next }),
+  ).toBeNull();
+  list.mockRejectedValueOnce(new Error('temporary'));
+  act(() => intersect());
+  await screen.findByText(t.failed);
+  expect(screen.getByText(scored.remote_addr)).toBeVisible();
+  const nextIp = '2001:db8::a';
+  list.mockResolvedValueOnce({
+    ...data,
+    page: 1,
+    has_more: false,
+    items: [scored, { ...row, remote_addr: nextIp }],
+  });
+  await user.click(
+    screen.getByText(getRuntimeTranslator('zh-CN')('retry_b8784c8d')),
+  );
+  expect(await screen.findByText(nextIp)).toBeVisible();
+  expect(screen.getAllByText(scored.remote_addr)).toHaveLength(1);
+  expect(list.mock.calls.map(([q]) => [q.p, q.until, q.page_size])).toEqual([
+    [0, undefined, 50],
+    [1, data.until, 50],
+    [1, data.until, 50],
+  ]);
+});
+
 it('keeps exact IPv6, action and UTC microseconds when drilling down', () => {
   const ip = '2001:db8::12';
   const link = requestHref({
@@ -309,3 +447,30 @@ it('anchors a historical profile link across a microsecond rollover without turn
   expect(ipProfileHref('', row.last_seen_at)).toBeNull();
   expect(ipProfileHref('192.0.2.1', 'invalid')).toBeNull();
 });
+
+it.each([
+  ['scored', 0, 'text-success'],
+  ['scored', 29, 'text-success'],
+  ['scored', 30, 'text-info'],
+  ['scored', 60, 'text-info'],
+  ['scored', 61, 'text-orange-700'],
+  ['scored', 75, 'text-orange-700'],
+  ['scored', 76, 'text-destructive'],
+  ['scored', 100, 'text-destructive'],
+  ['pending', null, 'text-muted-foreground'],
+  ['insufficient', null, 'text-muted-foreground'],
+  ['unavailable', null, 'text-muted-foreground'],
+] as const)(
+  'renders the numeric risk band for %s %s',
+  (status, score, color) => {
+    render(
+      <NextIntlClientProvider locale='zh-CN' timeZone='UTC' messages={messages}>
+        <ProfileScore assessment={{ status, score, confidence: null }} />
+      </NextIntlClientProvider>,
+    );
+    const number = screen.getByText(String(score ?? -1));
+    expect(number).toHaveClass(color);
+    expect(screen.queryByText(t.scored)).toBeNull();
+    if (status !== 'scored') expect(number).toHaveAttribute('title', t[status]);
+  },
+);

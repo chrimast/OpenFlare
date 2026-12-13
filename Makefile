@@ -96,7 +96,10 @@ build-dns:
 test-dns:
 	cargo test --manifest-path components/dns/Cargo.toml --locked
 
-test-components: test-security test-edge test-compute test-tunnel test-dns
+check-rust-locks:
+	python3 tools/lint/check_rust_locks.py
+
+test-components: check-rust-locks test-security test-edge test-compute test-tunnel test-dns
 
 build-all: build-backend build-edge build-compute build-flared build-dns
 

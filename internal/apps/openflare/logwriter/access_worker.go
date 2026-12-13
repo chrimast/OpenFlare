@@ -18,12 +18,13 @@ import (
 )
 
 const (
-	accessMaxGroups      = 512
-	accessMaxBytes       = 32 << 20
-	accessGroupBytes     = 8 << 20
-	accessGroupsPerFlush = 4
-	accessFlushEvery     = 150 * time.Millisecond
-	accessCommitBudget   = 5 * time.Second
+	nodeAccessLogQueueSize = 10_000
+	accessMaxGroups        = 512
+	accessMaxBytes         = 32 << 20
+	accessGroupBytes       = 8 << 20
+	accessGroupsPerFlush   = 4
+	accessFlushEvery       = 150 * time.Millisecond
+	accessCommitBudget     = 5 * time.Second
 )
 
 var errAccessBufferFull = errors.New("access delivery buffer at capacity")
@@ -164,7 +165,7 @@ func deliverySize(rows []m.NodeAccessLog) int {
 			size += len(*field)
 			*field = strings.Clone(*field)
 		}
-		const optionalEventBytes = 12
+		const optionalEventBytes = 13 // group ID, rule ID and primary block evidence
 		size += cap(r.SecurityEvents) * (int(reflect.TypeFor[m.RequestSecurityEvent]().Size()) + optionalEventBytes)
 		for j := range r.SecurityEvents {
 			e := &r.SecurityEvents[j]

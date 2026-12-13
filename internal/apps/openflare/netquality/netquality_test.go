@@ -20,8 +20,6 @@ import (
 	"github.com/Rain-kl/OpenFlare/internal/apps/openflare/qualityapi"
 	cpnode "github.com/Rain-kl/OpenFlare/internal/controlplane/node"
 	db "github.com/Rain-kl/OpenFlare/internal/infra/persistence"
-	"github.com/Rain-kl/OpenFlare/internal/infra/settings"
-	"github.com/Rain-kl/OpenFlare/internal/model"
 	analyticsmodel "github.com/Rain-kl/OpenFlare/internal/model/analytics"
 	"github.com/Rain-kl/OpenFlare/internal/openflare/protocol"
 
@@ -31,35 +29,15 @@ import (
 	"github.com/glebarez/sqlite"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"gorm.io/gorm"
 )
 
 func setupNetQualityTestDB(t *testing.T) func() {
 	t.Helper()
 	ResetCollectorForTest()
 
-	sqliteDB, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{
-		DisableForeignKeyConstraintWhenMigrating: true,
-	})
-	require.NoError(t, err)
-	require.NoError(t, sqliteDB.AutoMigrate(
-		&model.SystemConfig{},
-		&fixtures.OpenFlareNode{},
-		&analyticsmodel.NetworkQualitySample{},
-		&fixtures.OpenFlareNetworkQualityMatrix{},
-		&fixtures.OpenFlareASTopologyEdge{},
-		&fixtures.OpenFlareTracerouteRecord{},
-		&fixtures.OpenFlareProbeTarget{},
-		&fixtures.OpenFlareProbeTargetState{},
-	))
-	db.SetDB(sqliteDB)
-	testhelper.SetupLogStoresForTest(t)
-	require.NoError(t, settings.SaveOrUpdateBusinessSystemConfig(context.Background(), model.ConfigKeyNetworkQualityEnabled, "true"))
+	testhelper.SetupNetworkQualityDB(t)
 
-	return func() {
-		ResetCollectorForTest()
-		db.SetDB(nil)
-	}
+	return ResetCollectorForTest
 }
 
 func TestLogHistogram64AccuracyAndSerialization(t *testing.T) {
