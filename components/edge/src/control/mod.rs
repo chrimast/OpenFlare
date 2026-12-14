@@ -578,6 +578,7 @@ impl Runtime {
                     site.latest_version(),
                     &last_error,
                     &mut collector,
+                    interval,
                 )
                 .await;
             let response = match response {
@@ -695,11 +696,10 @@ impl Runtime {
             if current.is_none() && self.reconcile_performance(performance_policy) {
                 return;
             }
-            let sleep = if mesh_active {
-                interval.min(Duration::from_secs(10))
-            } else {
-                interval
-            };
+            let mut sleep = collector.next_report_in(interval);
+            if mesh_active {
+                sleep = sleep.min(Duration::from_secs(10));
+            }
             tokio::select! {
                 _ = tokio::time::sleep(sleep) => {}
                 _ = wake.changed() => {}
@@ -939,6 +939,7 @@ impl Runtime {
         latest_version: &str,
         last_error: &str,
         collector: &mut HostCollector,
+        interval: Duration,
     ) -> Result<Heartbeat> {
         const MAX_HEARTBEAT_ACCESS_LOGS: usize = 1024;
         let spool = self.access_logs.clone();

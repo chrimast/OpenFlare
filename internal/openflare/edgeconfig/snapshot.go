@@ -5,10 +5,13 @@
 package edgeconfig
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -187,4 +190,42 @@ func PublishedPagesProjects(snapshotJSON string) (map[uint]struct{}, error) {
 		}
 	}
 	return projects, nil
+}
+
+// WAFIPGroupIDs returns the immutable references, not the mutable membership.
+func (index *SiteIndex) WAFIPGroupIDs() ([]uint, error) {
+	return slices.Clone(index.wafGroupIDs), index.wafGroupErr
+}
+
+func referencedIPGroups(groups []WAFRuleGroup) ([]uint, error) {
+	ids := make(map[uint]struct{})
+	add := func(values []uint) {
+		for _, id := range values {
+			if id != 0 {
+				ids[id] = struct{}{}
+			}
+		}
+	}
+	for _, group := range groups {
+		// Active releases may still contain flattened references during an upgrade.
+		add(group.IPWhitelistGroups)
+		add(group.IPBlacklistGroups)
+		for nodeID, node := range group.Graph.Nodes {
+			if node.Type != "ip_match" {
+				continue
+			}
+			var config struct {
+				IPs        []string `json:"ips"`
+				CIDRs      []string `json:"cidrs"`
+				IPGroupIDs []uint   `json:"ip_group_ids"`
+			}
+			decoder := json.NewDecoder(bytes.NewReader(node.Config))
+			decoder.DisallowUnknownFields()
+			if err := decoder.Decode(&config); err != nil {
+				return nil, fmt.Errorf("invalid IP match configuration in active WAF rule %d, node %s: %w", group.ID, nodeID, err)
+			}
+			add(config.IPGroupIDs)
+		}
+	}
+	return slices.Sorted(maps.Keys(ids)), nil
 }

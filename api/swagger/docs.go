@@ -14080,7 +14080,7 @@ const docTemplate = `{
                         "AutomationBearer": []
                     }
                 ],
-                "description": "Create an attack protection group, or supply group_id to update an existing group used in WAF security check nodes. Omitted categories are disabled; omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.",
+                "description": "Create an attack protection group, or supply group_id to update an existing group used in WAF security check nodes. Omitted categories are disabled; block_threshold (1-1000, default 70) is preserved on update when omitted; omit rule_overrides to preserve existing per-rule settings or pass {} to clear them.",
                 "consumes": [
                     "application/json"
                 ],
@@ -16442,6 +16442,54 @@ const docTemplate = `{
                 }
             }
         },
+        "/api/v1/d/access-logs/intelligence/pause": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "暂停 IP 批量分析与评分任务",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
         "/api/v1/d/access-logs/intelligence/replay": {
             "post": {
                 "security": [
@@ -16456,6 +16504,54 @@ const docTemplate = `{
                     "openflare-observability"
                 ],
                 "summary": "重新分析近 30 天保留的请求",
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "Service Unavailable",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    }
+                }
+            }
+        },
+        "/api/v1/d/access-logs/intelligence/start": {
+            "post": {
+                "security": [
+                    {
+                        "SessionCookie": []
+                    }
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "openflare-observability"
+                ],
+                "summary": "启动或恢复 IP 批量分析与评分任务",
                 "responses": {
                     "200": {
                         "description": "OK",
@@ -20189,6 +20285,14 @@ const docTemplate = `{
                     "openflare-dashboard"
                 ],
                 "summary": "获取仪表盘概览",
+                "parameters": [
+                    {
+                        "type": "integer",
+                        "description": "统计时间范围（24、72 或 168 小时，默认 24）",
+                        "name": "hours",
+                        "in": "query"
+                    }
+                ],
                 "responses": {
                     "200": {
                         "description": "仪表盘概览",
@@ -20242,7 +20346,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 和 hosts 只筛选 pressure。section-error 的数据为出错的事件名称。",
+                "description": "通过 SSE 分别发送 overview 和 pressure 事件，每分钟更新。hours 控制整体看板统计窗口（24、72 或 168 小时，并自适应请求压力分桶粒度），hosts 仅筛选 pressure。section-error 的数据为出错的事件名称。",
                 "produces": [
                     "text/event-stream"
                 ],
@@ -20253,7 +20357,7 @@ const docTemplate = `{
                 "parameters": [
                     {
                         "type": "integer",
-                        "description": "请求压力统计范围（24 或 72 小时，默认 24）",
+                        "description": "统计时间范围（24、72 或 168 小时，默认 24）",
                         "name": "hours",
                         "in": "query"
                     },
@@ -31558,7 +31662,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "可按类别配置防护等级。rule_overrides 以规则 ID 为键，支持 off（关闭）、enabled（开启）、observe（记录），优先于类别等级。",
+                "description": "可按类别配置防护等级、拦截阈值（1-1000，默认 70）及单规则覆盖。rule_overrides 以规则 ID 为键，支持 off（关闭）、enabled（开启）、observe（记录），优先于类别等级。",
                 "tags": [
                     "openflare-waf"
                 ],
@@ -31627,7 +31731,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "替换规则组等级配置，省略的类别按禁用处理。rule_overrides 支持 off、enabled、observe；省略字段时保留已有逐条设置，传入空对象时清空。",
+                "description": "替换规则组等级配置，省略的类别按禁用处理。block_threshold 为 1-1000（默认 70），省略时保留原阈值。rule_overrides 支持 off、enabled、observe；省略字段时保留已有逐条设置，传入空对象时清空。",
                 "tags": [
                     "openflare-waf"
                 ],
@@ -37524,6 +37628,9 @@ const docTemplate = `{
         "apps_openflare_automation.AttackGroup": {
             "type": "object",
             "properties": {
+                "block_threshold": {
+                    "type": "integer"
+                },
                 "group_id": {
                     "type": "string"
                 },
@@ -37562,6 +37669,12 @@ const docTemplate = `{
                 "name"
             ],
             "properties": {
+                "block_threshold": {
+                    "description": "Cumulative raw evidence threshold triggering block (1-1000, default 70). Omit on update to preserve existing threshold.",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 1
+                },
                 "group_id": {
                     "description": "Optional decimal group ID; omit to create or supply to update an existing group.",
                     "type": "string"
@@ -42520,6 +42633,12 @@ const docTemplate = `{
         "apps_openflare_dashboard.Traffic": {
             "type": "object",
             "properties": {
+                "bytes_provided": {
+                    "type": "integer"
+                },
+                "bytes_received": {
+                    "type": "integer"
+                },
                 "error_count": {
                     "type": "integer"
                 },
@@ -42557,7 +42676,35 @@ const docTemplate = `{
                         "items": {}
                     }
                 },
+                "top_browsers": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {}
+                    }
+                },
                 "top_domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {}
+                    }
+                },
+                "top_operating_systems": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {}
+                    }
+                },
+                "top_paths": {
+                    "type": "array",
+                    "items": {
+                        "type": "array",
+                        "items": {}
+                    }
+                },
+                "top_user_agents": {
                     "type": "array",
                     "items": {
                         "type": "array",
@@ -45272,6 +45419,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.Review"
                     }
                 },
+                "paused": {
+                    "type": "boolean"
+                },
                 "processed": {
                     "type": "integer"
                 },
@@ -45446,6 +45596,13 @@ const docTemplate = `{
                     "type": "string",
                     "x-nullable": true
                 },
+                "body_encoding": {
+                    "type": "string",
+                    "enum": [
+                        "utf8",
+                        "base64"
+                    ]
+                },
                 "body_state": {
                     "type": "string",
                     "enum": [
@@ -45456,6 +45613,9 @@ const docTemplate = `{
                         "projected"
                     ]
                 },
+                "body_truncated": {
+                    "type": "boolean"
+                },
                 "headers": {
                     "type": "array",
                     "items": {
@@ -45463,6 +45623,12 @@ const docTemplate = `{
                     }
                 },
                 "headers_truncated": {
+                    "type": "boolean"
+                },
+                "query": {
+                    "type": "string"
+                },
+                "query_truncated": {
                     "type": "boolean"
                 }
             }
@@ -48670,6 +48836,12 @@ const docTemplate = `{
                 "name"
             ],
             "properties": {
+                "block_threshold": {
+                    "description": "Cumulative raw evidence threshold triggering block (1-1000, default 70). Omit on update to retain existing threshold.",
+                    "type": "integer",
+                    "maximum": 1000,
+                    "minimum": 1
+                },
                 "levels": {
                     "description": "Category-to-level map. Levels are off, observe, essential, balanced, or strict. Omitted categories are disabled.",
                     "type": "object",
@@ -52400,6 +52572,32 @@ const docTemplate = `{
                 }
             }
         },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_observability.AssessmentSignal": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "episodes": {
+                    "type": "integer"
+                },
+                "events": {
+                    "type": "integer"
+                },
+                "last_seen": {
+                    "type": "string"
+                },
+                "points": {
+                    "type": "integer"
+                },
+                "targets": {
+                    "type": "integer"
+                },
+                "taxonomy": {
+                    "type": "string"
+                }
+            }
+        },
         "github_com_Rain-kl_OpenFlare_internal_controlplane_observability.IPAssessment": {
             "type": "object",
             "properties": {
@@ -52416,17 +52614,8 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
-                "http_checked": {
-                    "type": "integer"
-                },
-                "http_hits": {
-                    "type": "integer"
-                },
-                "http_unknown": {
-                    "type": "integer"
-                },
-                "legacy_hits": {
-                    "type": "integer"
+                "mixed_traffic": {
+                    "type": "boolean"
                 },
                 "model_version": {
                     "type": "string"
@@ -52434,18 +52623,15 @@ const docTemplate = `{
                 "observed": {
                     "type": "integer"
                 },
-                "scan_hits": {
-                    "type": "integer"
-                },
-                "scan_score": {
-                    "type": "integer"
-                },
                 "score": {
                     "type": "integer",
                     "x-nullable": true
                 },
-                "series_hits": {
-                    "type": "integer"
+                "signals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_observability.AssessmentSignal"
+                    }
                 },
                 "status": {
                     "type": "string",
@@ -52455,9 +52641,6 @@ const docTemplate = `{
                         "insufficient",
                         "unavailable"
                     ]
-                },
-                "unattributed_hits": {
-                    "type": "integer"
                 },
                 "window_truncated": {
                     "type": "boolean"
@@ -52674,20 +52857,11 @@ const docTemplate = `{
                 "episodes": {
                     "type": "integer"
                 },
-                "http_checked": {
-                    "type": "integer"
-                },
-                "http_hits": {
-                    "type": "integer"
-                },
-                "http_unknown": {
-                    "type": "integer"
-                },
                 "last_hit": {
                     "type": "string"
                 },
-                "legacy_hits": {
-                    "type": "integer"
+                "mixed_traffic": {
+                    "type": "boolean"
                 },
                 "model_version": {
                     "type": "string"
@@ -52698,23 +52872,43 @@ const docTemplate = `{
                 "remote_addr": {
                     "type": "string"
                 },
-                "scan_hits": {
-                    "type": "integer"
-                },
-                "scan_score": {
-                    "type": "integer"
-                },
                 "score": {
                     "type": "integer"
                 },
-                "series_hits": {
-                    "type": "integer"
-                },
-                "unattributed_hits": {
-                    "type": "integer"
+                "signals": {
+                    "type": "array",
+                    "items": {
+                        "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_controlplane_security.RiskSignal"
+                    }
                 },
                 "window_truncated": {
                     "type": "boolean"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_controlplane_security.RiskSignal": {
+            "type": "object",
+            "properties": {
+                "category": {
+                    "type": "string"
+                },
+                "episodes": {
+                    "type": "integer"
+                },
+                "events": {
+                    "type": "integer"
+                },
+                "last_seen": {
+                    "type": "string"
+                },
+                "points": {
+                    "type": "integer"
+                },
+                "targets": {
+                    "type": "integer"
+                },
+                "taxonomy": {
+                    "type": "string"
                 }
             }
         },
@@ -55896,6 +56090,9 @@ const docTemplate = `{
         "model.OpenFlareAttackGroup": {
             "type": "object",
             "properties": {
+                "block_threshold": {
+                    "type": "integer"
+                },
                 "id": {
                     "type": "integer"
                 },

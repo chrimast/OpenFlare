@@ -171,17 +171,16 @@ func ListWAFIPGroups(ctx context.Context) ([]*WAFIPGroup, error) {
 // ListWAFIPGroupsByIDs returns IP groups matching the supplied IDs.
 func ListWAFIPGroupsByIDs(ctx context.Context, ids []uint) ([]*WAFIPGroup, error) {
 	if len(ids) == 0 {
-		return []*WAFIPGroup{}, nil
+		return nil, nil
 	}
 	conn := db.DB(ctx)
 	if conn == nil {
 		return nil, db.ErrDatabaseNotInitialized
 	}
-	var groups []*WAFIPGroup
-	if err := conn.Model(&wafIPGroupRow{}).Where("id IN ?", ids).Find(&groups).Error; err != nil {
-		return nil, err
-	}
-	return groups, nil
+	var groups []RuntimeIPGroup
+	err := conn.Model(&wafIPGroupRow{}).Select("id", "name", "type", "enabled", "ip_list").
+		Where("id IN ?", ids).Order("id").Find(&groups).Error
+	return groups, err
 }
 
 // GetWAFIPGroupByID returns one IP group by primary key.

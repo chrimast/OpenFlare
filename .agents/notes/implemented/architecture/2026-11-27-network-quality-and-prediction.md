@@ -12,11 +12,17 @@ SmartDNS 要按访客源 IP、ASN 与实时链路质量选最优边缘节点。�
 
 ### 情报数据的存储形态
 
-BGP 前缀按地址族存放，IPv4 与 IPv6 的分桶哈希表与按 ASN 排序的列表都保存行号；ASN 查询直接读预计算的地址族计数，分页按需生成当前页的 CIDR 文本。加载阶段为单个 ASN 暂存排序用的 CIDR 字符串，保留 `Hits` 降序与 CIDR 文本升序；同一前缀的重复记录完整进入 ASN 列表，最长前缀匹配读最后一条。
+MMDB 通过 `maxminddb.Open()` 使用只读内存映射按需分页加载（仅内嵌回退字节走 `FromBytes`），BGP 路由与 ASN 元数据在同步阶段编译为只读紧凑二进制索引 `bgptools-index.bin` 并通过 `mmap` 零 Go 堆映射（目录不可写时回退至同格式内存只读切片）；索引包含 `v4Bounds`、`v4Slash24Dir`、按 `(bits, addr, sourceOrder)` 排序的扁平 IPv4/IPv6 前缀表、按 `asn` 升序排列的定长 ASN 表、`asnOrder`（保留全部重复前缀并按 `Hits` 降序、CIDR 文本升序）以及字符串字典与字符串池。所有对外字符串返回均复制为 Go `string`，严禁直接引用 `mmap` 切片以防 `Munmap` 后悬空指针；并发读持有 `Manager.mu.RLock()`（`ExtractASUpstreamProfile` 内部调用无锁 `lookupASUpstreamPaths` 避免不可重入读锁自锁），重载仅在锁外释放未再引用的引用计数 `mmdbHandle` / `mmapHandle`。
+
+`LoadFromDirLazyChanged` 按 `geoip_country` / `geoip_city` / `geoip_asn` / `bgp` / `caida` 各自文件指纹（路径、大小、纳秒级 mtime、inode、manifest SHA-256）独立增量复用未变化句柄或 CAIDA 邻接图；全部未变化时跳过快照切换与 Redis `netintel:reloaded` 广播，避免日同步周期不必要的 CPU、堆与 `ReadFile` 分配峰值。
 
 CAIDA 邻接表按 ASN 保存连续区间，每条有向关系占 4 字节对端 ASN + 1 字节关系编码，查询时才填充公开响应中的 ASN 元数据。加载时解压一次、用临时边记录统计各 ASN 度数、再按原始顺序填充邻接表——**按文件顺序遍历能保留同跳数路径的选择**，实测 traceroute 边仍优先。热更新先构建新快照再原子交换，构建峰值包含旧快照与临时边记录。
 
 在 JP-OCI-A1 的 ARM64 独立进程上用线上同一份数据交替运行三轮：BGP 优化后 NetIntel 回收后常驻堆中位数约 311 → 165 MiB，热更新峰值 RSS 约 936 → 530 MiB，热更新耗时约 4.48 → 3.35 秒；CAIDA 邻接表优化后常驻堆约 469 → 311 MiB，峰值 RSS 约 1,261 → 926 MiB，路径搜索 P95 约 9.25 → 8.02 ms。内置 SmartDNS 处理器在同数据、每版三轮、每轮每种记录类型 2 万次请求（全走缓存未命中）下，A 记录 P95/P99 中位数 38.20/106.68 → 32.72/57.64 µs，AAAA 40.84/116.64 → 35.00/85.68 µs（只测请求处理器，不含套接字传输）。
+
+### SmartDNS 质量快照与分域版本复用
+
+`store` 对实测矩阵（`UpsertOpenFlareNetworkQualityMatrixBatch` / `ReplaceOpenFlareNetworkQualityMatrixSnapshot`）和 AS 拓扑（`UpsertOpenFlareASTopologyEdges`）在事务提交后通过唯一令牌（`<instanceID>:<seq>`）更新 `versionState` 并经 Redis `netquality:matrix_version`、`netquality:topology_version` 及 `db.NewPubSubListener` 跨主控同步（`SyncVersionTokens` 采用独立 `matrixBumpEpoch` / `topologyBumpEpoch` 计数防止丢失并发本地递增，且在 `db.Redis == nil` 时不消耗监听启动守卫）。`QualityProvider` 按矩阵版本、拓扑版本、节点静态元数据（忽略心跳/状态等高频波动字段）与 `netintel.Generation()` 独立缓存并复用条目、拓扑、实时时钟 `Predictor`（各自持递增 `cacheGen` 隔离 L1 预测缓存）及不可变 `CompactQualitySnapshot` 指针；`DNSSnapshotManager` 按指针命中复用 `json.RawMessage`，消除 10 秒快照周期内的重复读库与双倍 JSON 序列化。导出快照继续按节点表查询顺序构建以稳定 `NodeDefaults` 与摘要哈希。
 
 ### 三层数据源，各自隔离
 
@@ -30,9 +36,9 @@ CAIDA 邻接表按 ASN 保存连续区间，每条有向关系占 4 字节对端
 
 样本与矩阵引入 `client_region`、`ip_family` 与两级 `aggregation_level`（`region` 对高地域跨度白名单国家保留省/州粒度，`country` 统一兜底）。用 `LogHistogram64`（64 对数分桶，相对误差 < 8%）与 Bottom-64 `PrefixSketch` 取代有偏分位数平均与固定 `1.0:0.7` 跨协议混权；用时间戳排序 EWMA 与球面三角向量质心取代算术平均。
 
-`loadPaginatedQualitySamples` 用 `(captured_at, id)` 键集分页拉最近 24h 样本（每页 5,000、上限 100,000），兼容 PostgreSQL、SQLite 与 ClickHouse `logstore`；同时统计 10 分钟即时窗、45 分钟短期窗（20 分钟半衰期）与 24 小时基线窗（6 小时半衰期），以及基于 `tcp_min_rtt_ms` / `geo_base_rtt_ms` 的无拥塞预测 `predicted_rtt_ms`。
+`streamAndAccumulateRollupGroups` 用 `(captured_at DESC, id DESC)` 键集分页流式消费最近 24h 样本（每页 5,000、上限 100,000），兼容 PostgreSQL、SQLite 与 ClickHouse `logstore`：每页读取后即刻反序递推 EWMA（`ewmaStreamAccum` 在 O(1) 空间内代数等价于正序加权递推）、单次解码 `LogHistogram64` 与 `PrefixSketch` 并累加 10 分钟即时窗、45 分钟短期窗（20 分钟半衰期）与 24 小时基线窗（6 小时半衰期），以及基于 `tcp_min_rtt_ms` / `geo_base_rtt_ms` 的无拥塞预测 `predicted_rtt_ms`；`RunRollup` 与上一轮实测矩阵逐字段比对（时间指针统一截断至 UTC 微秒，同步对齐 `resolveRecoveryState` 的新样本判断），仅将真正发生变化的行传入 `ReplaceOpenFlareNetworkQualityMatrixSnapshot`，未变化的陈旧行跳过 UPSERT 以避免放大数据库写放大；清理边界改按 `last_observed_at`（`NULL` 回退 `updated_at`）计算精确 7 天留存，仅在发生写入或清理时递增 `rollupGeneration`。
 
-网络质量和网络工具测试共用 `testhelper.SetupNetworkQualityDB`。SQLite 按文本比较矩阵行的 `updated_at` 和 UTC 清理边界。测试库的 GORM 自动时间戳要和生产一样使用 UTC。否则，宿主机时区为负偏移时可能提前删除新样本，正偏移时可能保留过期样本。
+网络质量和网络工具测试共用 `testhelper.SetupNetworkQualityDB`。SQLite 按文本比较矩阵行的时间戳和 UTC 清理边界；`upsertNetworkQualityMatrixTx` 在写入前复制并截断可选 `*time.Time` 至 UTC 微秒。测试库的 GORM 自动时间戳要和生产一样使用 UTC，否则宿主机时区偏移可能导致过期样本清理偏差。
 
 ### 四态状态机
 

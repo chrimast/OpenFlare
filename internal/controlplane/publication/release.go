@@ -120,6 +120,15 @@ var pagesScope struct {
 	projects          map[uint]struct{}
 }
 
+// PublishedWAFIPGroupIDs resolves references for the same release as the site manifest.
+func PublishedWAFIPGroupIDs(ctx context.Context, meta *protocol.ActiveConfigMeta) ([]uint, error) {
+	scope, err := publishedSiteScope(ctx, meta)
+	if err != nil {
+		return nil, err
+	}
+	return scope.index.WAFIPGroupIDs()
+}
+
 // PublishedPagesProjects returns the Pages project IDs authorized by an immutable site release.
 func PublishedPagesProjects(ctx context.Context, meta *protocol.ActiveConfigMeta) (map[uint]struct{}, error) {
 	pagesScope.Lock()
