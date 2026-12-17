@@ -50,9 +50,13 @@ fn apply_peer_policy(
 
 impl RequestLogContext {
     pub(super) fn origin_attempts_exhausted(&self) -> bool {
-        self.matched
-            .as_ref()
-            .and_then(|matched| matched.route().performance.as_deref())
+        self.request_policy
+            .as_deref()
+            .or_else(|| {
+                self.matched
+                    .as_ref()
+                    .and_then(|m| m.route().performance.as_deref())
+            })
             .and_then(|site| site.max_retries)
             .is_some_and(|limit| self.upstream_index >= limit)
     }
@@ -72,7 +76,10 @@ impl ProxyService {
         if route.is_compute() {
             return self.select_compute_upstream(session, ctx).await;
         }
-        let site = route.performance.as_deref();
+        let site = ctx
+            .request_policy
+            .as_deref()
+            .or(route.performance.as_deref());
         let pages_target = ctx.pages_api.as_deref();
         let websocket_upgrade = (matched.snapshot().config.websocket || pages_target.is_some())
             && is_websocket_upgrade_header(session.req_header());
@@ -355,10 +362,11 @@ impl ProxyService {
             .duration_since(UNIX_EPOCH)
             .unwrap_or_default()
             .as_secs();
-        let site = ctx
-            .matched
-            .as_ref()
-            .and_then(|matched| matched.route().performance.as_deref());
+        let site = ctx.request_policy.as_deref().or_else(|| {
+            ctx.matched
+                .as_ref()
+                .and_then(|m| m.route().performance.as_deref())
+        });
         let performance = ctx
             .node_policy
             .get_or_insert_with(|| self.performance.current());
@@ -544,12 +552,40 @@ impl ProxyService {
             "x-forwarded-proto",
             if ctx.https { "https" } else { "http" },
         )?;
+        let request = session.req_header();
+        let from_h3 = request.version == http::Version::HTTP_3;
         for header in &route.custom_headers {
             let name =
                 http::header::HeaderName::from_bytes(header.key.as_bytes()).map_err(|error| {
                     Error::because(InternalError, "invalid configured header name", error)
                 })?;
+            // Keep the validated length/framing, and avoid advertising trailers
+            // that the HTTP/3 boundary already discarded.
+            if from_h3
+                && (name == http::header::CONTENT_LENGTH
+                    || name == http::header::TRANSFER_ENCODING
+                    || name == http::header::TRAILER
+                    || name == http::header::TE)
+            {
+                continue;
+            }
             upstream_request.insert_header(name, header.value.as_str())?;
+        }
+        // Pingora chooses H1/H2 before this callback and sets the upstream
+        // header version accordingly. Do not override ALPN (H2H1) based on
+        // an absent Content-Length: even bodyless OPTIONS/DELETE use pooling.
+        let streaming_h3_body = from_h3
+            && !request.headers.contains_key(http::header::CONTENT_LENGTH)
+            && [http::Method::POST, http::Method::PUT, http::Method::PATCH]
+                .contains(&request.method);
+        if streaming_h3_body
+            && upstream_request.version == http::Version::HTTP_11
+            && !session.as_downstream_mut().is_body_done()
+        {
+            // An open upload can outlive an early origin response. Only the
+            // actually negotiated HTTP/1.1 origin connection is single-use;
+            // negotiated HTTP/2 keeps its multiplexing and reuse behavior.
+            upstream_request.insert_header(http::header::CONNECTION, "close")?;
         }
         if route.site_auth_ttl_hours != 0
             && !route
