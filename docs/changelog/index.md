@@ -24,6 +24,10 @@ sidebar: false
 
 ## [Unreleased]
 
+### ⚡️ 优化与改进
+
+- 新增 AI 指南审计与可执行策略清单，统一检查技能元数据、相对链接、活动契约命名和配置示例同步，生成规则覆盖与上下文预算报告。
+
 ### ✨ 新功能
 
 - OpenFlare Edge 新增实验性 HTTP/3（QUIC）接入，默认关闭。配置 `--http3-listen` 并开放 UDP 入站后，已启用 HTTPS 和 HTTP/2 的站点可使用 HTTP/3，沿用现有证书、WAF、认证和缓存。UDP 不可达时，客户端可回退到 TCP 上的 HTTP/2 或 HTTP/1.1。热升级期间，已有 QUIC 连接可能中断。详见 [Edge 部署指南](../deployment/openflare-edge.md)。

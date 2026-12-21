@@ -1,6 +1,8 @@
 # AGENTS.md
 
-## 最高准则
+本文件保留需要交给 AI 的工程判断和领域上下文。可以机械判断的规则登记在
+`.agents/policy.json`，由 `tools/lint/check_ai_guidance.py` 执行。修改代码后先运行
+`make ai-guidance-check`，再按本文件受影响的验证要求运行测试。
 
 | Skill | 何时使用 |
 | :--- | :--- |

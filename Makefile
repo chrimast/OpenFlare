@@ -39,7 +39,12 @@ build-embedded:
 		-o ../bin/openflare-server \
 		main.go
 
-code-check:
+ai-guidance-check:
+	@echo "==> Auditing AI-facing guidance and executable policy..."
+	python3 tools/lint/check_ai_guidance.py --json .codex-artifacts/ai-guidance.json
+	python3 -m unittest tools/lint/test_check_ai_guidance.py
+
+code-check: ai-guidance-check
 	@echo "==> Architecture guards..."
 	scripts/check_cordis_architecture.sh
 	@if rg -n 'db\.DB\(|db\.Redis' backend/openflare/plugins/server/kernel/model --glob '*.go' -g '!*_test.go' ; then \

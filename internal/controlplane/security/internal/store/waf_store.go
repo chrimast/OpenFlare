@@ -21,6 +21,8 @@ const (
 	colType    = "type"
 	colGroupID = "rule_group_id"
 	colRouteID = "proxy_route_id"
+	colIPList  = "ip_list"
+	colExtIPs  = "ext_ips"
 
 	wafSiteBatchSize = 500
 )
@@ -236,9 +238,9 @@ func UpdateWAFIPGroup(ctx context.Context, group *WAFIPGroup) error {
 		colName:                     group.Name,
 		colType:                     group.Type,
 		colEnabled:                  group.Enabled,
-		"ip_list":                   group.IPList,
+		colIPList:                   group.IPList,
 		"auto_config":               group.AutoConfig,
-		"ext_ips":                   group.ExtIPs,
+		colExtIPs:                   group.ExtIPs,
 		"subscription_url":          group.SubscriptionURL,
 		"subscription_format":       group.SubscriptionFormat,
 		"subscription_mapping_rule": group.SubscriptionMappingRule,
