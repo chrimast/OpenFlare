@@ -18345,7 +18345,7 @@
                         "SessionCookie": []
                     }
                 ],
-                "description": "列出内置与独立部署的 SmartDNS 解析实例，需要管理员权限",
+                "description": "列出注册的 SmartDNS 解析实例，需要管理员权限",
                 "produces": [
                     "application/json"
                 ],
@@ -18557,7 +18557,7 @@
                         "SessionCookie": []
                     }
                 ],
-                "description": "删除指定的独立部署 SmartDNS 实例（内置实例不可删除），需要管理员权限",
+                "description": "删除指定的 SmartDNS 实例，需要管理员权限",
                 "produces": [
                     "application/json"
                 ],
@@ -19786,7 +19786,7 @@
                         "SessionCookie": []
                     }
                 ],
-                "description": "基于客户端 IP、域名和记录类型模拟执行策略流图与四阶段评分，返回候选节点打分详情，需要管理员权限",
+                "description": "将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限",
                 "consumes": [
                     "application/json"
                 ],
@@ -19847,6 +19847,18 @@
                     },
                     "500": {
                         "description": "服务器错误",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "502": {
+                        "description": "实例返回空响应",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "503": {
+                        "description": "无在线 openflare-dns 实例或模拟超时",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -29163,6 +29175,50 @@
                     "type": "integer"
                 },
                 "value": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DNSSimulateClient": {
+            "type": "object",
+            "properties": {
+                "anycast_status": {
+                    "type": "string"
+                },
+                "asn": {
+                    "type": "integer"
+                },
+                "asn_name": {
+                    "type": "string"
+                },
+                "city_name": {
+                    "type": "string"
+                },
+                "client_ip": {
+                    "type": "string"
+                },
+                "client_prefix": {
+                    "type": "string"
+                },
+                "country_iso": {
+                    "type": "string"
+                },
+                "geo_accuracy_km": {
+                    "type": "number"
+                },
+                "geo_source": {
+                    "type": "string"
+                },
+                "ip_family": {
+                    "type": "string"
+                },
+                "latitude": {
+                    "type": "number"
+                },
+                "longitude": {
+                    "type": "number"
+                },
+                "region_code": {
                     "type": "string"
                 }
             }

@@ -421,78 +421,6 @@ func normalizeStringSlice(items []string) []string {
 	return out
 }
 
-// MatchPolicyForDomain selects the active SmartDNS policy for a queried FQDN using:
-// 1. Explicit Cloudflare SmartDNS pointing group domain/target_host route binding
-// 2. Scope-matched enabled domain policy ordered by priority ASC
-// 3. Default / catch-all `all`-scoped policy.
-func MatchPolicyForDomain(env *protocol.DNSSnapshotEnvelope, domain string) (protocol.DNSSnapshotPolicy, bool) {
-	if env == nil || len(env.Policies) == 0 {
-		return protocol.DNSSnapshotPolicy{}, false
-	}
-	qdomain := NormalizeDomain(domain)
-
-	for _, route := range env.DomainRoutes {
-		matched := route.TargetHost == qdomain
-		if !matched {
-			for _, member := range route.MemberDomains {
-				if MatchDomainPattern(member, qdomain) {
-					matched = true
-					break
-				}
-			}
-		}
-		if matched {
-			for _, p := range env.Policies {
-				if p.ID == route.PolicyID {
-					return p, true
-				}
-			}
-		}
-	}
-
-	for _, p := range env.Policies {
-		if p.ScopeType == model.DNSPolicyScopeDomains {
-			for _, pat := range p.ScopeDomains {
-				if MatchDomainPattern(pat, qdomain) {
-					return p, true
-				}
-			}
-		}
-	}
-
-	var fallback *protocol.DNSSnapshotPolicy
-	for i := range env.Policies {
-		p := &env.Policies[i]
-		if p.IsDefault {
-			return *p, true
-		}
-		if fallback == nil && p.ScopeType == model.DNSPolicyScopeAll {
-			fallback = p
-		}
-	}
-	if fallback != nil {
-		return *fallback, true
-	}
-	return env.Policies[0], true
-}
-
-// MatchDomainPattern reports whether a hostname matches a policy domain pattern.
-func MatchDomainPattern(pattern, domain string) bool {
-	pat := NormalizeDomain(pattern)
-	dom := NormalizeDomain(domain)
-	if pat == "" || dom == "" {
-		return false
-	}
-	if pat == dom {
-		return true
-	}
-	if strings.HasPrefix(pat, "*.") {
-		suffix := pat[2:]
-		return dom == suffix || strings.HasSuffix(dom, "."+suffix)
-	}
-	return false
-}
-
 // CountActivePolicies reports the number of enabled SmartDNS policies.
 func CountActivePolicies(ctx context.Context) (int, error) {
 	return store.CountEnabledPolicies(ctx)
@@ -525,15 +453,7 @@ func ListSnapshotPolicies(ctx context.Context) ([]protocol.DNSSnapshotPolicy, er
 	}
 	snapPolicies := make([]protocol.DNSSnapshotPolicy, 0, len(dbPolicies))
 	for _, p := range dbPolicies {
-		jdmJSON := strings.TrimSpace(p.JDMJSON)
-		if jdmJSON == "" || jdmJSON == "{}" {
-			var cfg PolicyConfig
-			_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
-			if compiled, cErr := CompilePresetJDM(p.StrategyType, cfg); cErr == nil {
-				jdmJSON = compiled
-			}
-		}
-		snapPolicies = append(snapPolicies, projectSnapshotPolicy(&p, jdmJSON))
+		snapPolicies = append(snapPolicies, projectSnapshotPolicy(&p, compileFallbackJDM(&p)))
 	}
 	return snapPolicies, nil
 }
@@ -547,7 +467,19 @@ func GetStoredSnapshotPolicy(ctx context.Context, id uint) (protocol.DNSSnapshot
 	if err != nil {
 		return protocol.DNSSnapshotPolicy{}, err
 	}
-	return projectSnapshotPolicy(p, p.JDMJSON), nil
+	return projectSnapshotPolicy(p, compileFallbackJDM(p)), nil
+}
+
+func compileFallbackJDM(p *store.Policy) string {
+	jdmJSON := strings.TrimSpace(p.JDMJSON)
+	if jdmJSON == "" || jdmJSON == "{}" {
+		var cfg PolicyConfig
+		_ = json.Unmarshal([]byte(p.ConfigJSON), &cfg)
+		if compiled, err := CompilePresetJDM(p.StrategyType, cfg); err == nil {
+			return compiled
+		}
+	}
+	return jdmJSON
 }
 
 func projectSnapshotPolicy(p *store.Policy, jdmJSON string) protocol.DNSSnapshotPolicy {

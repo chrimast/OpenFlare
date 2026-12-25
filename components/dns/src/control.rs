@@ -1,20 +1,24 @@
 use crate::config::{DNS_VERSION, ServeArgs};
+use crate::engine::simulate_resolution;
+use crate::geo::GeoLookup;
 use crate::metrics::DnsMetrics;
 use crate::protocol::{
-    ApiEnvelope, HeartbeatResponse, RegisterRequest, RegisterResponse, WsWakeMessage,
+    ApiEnvelope, HeartbeatResponse, RegisterRequest, RegisterResponse, SimulateWsRequest,
+    SimulateWsResponse, WsOutboundMessage, WsWakeMessage,
 };
 use crate::snapshot::{SnapshotStore, pull_snapshot};
 use crate::update::RemoteUpdate;
 use anyhow::{Context, Result};
-use futures_util::StreamExt;
+use futures_util::{SinkExt, StreamExt};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
-use tokio::sync::Notify;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use tokio::sync::{Notify, mpsc};
 use tokio_tungstenite::connect_async;
+use tokio_tungstenite::tungstenite::Message as WsMessage;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
 use tracing::{info, warn};
@@ -209,6 +213,7 @@ pub async fn register_if_needed(client: &Client, args: &ServeArgs) -> Result<Str
     Ok(data.access_token)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn spawn_control_loops(
     client: Client,
     controller_url: String,
@@ -217,18 +222,21 @@ pub fn spawn_control_loops(
     public_addr: String,
     interval_secs: u64,
     store: Arc<SnapshotStore>,
+    geo: Arc<GeoLookup>,
     metrics: Arc<DnsMetrics>,
     remote_update: Option<RemoteUpdate>,
 ) {
     let wake = Arc::new(Notify::new());
 
-    // 1. WebSocket wake listener for instant snapshot updates & disconnect commands.
+    // 1. WebSocket wake listener for instant snapshot updates, disconnect commands, and simulation RPC.
     {
         let ws_controller = controller_url.clone();
         let ws_token = token.clone();
         let ws_wake = wake.clone();
+        let ws_store = store.clone();
+        let ws_geo = geo;
         tokio::spawn(async move {
-            run_ws_loop(&ws_controller, &ws_token, ws_wake).await;
+            run_ws_loop(&ws_controller, &ws_token, ws_wake, ws_store, ws_geo).await;
         });
     }
 
@@ -299,7 +307,13 @@ fn ws_wake_notify(wake: &Notify) {
     wake.notify_one();
 }
 
-async fn run_ws_loop(controller_url: &str, token: &str, wake: Arc<Notify>) {
+async fn run_ws_loop(
+    controller_url: &str,
+    token: &str,
+    wake: Arc<Notify>,
+    store: Arc<SnapshotStore>,
+    geo: Arc<GeoLookup>,
+) {
     let base = controller_url.trim_end_matches('/');
     let ws_base = if let Some(rest) = base.strip_prefix("https://") {
         format!("wss://{rest}")
@@ -325,29 +339,45 @@ async fn run_ws_loop(controller_url: &str, token: &str, wake: Arc<Notify>) {
         }
 
         match connect_async(req).await {
-            Ok((mut stream, _)) => {
+            Ok((stream, _)) => {
                 info!("connected SmartDNS control WebSocket");
                 backoff = Duration::from_secs(1);
-                while let Some(msg_res) = stream.next().await {
-                    match msg_res {
-                        Ok(msg) if msg.is_text() => {
-                            if let Ok(text) = msg.to_text() {
-                                if let Ok(ev) = serde_json::from_str::<WsWakeMessage>(text) {
-                                    if ev.msg_type == "dns_snapshot_changed" {
-                                        wake.notify_one();
-                                    } else if ev.msg_type == "dns_disconnect" {
-                                        warn!(
-                                            "received dns_disconnect from controller: {:?}",
-                                            ev.payload
+                let (mut ws_sink, mut ws_rx) = stream.split();
+                let (out_tx, mut out_rx) = mpsc::channel::<String>(32);
+
+                loop {
+                    tokio::select! {
+                        outgoing = out_rx.recv() => {
+                            let Some(text) = outgoing else {
+                                break;
+                            };
+                            if let Err(err) = ws_sink.send(WsMessage::Text(text.into())).await {
+                                warn!("ws send error: {}", err);
+                                break;
+                            }
+                        }
+                        incoming = ws_rx.next() => {
+                            let Some(msg_res) = incoming else {
+                                break;
+                            };
+                            match msg_res {
+                                Ok(msg) if msg.is_text() => {
+                                    if let Ok(text) = msg.to_text() {
+                                        handle_ws_text_message(
+                                            text,
+                                            &wake,
+                                            &store,
+                                            &geo,
+                                            &out_tx,
                                         );
                                     }
                                 }
+                                Ok(_) => {}
+                                Err(err) => {
+                                    warn!("ws read error: {}", err);
+                                    break;
+                                }
                             }
-                        }
-                        Ok(_) => {}
-                        Err(err) => {
-                            warn!("ws read error: {}", err);
-                            break;
                         }
                     }
                 }
@@ -358,5 +388,126 @@ async fn run_ws_loop(controller_url: &str, token: &str, wake: Arc<Notify>) {
         }
         tokio::time::sleep(backoff).await;
         backoff = (backoff * 2).min(Duration::from_secs(30));
+    }
+}
+
+fn handle_ws_text_message(
+    text: &str,
+    wake: &Arc<Notify>,
+    store: &Arc<SnapshotStore>,
+    geo: &Arc<GeoLookup>,
+    out_tx: &mpsc::Sender<String>,
+) {
+    let Ok(ev) = serde_json::from_str::<WsWakeMessage>(text) else {
+        return;
+    };
+    match ev.msg_type.as_str() {
+        "ping" => {
+            // Reply to the controller's JSON ping so its 90s read deadline stays alive.
+            let _ = out_tx.try_send(r#"{"type":"pong"}"#.to_string());
+        }
+        "dns_snapshot_changed" => wake.notify_one(),
+        "dns_disconnect" => {
+            warn!("received dns_disconnect from controller: {:?}", ev.payload);
+        }
+        "dns_simulate_request" => {
+            if let Some(raw_payload) = ev.payload {
+                handle_ws_simulate_request(raw_payload, store.clone(), geo.clone(), out_tx.clone());
+            }
+        }
+        _ => {}
+    }
+}
+
+fn handle_ws_simulate_request(
+    raw_payload: serde_json::Value,
+    store: Arc<SnapshotStore>,
+    geo: Arc<GeoLookup>,
+    out_tx: mpsc::Sender<String>,
+) {
+    let fallback_request_id = raw_payload
+        .get("request_id")
+        .and_then(|v| v.as_str())
+        .filter(|s| !s.is_empty())
+        .map(str::to_string);
+    let req: SimulateWsRequest = match serde_json::from_value(raw_payload) {
+        Ok(parsed) => parsed,
+        Err(err) => {
+            warn!("invalid dns_simulate_request payload: {}", err);
+            if let Some(request_id) = fallback_request_id {
+                let msg = WsOutboundMessage {
+                    msg_type: "dns_simulate_response",
+                    payload: SimulateWsResponse {
+                        request_id,
+                        result: None,
+                        error: format!("invalid simulate request: {err}"),
+                        status: Some(400),
+                    },
+                };
+                if let Ok(encoded) = serde_json::to_string(&msg) {
+                    let _ = out_tx.try_send(encoded);
+                }
+            }
+            return;
+        }
+    };
+    let request_id = req.request_id.clone();
+    tokio::spawn(async move {
+        let now_unix_secs = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
+        let snap = store.load();
+        let payload = match simulate_resolution(&snap, &geo, req, now_unix_secs).await {
+            Ok(result) => SimulateWsResponse {
+                request_id,
+                result: Some(result),
+                error: String::new(),
+                status: None,
+            },
+            Err(err) => SimulateWsResponse {
+                request_id,
+                result: None,
+                error: err.message,
+                status: Some(err.status),
+            },
+        };
+        let msg = WsOutboundMessage {
+            msg_type: "dns_simulate_response",
+            payload,
+        };
+        if let Ok(encoded) = serde_json::to_string(&msg) {
+            let _ = out_tx.send(encoded).await;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::snapshot::CompiledSnapshot;
+
+    #[test]
+    fn ws_text_message_replies_pong_and_returns_400_on_malformed_simulate() {
+        let wake = Arc::new(Notify::new());
+        let store = Arc::new(SnapshotStore::with_snapshot(CompiledSnapshot::empty()));
+        let geo = Arc::new(GeoLookup::empty());
+        let (out_tx, mut out_rx) = mpsc::channel(4);
+
+        handle_ws_text_message(r#"{"type":"ping"}"#, &wake, &store, &geo, &out_tx);
+        assert_eq!(out_rx.try_recv().unwrap(), r#"{"type":"pong"}"#);
+
+        handle_ws_text_message(
+            r#"{"type":"dns_simulate_request","payload":{"request_id":"bad-1"}}"#,
+            &wake,
+            &store,
+            &geo,
+            &out_tx,
+        );
+        let raw = out_rx.try_recv().unwrap();
+        let reply: serde_json::Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(reply["type"], "dns_simulate_response");
+        assert_eq!(reply["payload"]["request_id"], "bad-1");
+        assert_eq!(reply["payload"]["status"], 400);
     }
 }
