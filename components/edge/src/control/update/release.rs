@@ -295,6 +295,15 @@ fn extract(package: impl Read, state_dir: &Path, asset_name: &str) -> Result<Nam
     Ok(NamedTempFile::from_parts(file, path))
 }
 
+fn format_check_detail(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .chars()
+        .take(256)
+        .collect()
+}
+
 async fn validate_executable(path: &Path, version: &str) -> Result<()> {
     for (arg, expected) in [
         ("--version", format!("openflare-edge {version}")),
@@ -315,8 +324,25 @@ async fn validate_executable(path: &Path, version: &str) -> Result<()> {
         .await
         .context("staged Edge binary compatibility check timed out")?
         .context("could not execute staged Edge binary")?;
-        if !output.status.success() || String::from_utf8_lossy(&output.stdout).trim() != expected {
-            bail!("Edge executable failed the {arg} compatibility check");
+        if !output.status.success() {
+            let stderr = format_check_detail(&String::from_utf8_lossy(&output.stderr));
+            if stderr.is_empty() {
+                bail!(
+                    "Edge executable failed the {arg} check (status: {})",
+                    output.status
+                );
+            }
+            bail!(
+                "Edge executable failed the {arg} check (status: {}): {stderr}",
+                output.status
+            );
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        if stdout.trim() != expected {
+            bail!(
+                "Edge executable failed the {arg} compatibility check (got: {})",
+                format_check_detail(&stdout)
+            );
         }
     }
     Ok(())

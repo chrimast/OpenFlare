@@ -19114,6 +19114,12 @@
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "服务器错误",
                         "schema": {
@@ -19405,6 +19411,12 @@
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "服务器错误",
                         "schema": {
@@ -19483,6 +19495,12 @@
                     },
                     "404": {
                         "description": "策略不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -19786,7 +19804,7 @@
                         "SessionCookie": []
                     }
                 ],
-                "description": "将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限",
+                "description": "按客户端 IP、域名、查询类型和可选时间在在线权威实例上模拟，返回命中路径、实际应答和节点分支评分，需要管理员权限",
                 "consumes": [
                     "application/json"
                 ],

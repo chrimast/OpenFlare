@@ -13070,7 +13070,7 @@ const docTemplate = `{
                         "AutomationBearer": []
                     }
                 ],
-                "description": "List all configured SmartDNS routing policies in priority order, or pass policy_id to read one policy and its compiled JDM model.",
+                "description": "List all configured SmartDNS routing policies in priority order, or pass policy_id to include full detail (config with flow graph/exclusions, cname_targets, and compiled JDM model).",
                 "produces": [
                     "application/json"
                 ],
@@ -13147,6 +13147,203 @@ const docTemplate = `{
                     },
                     "scope": "dns:read"
                 }
+            },
+            "post": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Create a preset or custom SmartDNS policy (flow graph in config.graph or raw jdm_json), supply policy_id to replace an existing policy, or set dry_run=true to validate and compile without persisting. Enabling a policy with CNAME targets requires all non-quarantined openflare-dns instances to be connected and CNAME-capable.",
+                "consumes": [
+                    "application/json"
+                ],
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Create, update, or validate a SmartDNS routing policy",
+                "operationId": "openflare_smartdns_policy_save",
+                "parameters": [
+                    {
+                        "description": "SmartDNS routing policy definition",
+                        "name": "body",
+                        "in": "body",
+                        "required": true,
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.SmartDNSPolicySaveBody"
+                        }
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_automation.SmartDNSPolicySaveResult"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "smartdns policy-save",
+                    "effect": "write",
+                    "parameters": {
+                        "fallback_node_ids": {
+                            "maxItems": 256,
+                            "minItems": 0
+                        },
+                        "policy_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        },
+                        "scope_domains": {
+                            "maxItems": 256,
+                            "minItems": 0
+                        }
+                    },
+                    "scope": "dns:write"
+                }
+            }
+        },
+        "/api/v1/automation/smartdns/policies/{policy_id}": {
+            "delete": {
+                "security": [
+                    {
+                        "AutomationBearer": []
+                    }
+                ],
+                "description": "Delete a non-default SmartDNS policy not referenced by any Cloudflare SmartDNS pointing group.",
+                "produces": [
+                    "application/json"
+                ],
+                "tags": [
+                    "automation"
+                ],
+                "summary": "Delete a custom SmartDNS routing policy",
+                "operationId": "openflare_smartdns_policy_delete",
+                "parameters": [
+                    {
+                        "type": "string",
+                        "description": "Decimal SmartDNS policy ID",
+                        "name": "policy_id",
+                        "in": "path",
+                        "required": true
+                    }
+                ],
+                "responses": {
+                    "200": {
+                        "description": "OK",
+                        "schema": {
+                            "allOf": [
+                                {
+                                    "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                                },
+                                {
+                                    "type": "object",
+                                    "properties": {
+                                        "data": {
+                                            "$ref": "#/definitions/apps_openflare_automation.SmartDNSResourceState"
+                                        }
+                                    }
+                                }
+                            ]
+                        }
+                    },
+                    "400": {
+                        "description": "Bad Request",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "401": {
+                        "description": "Unauthorized",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "403": {
+                        "description": "Forbidden",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "404": {
+                        "description": "Not Found",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
+                    "500": {
+                        "description": "Internal Server Error",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    }
+                },
+                "x-automation": {
+                    "cli": "smartdns policy-delete",
+                    "effect": "write",
+                    "parameters": {
+                        "policy_id": {
+                            "pattern": "^[1-9][0-9]{0,18}$"
+                        }
+                    },
+                    "scope": "dns:write"
+                }
             }
         },
         "/api/v1/automation/smartdns/policies/{policy_id}/default": {
@@ -13217,6 +13414,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
                         }
                     },
+                    "409": {
+                        "description": "Conflict",
+                        "schema": {
+                            "$ref": "#/definitions/apps_openflare_automation.OperationResponse"
+                        }
+                    },
                     "500": {
                         "description": "Internal Server Error",
                         "schema": {
@@ -13265,11 +13468,12 @@ const docTemplate = `{
                     {
                         "enum": [
                             "A",
-                            "AAAA"
+                            "AAAA",
+                            "CNAME"
                         ],
                         "type": "string",
                         "default": "A",
-                        "description": "DNS record type: A or AAAA (defaults to A)",
+                        "description": "DNS record type: A, AAAA or CNAME (defaults to A)",
                         "name": "qtype",
                         "in": "query"
                     },
@@ -13286,6 +13490,13 @@ const docTemplate = `{
                         "type": "string",
                         "description": "Optional explicit decimal policy_id to test against",
                         "name": "policy_id",
+                        "in": "query"
+                    },
+                    {
+                        "minimum": 0,
+                        "type": "integer",
+                        "description": "Simulation time as Unix seconds",
+                        "name": "at_unix",
                         "in": "query"
                     },
                     {
@@ -29099,6 +29310,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "服务器错误",
                         "schema": {
@@ -29390,6 +29607,12 @@ const docTemplate = `{
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
                     },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
                     "500": {
                         "description": "服务器错误",
                         "schema": {
@@ -29468,6 +29691,12 @@ const docTemplate = `{
                     },
                     "404": {
                         "description": "策略不存在",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -29771,7 +30000,7 @@ const docTemplate = `{
                         "SessionCookie": []
                     }
                 ],
-                "description": "将客户端 IP、域名和记录类型委派给在线的 openflare-dns 实例执行策略与四阶段评分，返回候选节点打分详情，需要管理员权限",
+                "description": "按客户端 IP、域名、查询类型和可选时间在在线权威实例上模拟，返回命中路径、实际应答和节点分支评分，需要管理员权限",
                 "consumes": [
                     "application/json"
                 ],
@@ -34787,6 +35016,12 @@ const docTemplate = `{
                     },
                     {
                         "type": "string",
+                        "description": "实例支持的能力。目前为 cname",
+                        "name": "X-DNS-Features",
+                        "in": "header"
+                    },
+                    {
+                        "type": "string",
                         "description": "客户端当前快照 ETag",
                         "name": "If-None-Match",
                         "in": "header"
@@ -34822,6 +35057,12 @@ const docTemplate = `{
                     },
                     "403": {
                         "description": "实例已被隔离",
+                        "schema": {
+                            "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
+                        }
+                    },
+                    "409": {
+                        "description": "权威实例未连接或不支持 CNAME 分流",
                         "schema": {
                             "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_shared_response.Any"
                         }
@@ -39993,6 +40234,16 @@ const docTemplate = `{
                     "description": "Lock the configured IP against automatic heartbeat overwrites.",
                     "type": "boolean"
                 },
+                "ipv4_override": {
+                    "description": "Manual IPv4 address. Send an empty string to resume discovery.",
+                    "type": "string",
+                    "maxLength": 64
+                },
+                "ipv6_override": {
+                    "description": "Manual IPv6 address. Send an empty string to resume discovery.",
+                    "type": "string",
+                    "maxLength": 64
+                },
                 "name": {
                     "description": "Node display name.",
                     "type": "string",
@@ -41476,9 +41727,109 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_automation.SmartDNSPolicyConfig": {
+            "type": "object",
+            "properties": {
+                "filters": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.PolicyFilters"
+                },
+                "graph": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.FlowGraph"
+                },
+                "max_answers": {
+                    "type": "integer"
+                },
+                "mode": {
+                    "type": "string"
+                },
+                "ttl": {
+                    "type": "integer"
+                },
+                "use_tag_weights": {
+                    "type": "boolean"
+                },
+                "weights": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.PolicyWeights"
+                }
+            }
+        },
+        "apps_openflare_automation.SmartDNSPolicyDetail": {
+            "type": "object",
+            "properties": {
+                "cname_targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "config": {
+                    "$ref": "#/definitions/apps_openflare_smartdns.PolicyConfig"
+                },
+                "created_at": {
+                    "type": "string"
+                },
+                "description": {
+                    "type": "string"
+                },
+                "enabled": {
+                    "type": "boolean"
+                },
+                "fallback_node_ids": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "fallback_strategy": {
+                    "type": "string"
+                },
+                "id": {
+                    "type": "integer"
+                },
+                "is_default": {
+                    "type": "boolean"
+                },
+                "jdm_json": {
+                    "type": "string"
+                },
+                "max_answers": {
+                    "type": "integer"
+                },
+                "name": {
+                    "type": "string"
+                },
+                "priority": {
+                    "type": "integer"
+                },
+                "revision": {
+                    "type": "integer"
+                },
+                "scope_domains": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "scope_type": {
+                    "type": "string"
+                },
+                "strategy_type": {
+                    "type": "string"
+                },
+                "ttl": {
+                    "type": "integer"
+                },
+                "updated_at": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_automation.SmartDNSPolicyList": {
             "type": "object",
             "properties": {
+                "detail": {
+                    "$ref": "#/definitions/apps_openflare_automation.SmartDNSPolicyDetail"
+                },
                 "results": {
                     "type": "array",
                     "items": {
@@ -41487,9 +41838,142 @@ const docTemplate = `{
                 }
             }
         },
+        "apps_openflare_automation.SmartDNSPolicySaveBody": {
+            "type": "object",
+            "required": [
+                "name"
+            ],
+            "properties": {
+                "config": {
+                    "description": "Structured scoring weights, filters/exclusions, and optional flow graph (config.graph takes precedence over jdm_json).",
+                    "allOf": [
+                        {
+                            "$ref": "#/definitions/apps_openflare_automation.SmartDNSPolicyConfig"
+                        }
+                    ]
+                },
+                "description": {
+                    "description": "Optional policy description.",
+                    "type": "string",
+                    "maxLength": 255
+                },
+                "dry_run": {
+                    "description": "Validate, compile, and check CNAME route conflicts without persisting changes.",
+                    "type": "boolean"
+                },
+                "enabled": {
+                    "description": "Whether the policy is active (defaults to true on create; preserved on update when omitted).",
+                    "type": "boolean"
+                },
+                "fallback_node_ids": {
+                    "description": "Edge node registration IDs used when fallback_strategy is static_nodes.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "fallback_strategy": {
+                    "description": "Fallback strategy when primary candidates are empty: smart (default), load_balance, static_nodes, or all_healthy.",
+                    "type": "string",
+                    "enum": [
+                        "smart",
+                        "load_balance",
+                        "static_nodes",
+                        "all_healthy"
+                    ]
+                },
+                "is_default": {
+                    "description": "Promote as the sole enabled default policy (defaults to false on create; preserved on update when omitted).",
+                    "type": "boolean"
+                },
+                "jdm_json": {
+                    "description": "Raw zen-engine JDM JSON when customizing rules directly without config.graph.",
+                    "type": "string",
+                    "maxLength": 100000
+                },
+                "max_answers": {
+                    "description": "Maximum A/AAAA records per response (1 to 16; omit for 1).",
+                    "type": "integer",
+                    "maximum": 16,
+                    "minimum": 1
+                },
+                "name": {
+                    "description": "Policy display name (1 to 128 characters).",
+                    "type": "string",
+                    "maxLength": 128,
+                    "minLength": 1
+                },
+                "policy_id": {
+                    "description": "Optional decimal policy ID; omit to create or supply to replace an existing policy.",
+                    "type": "string"
+                },
+                "priority": {
+                    "description": "Evaluation priority (lower values evaluate earlier; 0 defaults to 100).",
+                    "type": "integer",
+                    "maximum": 1000000,
+                    "minimum": 0
+                },
+                "scope_domains": {
+                    "description": "Exact or wildcard hostnames matched when scope_type is domains.",
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "scope_type": {
+                    "description": "Domain scope mode: all (default) or domains.",
+                    "type": "string",
+                    "enum": [
+                        "all",
+                        "domains"
+                    ]
+                },
+                "strategy_type": {
+                    "description": "Scheduling strategy: smart (default), load_balance, or custom.",
+                    "type": "string",
+                    "enum": [
+                        "smart",
+                        "load_balance",
+                        "custom"
+                    ]
+                },
+                "ttl": {
+                    "description": "Default answer TTL in seconds (10 to 86400; omit for 60).",
+                    "type": "integer",
+                    "maximum": 86400,
+                    "minimum": 10
+                }
+            }
+        },
+        "apps_openflare_automation.SmartDNSPolicySaveResult": {
+            "type": "object",
+            "properties": {
+                "cname_targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "compiled_jdm": {
+                    "type": "string"
+                },
+                "policy": {
+                    "$ref": "#/definitions/apps_openflare_automation.SmartDNSPolicyDetail"
+                },
+                "state": {
+                    "type": "string"
+                }
+            }
+        },
         "apps_openflare_automation.SmartDNSPolicySummary": {
             "type": "object",
             "properties": {
+                "cname_targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "countries": {
                     "type": "array",
                     "items": {
@@ -44738,6 +45222,12 @@ const docTemplate = `{
                 "ip_manual_override": {
                     "type": "boolean"
                 },
+                "ipv4_override": {
+                    "type": "string"
+                },
+                "ipv6_override": {
+                    "type": "string"
+                },
                 "name": {
                     "type": "string"
                 },
@@ -45085,6 +45575,18 @@ const docTemplate = `{
                 },
                 "ip_manual_override": {
                     "type": "boolean"
+                },
+                "ipv4": {
+                    "type": "string"
+                },
+                "ipv4_override": {
+                    "type": "string"
+                },
+                "ipv6": {
+                    "type": "string"
+                },
+                "ipv6_override": {
+                    "type": "string"
                 },
                 "is_quarantined": {
                     "type": "boolean"
@@ -47690,6 +48192,9 @@ const docTemplate = `{
                 "strict_pool": {
                     "type": "boolean"
                 },
+                "target_cname": {
+                    "type": "string"
+                },
                 "ttl": {
                     "type": "integer"
                 },
@@ -48113,6 +48618,9 @@ const docTemplate = `{
                 "jdm_json": {
                     "type": "string"
                 },
+                "policy_id": {
+                    "type": "integer"
+                },
                 "strategy_type": {
                     "type": "string"
                 }
@@ -48132,6 +48640,12 @@ const docTemplate = `{
         "apps_openflare_smartdns.PolicyView": {
             "type": "object",
             "properties": {
+                "cname_targets": {
+                    "type": "array",
+                    "items": {
+                        "type": "string"
+                    }
+                },
                 "config": {
                     "$ref": "#/definitions/apps_openflare_smartdns.PolicyConfig"
                 },
@@ -48271,6 +48785,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/apps_openflare_smartdns.CandidateTrace"
                     }
                 },
+                "cname_target": {
+                    "type": "string"
+                },
                 "exploration_used": {
                     "type": "boolean"
                 },
@@ -48305,6 +48822,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "policy_name": {
+                    "type": "string"
+                },
+                "rcode": {
+                    "type": "string"
+                },
+                "record_type": {
                     "type": "string"
                 },
                 "ttl": {
@@ -48370,6 +48893,9 @@ const docTemplate = `{
         "apps_openflare_smartdns.SimulateInput": {
             "type": "object",
             "properties": {
+                "at_unix": {
+                    "type": "integer"
+                },
                 "client_ip": {
                     "type": "string"
                 },
@@ -48383,7 +48909,7 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "qtype": {
-                    "description": "\"A\" or \"AAAA\"",
+                    "description": "A, AAAA or CNAME",
                     "type": "string"
                 }
             }
@@ -53068,6 +53594,9 @@ const docTemplate = `{
                         "$ref": "#/definitions/apps_openflare_smartdns.CandidateTrace"
                     }
                 },
+                "cname_target": {
+                    "type": "string"
+                },
                 "exploration_used": {
                     "type": "boolean"
                 },
@@ -53102,6 +53631,12 @@ const docTemplate = `{
                     "type": "integer"
                 },
                 "policy_name": {
+                    "type": "string"
+                },
+                "rcode": {
+                    "type": "string"
+                },
+                "record_type": {
                     "type": "string"
                 },
                 "ttl": {
@@ -55163,6 +55698,13 @@ const docTemplate = `{
                 "latest_config_version": {
                     "type": "string"
                 },
+                "listener_families": {
+                    "description": "IPv4 and IPv6, absent on single-address agents.",
+                    "type": "array",
+                    "items": {
+                        "type": "boolean"
+                    }
+                },
                 "name": {
                     "type": "string"
                 },
@@ -55554,6 +56096,13 @@ const docTemplate = `{
                 },
                 "latest_config_version": {
                     "type": "string"
+                },
+                "listener_families": {
+                    "description": "IPv4 and IPv6, absent on single-address agents.",
+                    "type": "array",
+                    "items": {
+                        "type": "boolean"
+                    }
                 },
                 "name": {
                     "type": "string"

@@ -10,6 +10,10 @@ STATE_DIR="/var/lib/openflare-edge"
 INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
+if [[ -r /proc/net/if_inet6 && -r /proc/sys/net/ipv6/bindv6only ]] && [[ $(< /proc/sys/net/ipv6/bindv6only) == 0 ]] && awk '$4 == "00" { found=1; exit } END { exit !found }' /proc/net/if_inet6; then
+  HTTP_LISTEN="[::]:80"
+  TLS_LISTEN="[::]:443"
+fi
 HTTP3_LISTEN=""
 HTTP3_ADVERTISE_PORT=""
 OFC_PEER_PORT="19943"
@@ -39,8 +43,8 @@ Options:
   --repo OWNER/NAME              Release repository (default: Rain-kl/OpenFlare)
   --install-dir DIR              Default: /opt/openflare-edge
   --state-dir DIR                Default: /var/lib/openflare-edge
-  --http-listen ADDR             Default: 0.0.0.0:80
-  --tls-listen ADDR              Default: 0.0.0.0:443; use "none" to disable TLS
+  --http-listen ADDR             Default: wildcard port 80 (dual stack when available)
+  --tls-listen ADDR              Default: wildcard port 443 (dual stack when available); use "none" to disable TLS
   --http3-listen ADDR            Opt-in HTTP/3 UDP listener (requires HTTPS/TCP)
   --http3-advertise-port PORT    Public UDP port for Alt-Svc behind NAT (optional)
   --ofc-peer-port PORT          OFC QUIC UDP listener (default: 19943)
@@ -206,8 +210,15 @@ PACKAGE_DIR="$(find "$TMP_DIR" -mindepth 1 -maxdepth 1 -type d -name "openflare-
 [[ -n "$PACKAGE_DIR" ]] || die "release archive layout is invalid"
 [[ -x "$PACKAGE_DIR/openflare-edge" ]] || die "release binary is not executable"
 (cd "$PACKAGE_DIR" && sha256sum -c SHA256SUMS)
-[[ "$("$PACKAGE_DIR/openflare-edge" config-sync-version 2>/dev/null || true)" == 1 ]] ||
-  die "${VERSION} does not support configuration sync protocol v1"
+sync_stderr="$TMP_DIR/config-sync-version.stderr"
+sync_status=0
+sync_version="$("$PACKAGE_DIR/openflare-edge" config-sync-version 2>"$sync_stderr")" || sync_status=$?
+if [[ "$sync_status" -ne 0 ]]; then
+  sync_err="$(tr '\r\n' '  ' < "$sync_stderr" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+  die "failed to execute ${VERSION} config-sync-version (exit ${sync_status})${sync_err:+: ${sync_err}}"
+fi
+[[ "$sync_version" == 1 ]] ||
+  die "${VERSION} does not support configuration sync protocol v1 (got: ${sync_version})"
 
 mkdir -p "$INSTALL_DIR" "$STATE_DIR"
 exec 9>"$INSTALL_DIR/.install.lock"
@@ -265,7 +276,7 @@ if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
 fi
 
 # Older Edge releases receive this port from the controller's performance resource.
-if [[ "$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null)" == *--ofc-peer-port* ]]; then
+if [[ "$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null || true)" == *--ofc-peer-port* ]]; then
   RUN_ARGS+=(--ofc-peer-port "$OFC_PEER_PORT")
 fi
 

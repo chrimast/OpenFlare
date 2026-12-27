@@ -1,6 +1,8 @@
 # SmartDNS 智能解析
 
-通过权威委派、区域拓扑与节点实时状态实现智能 `A`/`AAAA` 调度，由独立部署的 Rust 权威实例 `openflare-dns` 提供解析服务。
+通过权威委派、区域拓扑与节点实时状态实现智能 `A`/`AAAA` 调度和外部 `CNAME` 分流，由独立部署的 Rust 权威实例 `openflare-dns` 提供解析服务。
+
+同一个域名要在中国大陆直连、海外走 Cloudflare，参见 [普通橙云与 Cloudflare for SaaS 分流配置](./smartdns-cloudflare.md)。
 
 ## 1. 部署与启用
 
@@ -20,17 +22,27 @@
 
 ![DNS 解析指向分组与 SmartDNS 策略绑定](../assets/images/dns-resolution.png)
 
-## 3. 注册商委派与硬性约束
+## 3. 子域委派与接入要求
+
+在托管父域的 DNS 服务商处添加子域的 NS 记录。例如 `example.com` 已由 Cloudflare 托管，只需在该区域委派 `sdns`，保留注册商处的域名服务器设置。
 
 | 约束项 | 说明 |
 | :--- | :--- |
-| NS 主机名位置 | 委派记录中的 NS 主机名必须在被委派子域之外；若使用主域自身 NS，需配置 Glue 记录 |
+| NS 主机名位置 | 建议放在委派子域之外。例如用 `ns1.example.com` 管理 `sdns.example.com`，为 `ns1` 配置仅 DNS 的 A，支持 IPv6 时再加 AAAA |
 | 站点绑定方式 | 将站点域名通过 **仅 DNS**（关闭上游代理）的 `CNAME` 指向被委派子域（如 `www.example.com -> www.edge.example.com`） |
 | 传输协议 | SmartDNS 实例与防火墙必须同时放行 `53/UDP` 与 `53/TCP` |
 | Apex 根域名 | 标准 DNS 不允许根域直接设置 `CNAME`，需依赖注册商 ALIAS/ANAME/CNAME 展平或转用支持厂商的直接托管 |
-| 启用顺序 | 先确认实例在线并通过本地解析验证，再向注册商添加 `NS` 委派记录 |
+| 启用顺序 | 先确认实例在线且能应答委派域的 NS 和 SOA，再向父域添加 `NS` 委派记录 |
+
+### 边缘节点双栈
+
+升级 Edge 后，节点通过心跳分别上报 IPv4、IPv6 和本地监听情况。主控只有 IPv4、仅部署一台双栈 Edge 时也可以同时提供 A 和 AAAA。节点列表显示发现的地址，自动调度只使用 Edge 已监听的地址族。旧版 Edge 沿用原来的单地址。
+
+在 **边缘节点 → 节点列表 → 编辑** 中可分别填写 IPv4 或 IPv6，点击 **恢复自动** 后保存即可清除这一族的手动地址。使用 NAT 或端口转发时可指定外部入口。系统不从公网探测，需自行确认路由、安全组和防火墙允许入站。升级不会改变已有监听配置。
 
 ## 4. 可视化策略教程
+
+修改共享策略的调度规则时，编辑器会显示使用该策略的分组和域名数量。点击 **查看详情** 可按分组查看接入名和成员域名。仅修改名称、描述或画布布局时不显示提示。
 
 ### 建立流程
 
@@ -76,6 +88,27 @@
 
 收到非零 ECS 前缀时，权威实例按报文提供的前缀匹配。只有 `/24` 的查询无法命中 `/32` 单地址规则。查询未携带 ECS 时，权威侧看到的来源通常是递归解析器。
 
+### 部分地区使用外部 CDN
+
+使用 Cloudflare 时，先按 [中国大陆直连，海外走 Cloudflare](./smartdns-cloudflare.md) 配置回源。普通橙云需要验证回源查询命中了哪个分支，SaaS 还要检查自定义主机名与证书的状态。
+
+假设站点是 `www.example.com`，SmartDNS 委派域是 `sdns.example.com`。先在 CDN 绑定站点域名，配置证书和回源，复制厂商提供的目标主机名。回源地址应避开这条解析链。
+
+1. 打开 **调度策略 → 可视化流程**，先按地区或时段分流。每个动作可选节点 IP、CNAME 或 NODATA。选择 **CNAME** 后填入 `abc.cdn.example.net`，TTL 留空就沿用策略值。
+2. 例如中国大陆只返回 A，香港、日本使用双栈，其余地区使用 CDN。先按地区分三支，在中国大陆分支下再判断查询类型。AAAA 接 NODATA，默认接自建节点。香港、日本直接接自建节点，最外层默认接 CNAME。按查询类型分配 CDN 会造成别名缓存冲突，校验时会指出冲突分支。
+3. 点击 **校验决策流**，可以先停用并保存。打开 **决策模拟器**，指定刚保存的策略和预计接入名 `global.sdns.example.com`，输入不同来源 IP。检查 A、AAAA 是否都在 CDN 分支返回同一别名。测试高峰时段可以指定本地时间。
+4. 升级并连接所有参与服务的权威实例后启用策略。在 **DNS 解析 → 指向分组** 选择 SmartDNS 和该策略，加入站点。已有分组可以直接改选策略。所有成员共用接入名，请确认 CDN 已绑定全部成员域名。
+5. 等待实例应用快照。查询站点名的 CNAME 只能看到第一跳。验证分流时直接查询接入名，把下方示例的权威地址和来源地址替换为实际值。
+
+```sh
+dig www.example.com CNAME
+dig @192.0.2.53 global.sdns.example.com A +subnet=203.0.113.5/32
+dig @192.0.2.53 global.sdns.example.com AAAA +subnet=203.0.113.5/32
+dig @192.0.2.53 global.sdns.example.com CNAME +subnet=203.0.113.5/32
+```
+
+自建分支直接查询 CNAME 会得到 NODATA。外部分支只返回一条 CNAME，递归解析器继续向 CDN 查地址。三段记录各自缓存。需要回退时改回原策略，检查快照版本并等待缓存到期。降级前先移除启用策略中的外部 CNAME。
+
 ### 应答数、TTL 与验证
 
 - 主池留空时继承当前策略值，初始值来自 **基本设置**。备用池留空时继承主池设置。最大应答数范围为 `1–16`，TTL 范围为 `10–86400` 秒。
@@ -91,7 +124,7 @@ dig @<SMARTDNS_IP> www.edge.example.com AAAA +subnet=<CLIENT_IP>/<PREFIX> +noall
 
 ## 5. 验证与排错
 
-可在 SmartDNS 控制台右上角点击 **决策模拟器**，输入查询域名与客户端 / ECS IP 实时查看命中策略、候选节点评分过程及最终应答 IP：
+可在 SmartDNS 控制台右上角点击 **决策模拟器**，输入站点域名和客户端 IP。已绑定的域名会自动换成接入名。默认并列查看 A、AAAA，也可单查 CNAME。结果包括命中路径、实际应答、TTL 和可复制的 `dig` 命令。只有节点分支显示候选节点评分。
 
 ![SmartDNS 决策模拟器与候选节点评分明细](../assets/images/smartdns-simulator.png)
 
@@ -104,7 +137,9 @@ dig +trace www.edge.example.com A
 
 | 现象 | 排查方向 |
 | :--- | :--- |
-| 解析超时 / `SERVFAIL` | 确认 `openflare-dns` 进程在线且防火墙同时放行 `53/UDP` 与 `53/TCP` |
+| 解析超时 / `SERVFAIL` | 检查父域委派和 NS 主机的 A、AAAA。只发布 IPv6 时，部分递归解析器可能无法访问。逐个检查权威地址的 `53/UDP` 和 `53/TCP` |
+| 海外解析到 Cloudflare，访问业务域名却报 Error 1000 | 检查 [Cloudflare 分流配置](./smartdns-cloudflare.md)，确认回源查询没有再次指向橙云。用业务域名验证 HTTPS |
+| 实例在线，但无法模拟或启用 CNAME 策略 | 心跳和控制连接相互独立。若启动日志出现 `Could not automatically determine the process-level CryptoProvider`，请更新并重启受影响的权威实例，确认日志出现 `connected SmartDNS control WebSocket`，再运行决策模拟。 |
 | 返回 `NXDOMAIN` | 检查委派域名是否已启用，以及站点路由或全局记录是否已绑定到 SmartDNS |
 | 命中节点与预期不符 | 确认客户端公网 IP 具备 GeoIP/ASN 信息，并检查节点状态或策略过滤条件是否排除了目标节点 |
 | UDP 正常但 TCP 失败 | 确认云安全组与宿主机防火墙允许 `53/TCP`，供大响应包与 `+trace` 降级回退 |

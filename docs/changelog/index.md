@@ -26,10 +26,17 @@ sidebar: false
 
 ### ⚡️ 优化与改进
 
+- MCP 与 `openflare` CLI 新增自定义 SmartDNS 策略控制能力：新增 `openflare_smartdns_policy_save`（`smartdns policy-save`，支持预设策略、`config.graph` 自定义决策流、原始 `jdm_json` 以及 `dry_run` 预校验）与 `openflare_smartdns_policy_delete`（`smartdns policy-delete`，阻止删除默认策略或被 Cloudflare 分组引用的策略）；`openflare_smartdns_policy_list`（`smartdns policies`）汇总返回 `cname_targets`，传入 `policy_id` 时在 `detail` 返回完整 `config`（含决策流图与排除项）便于无损回写（契约操作总数由 94 增至 96）。
+- SmartDNS 可按地区、运营商或时段返回外部 CNAME。修改调度规则时仅显示关联分组和域名数量，点击「查看详情」可展开名单。模拟器可并列查看 A、AAAA 应答，也可单查 CNAME 或指定时间。启用前请先升级并连接全部权威实例。修复新建停用策略可能被自动启用的问题。
+- Edge 可分别上报 IPv4、IPv6 和本地监听情况，支持独立指定和恢复自动地址。同一台双栈节点可同时参与 SmartDNS 的 A 和 AAAA 调度。
+
 - 将 SmartDNS 权威解析与选点求值收敛为 Rust `openflare-dns` 单一实现：移除控制面内嵌 Go DNS 引擎、托管子进程启动逻辑及 `smartdns.*` 启动配置项，解除对存量 `embedded` 实例记录的删除锁定；决策模拟器改为经控制 WebSocket 委派给在线 `openflare-dns` 实例执行（无在线实例或超时返回 `503`），需同步升级主控与独立 `openflare-dns` 实例。
 
 ### 🛠 修复
 
+- 修复 SmartDNS 权威实例通过 HTTPS 连接主控时，心跳正常但控制连接启动失败，导致决策模拟不可用、含 CNAME 的策略无法启用的问题。请更新所有权威实例。
+- 修复 Edge、SmartDNS 与 Tunnel 发布包在 Debian 12（glibc 2.36）等较旧 Linux 系统上因动态链接新版 glibc 而无法安装的问题：三者发布工作流统一改为构建静态链接 musl 的双架构二进制并校验零动态库依赖，对应容器镜像工作流改为直接复用同一构建产物；同时修复各组件安装与更新脚本（及 Edge 自更新校验）吞掉可执行文件退出码与标准错误的问题，启动探测失败时直接输出真实错误原因。
+- 加固自动化发布与清理流水线：预发布标签定时清理改为严格分页拉取 GitHub Releases 且在 API 失败时中止（避免误删正式标签），对未绑定 Release 的正式标签增加活跃构建检查与 24 小时宽限期，并同步在清理标签阶段保留 `compute-v*` 预览版本；Tunnel 手动发布与镜像重建严格校验已有标签且不再覆盖 `latest`；主控 Release 改为在前端、NetIntel 与全平台二进制全部构建成功后再创建并标记为 `Latest`，避免构建中途失败留下空版本。
 - 修复登录与注册表单未使用原生表单语义导致浏览器不提示保存密码、无法自动填充的问题：表单区域改为原生提交并为输入框补充名称属性，回车与点击提交行为保持不变。
 - 更新 `docs` 与 `frontend` 的依赖覆盖配置以修复已知安全漏洞（`dompurify` 至 `3.5.2`、`katex` 至 `0.18.2`、`semver` 至 `6.3.2` / `7.8.6`、`minimatch` 至 `11.0.19`，并锁定 `vite` `7.3.8`、`terser` `5.51.4`，同时从锁文件移除未使用的可选 peer 依赖 `vite` 与 `terser`）。
 - 修复「节点观察」页面延迟指标与健康告警受长连接及慢接口（如大模型推理、WebSocket/SSE）严重拉高并误报警告的问题：改为展示并按样本量阈值判定两段纯网络 RTT——用户到边缘节点 RTT（复用 `tcp_rtt_us`，补齐 P95）与边缘节点到源站回源 RTT（新增 `origin_tcp_rtt_us`，需同步升级 Edge 后采集）；原始完整请求耗时 `request_time_ms` 仍保留于访问日志用于排障。
