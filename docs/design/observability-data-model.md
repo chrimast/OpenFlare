@@ -27,7 +27,7 @@ NodePayload (schema_version=2, engine="pingora")
 
 ### 2.1 顶层 `NodePayload`
 
-注册与 HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）双向使用 v3。注册返回 `node_id`、`agent_token` 和 `name`，心跳不再回传整条节点记录。旧版和混合格式会被拒绝，升级前请[统一准备各组件](../deployment/upgrade.md#edge-上报协议-v3)。
+注册与 HTTP 心跳（`POST /api/v1/agent/nodes/heartbeat`）双向使用 v3。注册返回 `node_id`、`agent_token` 和 `name`，心跳不再回传整条节点记录。旧版和混合格式会被拒绝，升级前请[统一准备各组件](../changelog/upgrade/v4.4.0.md#edge-上报协议-v3)。
 
 | 字段 | 类型 | 语义 |
 | :--- | :--- | :--- |
@@ -37,7 +37,7 @@ NodePayload (schema_version=2, engine="pingora")
 | `current_version` / `latest_config_version` | `string` | 当前正在服务的健康配置修订与最新观测修订 |
 | `engine` / `contract_version` / `config_sync_version` | `string` / `int` | 运行引擎（`pingora`）、配置契约版本（`4`）与同步版本（`1`） |
 | `edge_update_supported` / `edge_update_ready` | `bool` | 是否具备自更新条件及新版本就绪确认 |
-| `last_error` | `string` | 最近配置应用或运行错误信息 |
+| `last_error` | `string` | 最近一次站点配置同步错误，不混入程序升级结果 |
 | `edge_status` / `edge_message` | `string` | 保存边缘网关最新健康态（`healthy` / `unhealthy` / `unknown`）及说明，仅写主库 `of_nodes` |
 | `profile` | `*NodeSystemProfile` | Komari 对齐主机静态/硬件画像（`of_node_system_profiles`） |
 | `host_metrics` | `*NodeMetricSnapshot` | L3 Komari 对齐主机实时读数与累计计数器 |

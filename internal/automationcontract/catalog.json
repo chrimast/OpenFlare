@@ -3643,6 +3643,20 @@
               "created_at": {
                 "type": "string"
               },
+              "failure": {
+                "properties": {
+                  "attempts": {
+                    "type": "integer"
+                  },
+                  "origin": {
+                    "type": "string"
+                  },
+                  "reason": {
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              },
               "host": {
                 "type": "string"
               },

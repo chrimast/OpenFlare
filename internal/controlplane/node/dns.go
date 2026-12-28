@@ -14,14 +14,18 @@ import (
 	"github.com/Rain-kl/OpenFlare/pkg/logger"
 )
 
+// Address expiry and listener capabilities used for DNS publication.
 const (
+	IPv4Expired    = "ipv4_expired"
 	ListenerReport = "listener_families"
 	ListenerIPv4   = "listener_ipv4"
 	ListenerIPv6   = "listener_ipv6"
 )
 
+// Addresses holds one node address per IP family.
 type Addresses struct{ IPv4, IPv6 string }
 
+// ReportedAddresses returns the latest address reports keyed by node ID for nodes that report listener families.
 func ReportedAddresses(ctx context.Context, nodes []OpenFlareNode) (map[string]Addresses, error) {
 	var ids []string
 	for i := range nodes {
@@ -77,6 +81,7 @@ func (a Addresses) EffectiveAddresses(n *OpenFlareNode, publication bool) Addres
 // DNSCandidate contains the address, status and load limits eligible for DNS publication.
 type DNSCandidate struct {
 	Addresses
+	IPv4Issue, IPv6Issue  string
 	NodeID                string
 	Name                  string
 	IP                    string
@@ -125,7 +130,19 @@ func ListDNSCandidates(ctx context.Context) ([]DNSCandidate, error) {
 		return nil, err
 	}
 	for i := range rows {
-		out[i].Addresses = addresses[rows[i].NodeID].EffectiveAddresses(&rows[i], true)
+		reported := addresses[rows[i].NodeID]
+		candidate := &out[i]
+		candidate.Addresses = reported.EffectiveAddresses(&rows[i], true)
+		if candidate.IPv4 == "" {
+			if rows[i].HasCapability(IPv4Expired) {
+				candidate.IPv4Issue = "ipv4_probe_expired"
+			} else if reported.IPv4 != "" {
+				candidate.IPv4Issue = "ipv4_not_listening"
+			}
+		}
+		if candidate.IPv6 == "" && reported.IPv6 != "" {
+			candidate.IPv6Issue = "ipv6_not_listening"
+		}
 	}
 	tags, err := store.ListRoutingTags(ctx, ids)
 	if err != nil {

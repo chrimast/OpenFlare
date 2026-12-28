@@ -2,6 +2,7 @@
 set -euo pipefail
 
 VERSION=""
+CHANNEL=stable
 SERVER_URL=""
 TOKEN_TYPE="discovery"
 TOKEN=""
@@ -10,10 +11,7 @@ STATE_DIR="/var/lib/openflare-edge"
 INSTALL_DIR="/opt/openflare-edge"
 HTTP_LISTEN="0.0.0.0:80"
 TLS_LISTEN="0.0.0.0:443"
-if [[ -r /proc/net/if_inet6 && -r /proc/sys/net/ipv6/bindv6only ]] && [[ $(< /proc/sys/net/ipv6/bindv6only) == 0 ]] && awk '$4 == "00" { found=1; exit } END { exit !found }' /proc/net/if_inet6; then
-  HTTP_LISTEN="[::]:80"
-  TLS_LISTEN="[::]:443"
-fi
+EXPLICIT_LISTEN=false
 HTTP3_LISTEN=""
 HTTP3_ADVERTISE_PORT=""
 OFC_PEER_PORT="19943"
@@ -30,7 +28,7 @@ usage() {
 OpenFlare Edge Installer
 
 Usage:
-  install-openflare-edge.sh [OPTIONS]
+  install-openflare-edge.sh [canary] [OPTIONS]
 
 Required:
   --server-url URL               OpenFlare Server URL
@@ -39,7 +37,8 @@ Required:
 
 Options:
   --token-type TYPE              discovery or node (default: discovery)
-  --version TAG                  Install a release tag; default is latest
+  canary                         Install the latest published Edge Canary
+  --version TAG                  Install a specific release tag (default: latest stable)
   --repo OWNER/NAME              Release repository (default: Rain-kl/OpenFlare)
   --install-dir DIR              Default: /opt/openflare-edge
   --state-dir DIR                Default: /var/lib/openflare-edge
@@ -114,12 +113,13 @@ while [[ $# -gt 0 ]]; do
     --token) TOKEN="$2"; shift 2 ;;
     --token-file) TOKEN_FILE="$2"; shift 2 ;;
     --token-type) TOKEN_TYPE="$2"; shift 2 ;;
+    canary|--canary) CHANNEL=canary; shift ;;
     --version) VERSION="$2"; shift 2 ;;
     --repo) REPO="$2"; shift 2 ;;
     --install-dir) INSTALL_DIR="$2"; shift 2 ;;
     --state-dir) STATE_DIR="$2"; shift 2 ;;
-    --http-listen) HTTP_LISTEN="$2"; shift 2 ;;
-    --tls-listen) TLS_LISTEN="$2"; shift 2 ;;
+    --http-listen) HTTP_LISTEN="$2"; EXPLICIT_LISTEN=true; shift 2 ;;
+    --tls-listen) TLS_LISTEN="$2"; EXPLICIT_LISTEN=true; shift 2 ;;
     --http3-listen) HTTP3_LISTEN="$2"; shift 2 ;;
     --http3-advertise-port) HTTP3_ADVERTISE_PORT="$2"; shift 2 ;;
     --ofc-peer-port) OFC_PEER_PORT="$2"; shift 2 ;;
@@ -131,6 +131,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+[[ "$CHANNEL" != canary || -z "$VERSION" ]] || die "canary and --version are mutually exclusive"
 [[ "$OFC_PEER_PORT" =~ ^[0-9]{1,5}$ ]] && (( 10#$OFC_PEER_PORT >= 1 && 10#$OFC_PEER_PORT <= 65535 )) || die "invalid OFC UDP port"
 [[ -z "$HTTP3_LISTEN" || "$TLS_LISTEN" != none ]] || die "HTTP/3 requires HTTPS/TCP"
 [[ -z "$HTTP3_ADVERTISE_PORT" || -n "$HTTP3_LISTEN" ]] || die "--http3-advertise-port requires --http3-listen"
@@ -179,14 +180,16 @@ if [[ "$CREATE_SERVICE" == true && "$SYSTEMCTL_AVAILABLE" != true ]]; then
 fi
 
 if [[ -z "$VERSION" ]]; then
-  log "resolving latest stable Edge release from ${REPO}"
+  log "resolving latest ${CHANNEL} Edge release from ${REPO}"
+  tag_pattern='^edge-v[0-9]+(\.[0-9]+){2}$'
+  if [[ "$CHANNEL" == canary ]]; then tag_pattern='^edge-v[0-9]+(\.[0-9]+){2}-canary\.[0-9]+$'; fi
   for ((page = 1; ; page++)); do
     releases_json="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases?per_page=100&page=${page}")"
     mapfile -t release_tags < <(printf '%s' "$releases_json" | sed -nE 's/^[[:space:]]*"tag_name"[[:space:]]*:[[:space:]]*"([^"]+)".*/\1/p')
-    VERSION="$(printf '%s\n' "${release_tags[@]}" | grep -E '^edge-v[0-9]+(\.[0-9]+){2}$' | sort -Vr | sed -n '1p' || true)"
+    VERSION="$(printf '%s\n' "${release_tags[@]}" | grep -E "$tag_pattern" | sort -Vr | sed -n '1p' || true)"
     if [[ -n "$VERSION" || ${#release_tags[@]} -lt 100 ]]; then break; fi
   done
-  [[ -n "$VERSION" ]] || die "no stable Edge release found in ${REPO}"
+  [[ -n "$VERSION" ]] || die "no ${CHANNEL} Edge release found in ${REPO}"
 fi
 is_release_tag "$VERSION" || die "invalid Edge release version"
 RELEASE_JSON="$(curl -fsSL "https://api.github.com/repos/${REPO}/releases/tags/${VERSION}")"
@@ -264,10 +267,17 @@ service_ready() {
     grep -Fq '"binary_version":"'${VERSION#edge-v}'"' "$STATE_DIR/ready.json"
 }
 
-for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$HTTP_LISTEN" "$TLS_LISTEN" "$HTTP3_LISTEN" "$OFFLINE_TLS_KEY_FILE"; do
+for value in "$SERVER_URL" "$INSTALL_TOKEN_FILE" "$STATE_DIR" "$OFFLINE_TLS_KEY_FILE"; do
   [[ "$value" != *[[:space:]\'\"*?\[\]\{\}\$\`\;\&\|\<\>\#]* ]] || die "argument contains unsupported shell or systemd characters: $value"
 done
+for value in "$HTTP_LISTEN" "$TLS_LISTEN" "$HTTP3_LISTEN"; do
+  [[ -z "$value" || "$value" == none || "$value" =~ ^([0-9.]+|\[[0-9a-fA-F:.]+\]):[0-9]+$ ]] || die "invalid listener: $value"
+done
+RUN_HELP="$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null || true)"
 RUN_ARGS=(run --server-url "$SERVER_URL" --token-type "$TOKEN_TYPE" --token-file "$INSTALL_TOKEN_FILE" --state-dir "$STATE_DIR" --http-listen "$HTTP_LISTEN")
+if [[ "$EXPLICIT_LISTEN" == true && "$HTTP_LISTEN" == 0.0.0.0:80 && "$TLS_LISTEN" == 0.0.0.0:443 && "$RUN_HELP" == *--keep-ipv4-listeners* ]]; then
+  RUN_ARGS+=(--keep-ipv4-listeners)
+fi
 if [[ "$TLS_LISTEN" != "none" ]]; then RUN_ARGS+=(--tls-listen "$TLS_LISTEN"); fi
 if [[ -n "$HTTP3_LISTEN" ]]; then RUN_ARGS+=(--http3-listen "$HTTP3_LISTEN"); fi
 if [[ -n "$HTTP3_ADVERTISE_PORT" ]]; then RUN_ARGS+=(--http3-advertise-port "$HTTP3_ADVERTISE_PORT"); fi
@@ -276,7 +286,7 @@ if [[ -n "$OFFLINE_TLS_KEY_FILE" ]]; then
 fi
 
 # Older Edge releases receive this port from the controller's performance resource.
-if [[ "$("$PACKAGE_DIR/openflare-edge" run --help 2>/dev/null || true)" == *--ofc-peer-port* ]]; then
+if [[ "$RUN_HELP" == *--ofc-peer-port* ]]; then
   RUN_ARGS+=(--ofc-peer-port "$OFC_PEER_PORT")
 fi
 
@@ -286,7 +296,7 @@ if [[ "$CREATE_SERVICE" == true && -f /etc/systemd/system/openflare-edge.service
 fi
 if [[ "$CREATE_SERVICE" == true ]]; then chown -hR openflare:openflare "$STATE_DIR"; fi
 mv -Tf -- "$STAGED_BIN" "$BIN"
-rm -f -- "$STATE_DIR/edge-update-next" "$STATE_DIR/edge-update-trial" "$STATE_DIR/edge-update-active"
+rm -f -- "$STATE_DIR/edge-update-next" "$STATE_DIR/edge-update-trial" "$STATE_DIR/edge-update-active" "$STATE_DIR/edge-update.json"
 
 # Migrate installations that stored each release in its own directory.
 if [[ -d "$INSTALL_DIR/releases" && ! -L "$INSTALL_DIR/releases" ]]; then

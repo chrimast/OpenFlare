@@ -76,6 +76,7 @@ func initAPISubsystems(ctx context.Context) {
 		netquality.StartPassiveCollector(ctx)
 	}
 	lifecycle.OnShutdown("smartdns snapshot loop", smartdns.StartSnapshotLoop(ctx))
+	smartdns.WarnIfMisconfigured(ctx)
 	admin_status.RegisterBatchWriterStatsProvider(logwriter.WriterStats)
 	health.RegisterBatchWriterStatsProvider(logwriter.WriterStats)
 	ping.StartScheduler(ctx)

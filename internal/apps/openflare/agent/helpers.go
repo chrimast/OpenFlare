@@ -110,6 +110,7 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 	updateNodeCapability(ctx, node, cpnode.ListenerReport, families != nil)
 	updateNodeCapability(ctx, node, cpnode.ListenerIPv4, families != nil && families[0])
 	updateNodeCapability(ctx, node, cpnode.ListenerIPv6, families != nil && families[1])
+	updateNodeCapability(ctx, node, cpnode.IPv4Expired, families != nil && payload.IPv4ProbeExpired)
 	previousIP := strings.TrimSpace(node.IP)
 	if !node.IPManualOverride {
 		node.IP = strings.TrimSpace(payload.IP)
@@ -136,6 +137,7 @@ func applyNodeRuntime(ctx context.Context, node *cpnode.OpenFlareNode, payload p
 	updateNodeCapability(ctx, node, protocol.ComputeExecutorCapability, payload.ComputeExecutorSupported)
 	report := payload.TunnelIngress
 	updateNodeCapability(ctx, node, protocol.TunnelIngressCapability, report != nil)
+	updateNodeCapability(ctx, node, protocol.TunnelIngressProbeCapability, report != nil && report.ProbeSupported)
 	updateNodeCapability(ctx, node, protocol.ComputeEdgeIngressCapability, report != nil && report.ComputeSupported)
 	node.TunnelIngressLivePort = 0
 	if report != nil && report.Port == node.TunnelIngressPort {

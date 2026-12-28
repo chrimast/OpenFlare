@@ -4,6 +4,7 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from '@testing-library/react';
 import { NextIntlClientProvider } from 'next-intl';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -142,8 +143,12 @@ const sampleFleet: NodeFleetObservability = {
       active_alert_count: 1,
       critical_alert_count: 1,
       warning_alert_count: 0,
-      uptime_percent: 99.0,
+      uptime_percent: 100.0,
       uptime_segments: ['online', 'warning'],
+      uptime_traffic: [
+        { request_count: 100, status_5xx_count: 80 },
+        { request_count: 6900, status_5xx_count: 10 },
+      ],
       request_count: 7000,
       status_4xx_count: 80,
       status_5xx_count: 90,
@@ -181,8 +186,12 @@ const sampleFleet: NodeFleetObservability = {
       active_alert_count: 0,
       critical_alert_count: 0,
       warning_alert_count: 0,
-      uptime_percent: 100.0,
-      uptime_segments: ['online', 'online'],
+      uptime_percent: 50.0,
+      uptime_segments: ['online', 'offline'],
+      uptime_traffic: [
+        { request_count: 3000, status_5xx_count: 17 },
+        { request_count: 2000, status_5xx_count: 1 },
+      ],
       request_count: 5000,
       status_4xx_count: 60,
       status_5xx_count: 18,
@@ -213,7 +222,31 @@ const sampleNodeDetail: NodeObservability = {
   node_id: 'edge-hkg-02',
   profile: null,
   metric_snapshots: [],
-  health_events: [],
+  health_events: [
+    {
+      event_type: 'update_rolled_back',
+      severity: 'warning',
+      status: 'active',
+      message: 'trial failed',
+      metadata_json: JSON.stringify({
+        target_version: '1.3.3-canary.473',
+        running_version: '1.3.3-canary.469',
+      }),
+      first_triggered_at: '2026-12-22T00:00:00Z',
+      last_triggered_at: '2026-12-22T00:20:00Z',
+      reported_at: '2026-12-22T00:20:00Z',
+    },
+    {
+      event_type: 'cpu_spike',
+      severity: 'warning',
+      status: 'resolved',
+      message: 'recovered spike',
+      first_triggered_at: '2026-12-21T22:00:00Z',
+      last_triggered_at: '2026-12-21T22:10:00Z',
+      reported_at: '2026-12-21T22:15:00Z',
+      resolved_at: '2026-12-21T22:15:00Z',
+    },
+  ],
 };
 
 beforeEach(() => {
@@ -225,7 +258,7 @@ afterEach(() => {
 });
 
 describe('NodeObservabilityPageClient (SSE)', () => {
-  it('subscribes via SSE, renders pushed KPIs/table, filters anomalies, and opens live node sheet', () => {
+  it('subscribes via SSE, renders pushed KPIs/table, filters anomalies, and opens live node sheet', async () => {
     const fleetHandlers: Array<{
       onData: (d: NodeFleetObservability) => void;
       onError: (reconnecting?: boolean) => void;
@@ -275,6 +308,31 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     expect(screen.queryByTestId('stream-freshness')).toBeNull();
     expect(screen.getByTestId('stream-status-dot')).toBeTruthy();
 
+    const first = within(screen.getByTestId('fleet-node-row-2')).getByTestId(
+      'uptime-strip',
+    );
+    const second = within(screen.getByTestId('fleet-node-row-5')).getByTestId(
+      'uptime-strip',
+    );
+    const bars = (strip: HTMLElement) =>
+      Array.from(strip.children, (slot) => slot.firstElementChild?.className);
+    expect(bars(first)).toEqual([
+      expect.stringContaining('bg-destructive'),
+      expect.stringContaining('bg-success'),
+    ]);
+    expect(bars(second)).toEqual([
+      expect.stringContaining('bg-warning'),
+      expect.stringContaining('bg-muted-foreground'),
+    ]);
+    fireEvent.focus(first);
+    fireEvent.keyDown(first, { key: 'ArrowLeft' });
+    const detail = await screen.findByTestId('uptime-detail');
+    expect(detail.textContent).toContain('80.00%');
+    expect(detail.textContent).toContain('80/100');
+    fireEvent.keyDown(first, { key: 'ArrowRight' });
+    expect(detail.textContent).toContain('0.14%');
+    fireEvent.blur(first);
+
     // Clicking resource alert KPI shortcut filters to only hk-edge-02
     fireEvent.click(screen.getByTestId('kpi-resource-shortcut'));
     expect(screen.getByTestId('fleet-node-row-2')).toBeTruthy();
@@ -294,13 +352,60 @@ describe('NodeObservabilityPageClient (SSE)', () => {
     expect(screen.getByTestId('fleet-node-row-5')).toBeTruthy();
 
     // Clicking row opens slide-over sheet backed by SSE
+    const table5xxLink = screen.getByTestId('fleet-node-5xx-link-2');
+    const table5xxUrl = new URL(
+      table5xxLink.getAttribute('href') ?? '',
+      'http://localhost',
+    );
+    expect(table5xxUrl.pathname).toBe('/access-logs');
+    expect(table5xxUrl.searchParams.get('node_id')).toBe('edge-hkg-02');
+    expect(table5xxUrl.searchParams.get('status_class')).toBe('5xx');
+    expect(table5xxUrl.searchParams.get('since')).toBe(
+      '2026-12-21T00:30:00.000Z',
+    );
+    expect(table5xxUrl.searchParams.get('until')).toBe(
+      '2026-12-22T00:30:00.000Z',
+    );
+
     fireEvent.click(screen.getByTestId('fleet-node-row-2'));
-    expect(screen.getByTestId('node-observe-sheet')).toBeTruthy();
+    const sheet = screen.getByTestId('node-observe-sheet');
+    expect(sheet).toBeTruthy();
     expect(subNode).toHaveBeenCalledWith(
       2,
       expect.objectContaining({ hours: 24 }),
       expect.any(Object),
     );
+    expect(sheet.querySelector('a[href="/nodes/ping"]')).toBeNull();
+    const sheet5xxLink = within(sheet).getByTestId(
+      'node-observe-5xx-logs-link',
+    );
+    const sheet5xxUrl = new URL(
+      sheet5xxLink.getAttribute('href') ?? '',
+      'http://localhost',
+    );
+    expect(sheet5xxUrl.pathname).toBe('/access-logs');
+    expect(sheet5xxUrl.searchParams.get('node_id')).toBe('edge-hkg-02');
+    expect(sheet5xxUrl.searchParams.get('status_class')).toBe('5xx');
+    expect(sheet5xxUrl.searchParams.get('since')).toBe(
+      '2026-12-21T00:30:00.000Z',
+    );
+    expect(sheet5xxUrl.searchParams.get('until')).toBe(
+      '2026-12-22T00:30:00.000Z',
+    );
+    expect(sheet.textContent).toContain(
+      zhCN.nodeObservability.sheet.alertsTitle.replace('{count}', '1'),
+    );
+    expect(sheet.textContent).toContain(zhCN.nodes.obs.updateRolledBack);
+    expect(sheet.textContent).toContain('1.3.3-canary.473');
+    expect(sheet.textContent).toContain('1.3.3-canary.469');
+    expect(sheet.textContent).not.toContain('cpu_spike');
+    const manageEventsLink = within(sheet).getByTestId(
+      'node-observe-manage-events-link',
+    );
+    expect(manageEventsLink.getAttribute('href')).toBe(
+      '/nodes/detail?id=2&tab=proxy#health-events',
+    );
+    expect(manageEventsLink.textContent).toContain('2');
 
     // Pausing live stream closes the fleet SSE connection
     fireEvent.click(screen.getByTestId('fleet-live-switch'));

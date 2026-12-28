@@ -64,6 +64,8 @@ const page: RequestPage = {
       id: '2',
       request_id: other,
       path: '/two',
+      status_code: 502,
+      failure: { reason: 'origin_dns', origin: 'c1:10881', attempts: 2 },
       cache_status: 'MISS',
       detail_state: 'disabled',
     },
@@ -133,6 +135,30 @@ it('round-trips literal field values, rejects ambiguous input, and honors a fixe
   });
   expect(initialRequestSearch('request_id=a').valid).toBe(false);
   expect(initialRequestSearch('since=2026-12-10T15:00:00Z').valid).toBe(false);
+
+  const serverErrors = initialRequestSearch(
+    'node_id=n1&status_class=5xx&since=2026-12-10T15:00:00Z&until=2026-12-11T15:00:00Z',
+  );
+  expect(serverErrors.valid).toBe(true);
+  const serverErrorQuery = requestQuery(
+    serverErrors.clauses,
+    serverErrors.window,
+    0,
+  );
+  expect(serverErrorQuery).toMatchObject({
+    node_id: 'n1',
+    status_class: '5xx',
+    since: '2026-12-10T15:00:00Z',
+    until: '2026-12-11T15:00:00Z',
+  });
+  expect(serverErrorQuery).not.toHaveProperty('status_code');
+  expect(parseSearch('status_class:5xx')).toEqual({ status_class: '5xx' });
+  expect(parseSearch('status_class:9xx')).toBeNull();
+  expect(parseSearch('status_code:5xx')).toBeNull();
+  expect(parseSearch('status_code:502 AND status_class:5xx')).toBeNull();
+  expect(initialRequestSearch('status_code=502&status_class=5xx').valid).toBe(
+    false,
+  );
 });
 
 it('keeps rows collapsed until selected and loads protected details only on demand', async () => {
@@ -258,7 +284,11 @@ it('keeps rows collapsed until selected and loads protected details only on dema
   expect(read).toHaveBeenCalledWith(id);
   expect(read).toHaveBeenCalledTimes(1);
   expect(await screen.findByText('{"page":3,"password":"raw"}')).toBeVisible();
-  await user.click(screen.getByRole('button', { name: 'GET /two' }));
+  await user.click(screen.getByTestId(`request-row-toggle-${other}`));
+  const failure = await screen.findByTestId('request-failure');
+  expect(failure).toHaveTextContent(t.failure.origin_dns);
+  expect(failure).toHaveTextContent('c1:10881');
+  expect(failure).toHaveTextContent(t.failure.attempts + '2');
   expect(await screen.findByText(other)).toBeVisible();
   expect(screen.queryByText('{"page":3,"password":"raw"}')).toBeNull();
   await user.click(screen.getByRole('tab', { name: t.payload }));
@@ -540,4 +570,25 @@ it('displays resolved WAF flow, node and attack group names alongside raw identi
   );
   expect(within(typedItem).getByText('严格模式')).toBeVisible();
   expect(within(typedItem).getByText('(12)')).toBeVisible();
+});
+
+it('selects status_class from the sidebar facet and clears exact status_code', async () => {
+  const user = userEvent.setup();
+  const search = vi
+    .spyOn(AccessLogService, 'searchRequests')
+    .mockResolvedValue(page);
+  mount('status_code=502');
+  await screen.findByTestId(`request-row-toggle-${id}`);
+  expect(search).toHaveBeenLastCalledWith(
+    expect.objectContaining({ status_code: 502 }),
+  );
+
+  await user.click(screen.getByTestId('request-facet-status_class'));
+  await user.click(screen.getByTestId('request-facet-choice-status_class-5xx'));
+  await waitFor(() => {
+    expect(search).toHaveBeenLastCalledWith(
+      expect.objectContaining({ status_class: '5xx' }),
+    );
+  });
+  expect(search.mock.lastCall?.[0]).not.toHaveProperty('status_code');
 });

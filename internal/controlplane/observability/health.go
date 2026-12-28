@@ -42,8 +42,14 @@ func ReconcileHealthEvents(ctx context.Context, nodeID string, events []protocol
 			// The protocol only permits string values in event metadata.
 			metadata, _ = json.Marshal(event.Metadata)
 		}
+		var attemptID string
+		switch kind {
+		case "update_failed", "update_rolled_back", "update_recovery_failed":
+			attemptID = event.Metadata["attempt_id"]
+		}
 		reported[kind] = store.ReportedHealthEvent{
-			Severity: normalizeHealthSeverity(event.Severity), Message: string(message),
+			AttemptID: attemptID,
+			Severity:  normalizeHealthSeverity(event.Severity), Message: string(message),
 			TriggeredAt: triggeredAt, MetadataJSON: string(metadata),
 		}
 	}
@@ -91,4 +97,9 @@ func ListHealthEvents(ctx context.Context, nodeID string, activeOnly bool, limit
 // DeleteHealthEventsByNodeID removes all health events recorded for nodeID.
 func DeleteHealthEventsByNodeID(ctx context.Context, nodeID string) (int64, error) {
 	return store.DeleteHealthEventsByNodeID(ctx, nodeID)
+}
+
+// DeleteResolvedHealthEventsBefore removes resolved health events settled before cutoff.
+func DeleteResolvedHealthEventsBefore(ctx context.Context, cutoff time.Time) (int64, error) {
+	return store.DeleteResolvedHealthEventsBefore(ctx, cutoff)
 }

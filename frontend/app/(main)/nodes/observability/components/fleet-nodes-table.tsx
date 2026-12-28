@@ -33,7 +33,6 @@ import type {
   NodeFleetRange,
   NodeFleetRow,
   NodeFleetThresholds,
-  NodeFleetUptimeSegment,
 } from '@/lib/services/openflare';
 import { cn } from '@/lib/utils';
 
@@ -42,7 +41,9 @@ import {
   formatRelativeTime,
   isWSConnectedLastSeen,
 } from '../../components/node-utils';
+import { FleetUptimeStrip } from './fleet-uptime-strip';
 import {
+  buildNodeAccessLogsHref,
   buildSparklinePolyline,
   type FleetFilterKey,
   type FleetSortKey,
@@ -51,9 +52,9 @@ import {
   formatNumber,
   formatPercentValue,
   getFleetHealthTone,
-  getUptimeSegmentClass,
   isAnomalyNode,
   isResourceAlertNode,
+  requestHealthColors,
 } from './fleet-utils';
 
 function InlineRpsSpark({
@@ -139,10 +140,12 @@ function ResourceBarRow({
 }
 
 export function FleetNodesTable({
+  periods,
   allNodes,
   rows,
   thresholds,
   range,
+  generatedAt,
   filter,
   search,
   sortKey,
@@ -154,10 +157,12 @@ export function FleetNodesTable({
   onClearFilters,
   onInspectNode,
 }: {
+  periods: string[];
   allNodes: NodeFleetRow[];
   rows: NodeFleetRow[];
   thresholds: NodeFleetThresholds;
   range: NodeFleetRange;
+  generatedAt?: string;
   filter: FleetFilterKey;
   search: string;
   sortKey: FleetSortKey;
@@ -204,26 +209,12 @@ export function FleetNodesTable({
     );
   };
 
-  const segmentLabel = (seg: NodeFleetUptimeSegment) => {
-    switch (seg) {
-      case 'online':
-        return t('segmentOnline');
-      case 'warning':
-        return t('segmentWarning');
-      case 'offline':
-        return t('segmentOffline');
-      case 'quarantined':
-        return t('segmentQuarantined');
-      default:
-        return t('segmentUntracked');
-    }
-  };
-
   const uptimeStatusLabel = (node: NodeFleetRow) => {
     if (node.status === 'offline') return t('uptimeOffline');
     if (node.status === 'quarantined') return t('uptimeMaintenance');
-    if (node.uptime_percent == null) return t('uptimePending');
-    return t('uptimeStable');
+    if (node.status === 'pending' || node.uptime_percent == null)
+      return t('uptimePending');
+    return t('segmentOnline');
   };
 
   return (
@@ -456,18 +447,12 @@ export function FleetNodesTable({
                             {uptimeStatusLabel(node)}
                           </span>
                         </div>
-                        <div className='flex h-2.5 items-center gap-0.5'>
-                          {node.uptime_segments.map((seg, idx) => (
-                            <span
-                              key={`${node.node_id}-seg-${idx}`}
-                              title={segmentLabel(seg)}
-                              className={cn(
-                                'h-full min-w-[2px] flex-1 rounded-[2px]',
-                                getUptimeSegmentClass(seg),
-                              )}
-                            />
-                          ))}
-                        </div>
+                        <FleetUptimeStrip
+                          periods={periods}
+                          segments={node.uptime_segments}
+                          traffic={node.uptime_traffic}
+                          thresholds={thresholds}
+                        />
                       </div>
                     </TableCell>
 
@@ -486,19 +471,35 @@ export function FleetNodesTable({
                           <span
                             className={cn(
                               'text-sm font-semibold tabular-nums',
-                              node.success_rate_percent < 99
-                                ? 'text-destructive'
-                                : node.success_rate_percent <
-                                    thresholds.success_rate_slo_pct
-                                  ? 'text-warning'
-                                  : 'text-success',
+                              requestHealthColors(
+                                node.success_rate_percent,
+                                thresholds,
+                              ).text,
                             )}
                           >
                             {formatPercentValue(node.success_rate_percent)}
                           </span>
                           <span className='font-mono text-xs text-muted-foreground tabular-nums'>
-                            5xx: {formatNumber(node.status_5xx_count)} · 4xx:{' '}
-                            {formatCompact(node.status_4xx_count)}
+                            {node.status_5xx_count > 0 ? (
+                              <Link
+                                data-testid={`fleet-node-5xx-link-${node.id}`}
+                                href={buildNodeAccessLogsHref(
+                                  node.node_id,
+                                  range,
+                                  {
+                                    generatedAt,
+                                    statusClass: '5xx',
+                                  },
+                                )}
+                                onClick={(e) => e.stopPropagation()}
+                                className='text-destructive underline-offset-2 hover:underline'
+                              >
+                                5xx: {formatNumber(node.status_5xx_count)}
+                              </Link>
+                            ) : (
+                              <>5xx: {formatNumber(node.status_5xx_count)}</>
+                            )}{' '}
+                            · 4xx: {formatCompact(node.status_4xx_count)}
                           </span>
                         </div>
                       )}

@@ -48,6 +48,12 @@ enum Command {
     Run {
         #[arg(long)]
         upgrade: bool,
+        /// Keep legacy wildcard HTTP and HTTPS listeners on IPv4.
+        #[arg(long)]
+        keep_ipv4_listeners: bool,
+        /// Try dual-stack sockets for wildcard ports behind a port mapping.
+        #[arg(long, conflicts_with = "keep_ipv4_listeners")]
+        auto_dual_stack: bool,
 
         #[arg(long)]
         server_url: String,
@@ -145,6 +151,8 @@ fn main() -> Result<()> {
         }
         Command::Run {
             upgrade,
+            keep_ipv4_listeners,
+            auto_dual_stack,
             server_url,
             token_type,
             token_file,
@@ -163,7 +171,7 @@ fn main() -> Result<()> {
             #[cfg(target_os = "linux")]
             harden_process();
             std::fs::create_dir_all(&state_dir)?;
-            control::update::launch(&state_dir);
+            control::update::launch(&state_dir)?;
             let shared = config::SnapshotStore::open(&state_dir);
             if upgrade && state_dir.join("snapshot.json").exists() && shared.current().is_none() {
                 anyhow::bail!("cannot upgrade without restoring an active configuration");
@@ -196,21 +204,24 @@ fn main() -> Result<()> {
                     "HTTP/3 advertise port requires --http3-listen"
                 );
             }
+            let try_dual_stack =
+                !upgrade && !keep_ipv4_listeners && listeners.auto_dual_stack(auto_dual_stack);
             let spool = telemetry::AccessLogSpool::persistent(&state_dir);
-            let control = control::Runtime::new(
+            let mut control = control::Runtime::new(
                 server_url,
                 token_type,
                 token_file,
                 state_dir.clone(),
                 shared.clone(),
                 spool.clone(),
-                listeners.clone(),
+                listeners,
             )?
             .with_key_ring(keys.clone())
             .with_offline_tls(offline_tls)
             .with_initial_ofc_port(ofc_peer_port)
             .with_host_fingerprint(host_fingerprint)
             .with_compute_executor(compute_control_socket, compute_invoke_socket)?;
+            let listeners = control.startup_listeners(try_dual_stack).clone();
             let (access_logs, log_writer) = telemetry::AccessLogBuffer::start(spool)?;
             let reload = proxy::run_server(
                 proxy::DataPlaneState {

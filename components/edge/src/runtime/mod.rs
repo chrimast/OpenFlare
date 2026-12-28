@@ -53,6 +53,34 @@ impl Listeners {
         })
     }
 
+    pub(crate) fn auto_dual_stack(&self, mapped: bool) -> bool {
+        let Some(tls) = self.tls else { return false };
+        let wildcard = std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED);
+        self.http.ip() == wildcard
+            && tls.ip() == wildcard
+            && (mapped || (self.http.port() == 80 && tls.port() == 443))
+    }
+
+    pub(crate) fn try_dual_stack(&mut self) -> std::io::Result<()> {
+        use socket2::{Domain, Socket, Type};
+        let bind = |port| -> std::io::Result<_> {
+            let addr = SocketAddr::from(([0u16; 8], port));
+            let socket = Socket::new(Domain::IPV6, Type::STREAM, None)?;
+            socket.set_reuse_address(true)?;
+            socket.set_only_v6(false)?;
+            socket.bind(&addr.into())?;
+            socket.listen(1)?;
+            Ok((addr, socket))
+        };
+        // Test both ports together before changing the addresses used by Pingora and readiness.
+        let Some(https) = self.tls else { return Ok(()) };
+        let (http, _http_socket) = bind(self.http.port())?;
+        let (tls, _tls_socket) = bind(https.port())?;
+        self.http = http;
+        self.tls = Some(tls);
+        Ok(())
+    }
+
     pub(crate) fn covers(&self, ip: std::net::IpAddr, v6_only: bool) -> bool {
         [Some(self.http), self.tls]
             .into_iter()
@@ -181,9 +209,9 @@ pub async fn announce_ready(
             Err(error) => return Err(error),
         }
     }
-    crate::control::update::confirm(state_dir)?;
+    // Keep the last working executable until the notify socket accepts readiness.
     notify_systemd()?;
-    Ok(())
+    crate::control::update::confirm(state_dir)
 }
 
 #[cfg(target_os = "linux")]

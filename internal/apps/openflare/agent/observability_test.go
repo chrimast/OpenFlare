@@ -69,6 +69,33 @@ func TestAccessDetailStateIsOptionalMetadata(t *testing.T) {
 	require.NotContains(t, string(b), "DetailState")
 }
 
+func TestAccessFailureProjection(t *testing.T) {
+	var logs []protocol.NodeAccessLog
+	require.NoError(t, json.Unmarshal([]byte(`[
+        {"status_code":502,"failure":{"reason":"origin_dns","origin":"c1:10881","attempts":2}},
+        {"status_code":503,"failure":{"reason":"origin_response","origin":"[::1]:8080","attempts":1}},
+        {"status_code":500,"failure":{"reason":"waf_failed","origin":"user:secret@example.org:80/path?token=unsafe"}},
+        {"status_code":502,"failure":{"reason":"raw secret"}},
+        {"status_code":200,"failure":{"reason":"origin_dns","origin":"c1:80"}},
+        {"status_code":502}
+    ]`), &logs))
+	for _, readback := range []bool{false, true} {
+		rows, err := buildAccessRecords(t.Context(), "node", logs, time.Now(), nil, false, readback)
+		require.NoError(t, err)
+		require.Len(t, rows, len(logs))
+		require.Equal(t, "origin_dns", rows[0].ErrorReason)
+		require.Equal(t, "c1:10881", rows[0].ErrorOrigin)
+		require.EqualValues(t, 2, rows[0].OriginAttempts)
+		require.Equal(t, "[::1]:8080", rows[1].ErrorOrigin)
+		require.Equal(t, "waf_failed", rows[2].ErrorReason)
+		require.Empty(t, rows[2].ErrorOrigin)
+		for _, row := range rows[3:] {
+			require.Empty(t, row.ErrorReason)
+			require.Empty(t, row.ErrorOrigin)
+		}
+	}
+}
+
 func TestAccessMethodMetadata(t *testing.T) {
 	const id = "0123456789abcdef0123456789abcdef"
 	for _, tc := range []struct{ raw, want string }{
@@ -112,6 +139,41 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		events, err := observability.ListActiveHealthEvents(ctx)
 		require.NoError(t, err)
 		require.Len(t, events, 1)
+		// Retransmissions preserve an attempt, a new attempt closes its predecessor.
+		rollback := protocol.NodeHealthEvent{
+			EventType: "update_rolled_back", Severity: "warning", TriggeredAtUnix: now.Unix(),
+			Metadata: map[string]string{"attempt_id": "first"},
+		}
+		payload.HealthEvents = append(payload.HealthEvents, rollback)
+		const blockEvent = "test:reject_health_event"
+		writes := conn.Callback().Create()
+		require.NoError(t, writes.Before("gorm:create").Register(blockEvent, func(tx *gorm.DB) {
+			if tx.Statement.Table == "of_node_health_events" {
+				tx.AddError(context.DeadlineExceeded)
+			}
+		}))
+		reply, err := HeartbeatNode(ctx, node, payload)
+		require.NoError(t, writes.Remove(blockEvent))
+		require.NoError(t, err)
+		require.True(t, reply.RetryHealthEvents)
+		for _, attempt := range []string{"first", "first", "second"} {
+			rollback.Metadata["attempt_id"] = attempt
+			reply, err = HeartbeatNode(ctx, node, payload)
+			require.NoError(t, err)
+			require.False(t, reply.RetryHealthEvents)
+		}
+		history, err := observability.ListHealthEvents(ctx, node.NodeID, false, 10)
+		require.NoError(t, err)
+		require.Len(t, history, 3)
+		for _, event := range history {
+			if event.EventType == "sync_error" {
+				require.Equal(t, "active", event.Status)
+			} else if event.Status == "resolved" {
+				require.JSONEq(t, `{"attempt_id":"first"}`, event.MetadataJSON)
+			} else {
+				require.JSONEq(t, `{"attempt_id":"second"}`, event.MetadataJSON)
+			}
+		}
 		// An early wake can resolve an alert without another host sample.
 		payload.HealthEvents = []protocol.NodeHealthEvent{}
 		_, err = HeartbeatNode(ctx, node, payload)
@@ -119,6 +181,17 @@ func TestAccessBatchHeartbeat(t *testing.T) {
 		events, err = observability.ListActiveHealthEvents(ctx)
 		require.NoError(t, err)
 		require.Empty(t, events)
+		// A lost response and restart must not reopen an already resolved event.
+		payload.HealthEvents = []protocol.NodeHealthEvent{rollback}
+		_, err = HeartbeatNode(ctx, node, payload)
+		require.NoError(t, err)
+		history, err = observability.ListHealthEvents(ctx, node.NodeID, false, 10)
+		require.NoError(t, err)
+		require.Len(t, history, 3)
+		for _, event := range history {
+			require.Equal(t, "resolved", event.Status)
+		}
+		payload.HealthEvents = []protocol.NodeHealthEvent{}
 		payload.AccessLogBatches = nil
 		_, err = HeartbeatNode(ctx, node, payload)
 		require.ErrorContains(t, err, errAccessBatchInvalid)

@@ -357,6 +357,8 @@ definitions:
         $ref: '#/definitions/Wavelet_openflare_share_protocol.NodeMetricSnapshot'
       ip:
         type: string
+      ipv4_probe_expired:
+        type: boolean
       last_error:
         type: string
       name:

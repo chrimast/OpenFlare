@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import type { EChartsOption } from 'echarts';
 import ReactECharts from 'echarts-for-react';
+import { ArrowUpRight } from 'lucide-react';
 import { useTranslations } from 'next-intl';
 import { useEffect, useMemo, useState } from 'react';
 
@@ -38,39 +39,31 @@ import {
   formatBytes,
   formatBytesPerSecond,
   formatRelativeTime,
+  getHealthEventLabel,
+  getHealthEventMessage,
   isWSConnectedLastSeen,
 } from '../../components/node-utils';
 import {
+  buildNodeAccessLogsHref,
+  fleetRangeToHours,
   formatBucketTick,
   formatCompact,
   formatLatencyMs,
+  formatNumber,
   formatPercentValue,
   getFleetHealthTone,
 } from './fleet-utils';
 
-function rangeToHours(range: NodeFleetRange): number {
-  switch (range) {
-    case '1h':
-      return 1;
-    case '6h':
-      return 6;
-    case '7d':
-      return 168;
-    case '30d':
-      return 720;
-    default:
-      return 24;
-  }
-}
-
 export function NodeObserveSheet({
   node,
   range,
+  generatedAt,
   live,
   onClose,
 }: {
   node: NodeFleetRow | null;
   range: NodeFleetRange;
+  generatedAt?: string;
   live: boolean;
   onClose: () => void;
 }) {
@@ -91,7 +84,7 @@ export function NodeObserveSheet({
       return;
     }
     const queryOptions = {
-      hours: rangeToHours(range),
+      hours: fleetRangeToHours(range),
       realtime: range === '1h',
       limit: 120,
     };
@@ -321,7 +314,15 @@ export function NodeObserveSheet({
     };
   }, [palette, range, snapshots, t]);
 
-  const activeEvents = detail?.health_events ?? [];
+  const allEvents = detail?.health_events ?? [];
+  const activeEvents = allEvents.filter((ev) => ev.status === 'active');
+  const has5xxErrors = (node?.status_5xx_count ?? 0) > 0;
+  const logsHref = node
+    ? buildNodeAccessLogsHref(node.node_id, range, {
+        generatedAt,
+        statusClass: has5xxErrors ? '5xx' : undefined,
+      })
+    : '/access-logs';
 
   return (
     <Sheet open={node != null} onOpenChange={(open) => !open && onClose()}>
@@ -432,6 +433,32 @@ export function NodeObserveSheet({
                   <div className='rounded-lg border border-dashed bg-card p-3.5'>
                     <div className='mb-2 flex items-center justify-between gap-2 text-xs font-semibold'>
                       <span>{t('trafficTitle')}</span>
+                      <Button
+                        variant={has5xxErrors ? 'dashed' : 'ghost'}
+                        size='xs'
+                        className={cn(
+                          'font-normal',
+                          has5xxErrors &&
+                            'text-destructive hover:text-destructive',
+                        )}
+                        asChild
+                      >
+                        <Link
+                          href={logsHref}
+                          data-testid={
+                            has5xxErrors
+                              ? 'node-observe-5xx-logs-link'
+                              : 'node-observe-access-logs-link'
+                          }
+                        >
+                          {has5xxErrors
+                            ? t('view5xxLogs', {
+                                count: formatNumber(node.status_5xx_count),
+                              })
+                            : t('viewRequestLogs')}
+                          <ArrowUpRight aria-hidden='true' className='size-3' />
+                        </Link>
+                      </Button>
                     </div>
                     {trafficSeries.length > 0 ? (
                       <ReactECharts
@@ -528,8 +555,29 @@ export function NodeObserveSheet({
                   </div>
 
                   <div className='rounded-lg border border-dashed bg-card p-3.5'>
-                    <div className='mb-2.5 text-xs font-semibold'>
-                      {t('alertsTitle', { count: activeEvents.length })}
+                    <div className='mb-2.5 flex items-center justify-between gap-2 text-xs font-semibold'>
+                      <span>
+                        {t('alertsTitle', { count: activeEvents.length })}
+                      </span>
+                      {allEvents.length > 0 ? (
+                        <Button
+                          variant='ghost'
+                          size='xs'
+                          className='font-normal text-muted-foreground hover:text-foreground'
+                          asChild
+                        >
+                          <Link
+                            href={`/nodes/detail?id=${node.id}&tab=proxy#health-events`}
+                            data-testid='node-observe-manage-events-link'
+                          >
+                            {t('manageEvents', { count: allEvents.length })}
+                            <ArrowUpRight
+                              aria-hidden='true'
+                              className='size-3'
+                            />
+                          </Link>
+                        </Button>
+                      ) : null}
                     </div>
                     {activeEvents.length === 0 ? (
                       <p className='text-xs text-muted-foreground'>
@@ -544,10 +592,6 @@ export function NodeObserveSheet({
                               : ev.severity === 'warning'
                                 ? 'warning'
                                 : 'info';
-                          const statusLabel =
-                            ev.status === 'resolved'
-                              ? t('statusResolved')
-                              : t('statusActive');
                           return (
                             <div
                               key={`${ev.event_type}-${ev.reported_at}-${idx}`}
@@ -555,14 +599,14 @@ export function NodeObserveSheet({
                             >
                               <div className='flex flex-wrap items-center justify-between gap-2'>
                                 <span className='font-medium text-foreground'>
-                                  {ev.event_type}
+                                  {getHealthEventLabel(ev, tn)}
                                 </span>
                                 <StatusBadge tone={tone}>
-                                  {statusLabel}
+                                  {t('statusActive')}
                                 </StatusBadge>
                               </div>
-                              <p className='text-muted-foreground'>
-                                {ev.message}
+                              <p className='wrap-anywhere text-muted-foreground'>
+                                {getHealthEventMessage(ev, tn)}
                               </p>
                             </div>
                           );
@@ -579,9 +623,6 @@ export function NodeObserveSheet({
                 {live ? t('hint') : t('hintPaused')}
               </span>
               <div className='flex items-center gap-2'>
-                <Button variant='dashed' size='sm' asChild>
-                  <Link href='/nodes/ping'>{t('openPing')}</Link>
-                </Button>
                 <Button size='sm' asChild>
                   <Link href={`/nodes/detail?id=${node.id}`}>
                     {t('openDetail')}

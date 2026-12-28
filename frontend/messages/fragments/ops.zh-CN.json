@@ -425,7 +425,7 @@
       "computeScriptHint": "在目标主机执行此命令。首次安装使用上方地址和令牌。已安装时，命令按所选版本更新并重启服务，沿用现有配置。",
       "canaryVersion": "Canary",
       "edgeTitle": "边缘节点部署",
-      "edgeDesc": "使用 Agent Token 将边缘节点接入控制端。",
+      "edgeDesc": "Linux 安装脚本和 Docker 镜像默认跟随主控的发布渠道，可在下方切换。",
       "edgeScriptLabel": "本地部署（OpenFlare Edge / Linux）",
       "edgeScriptHint": "迁移现有边缘节点时，先发布 OpenFlare Edge 配置并停止旧服务。使用原 Agent Token 安装后，控制端会自动切换节点引擎。",
       "edgeDockerHint": "更新时先拉取所选版本的最新镜像，再移除现有容器并重新启动。复用数据卷可保留节点身份和已同步的配置。",
@@ -448,7 +448,6 @@
       "serverUrlHint": "部署脚本和容器将使用此地址连接 OpenFlare 控制端。",
       "deploymentVersion": "部署版本",
       "stableVersion": "正式版",
-      "developmentVersion": "开发版",
       "noToken": "节点尚未生成接入 Token，请稍后刷新。",
       "needServerUrl": "请填写有效的 Server URL 以生成部署命令。"
     },
@@ -630,6 +629,12 @@
       "totalMemory": "总内存",
       "totalStorage": "总存储",
       "reportedAt": "上报时间",
+      "updateFailed": "Edge 升级失败",
+      "updateRolledBack": "Edge 已回滚",
+      "updateRecoveryFailed": "Edge 恢复失败",
+      "syncError": "配置同步失败",
+      "rollbackVersions": "版本 {target} 未就绪，已恢复到 {running}。",
+      "updateVersions": "目标版本 {target}，运行版本 {running}。{message}",
       "eventsTitle": "健康事件时间线",
       "eventsDesc": "保留活跃与已恢复事件，用于评估节点运行状态。",
       "cleanupLogs": "清理日志",
@@ -1061,7 +1066,7 @@
       "noOffline": "零掉线",
       "quarantinedCount": "{count} 隔离",
       "noQuarantined": "无隔离",
-      "uptimeSub": "{range} 心跳连续性",
+      "uptimeSub": "{range} 在线状态与 5xx",
       "successTitle": "请求成功率",
       "sloBadge": "SLO {value}%",
       "sloMet": "达标",
@@ -1114,7 +1119,7 @@
     },
     "table": {
       "title": "节点健康观察列表",
-      "description": "按异常严重度排序，点击行查看详情。",
+      "description": "5xx 占比越高，时间格由绿转橙、再转红。灰色表示离线。健康状态中的错误率与延迟仅按近 1 小时判定。悬停查看时段数据，点击行查看节点详情。",
       "searchPlaceholder": "搜索节点名、ID、IP 或区域…",
       "filters": {
         "all": "全部",
@@ -1154,12 +1159,13 @@
       "wsConnected": "WS 已连接",
       "noTraffic": "无流量接入",
       "noSample": "无采样",
-      "uptimeStable": "稳定",
+      "timeline": "在线状态与 5xx 占比，按左右方向键查看各时段",
       "uptimeOffline": "中断",
       "uptimeMaintenance": "维护",
       "uptimePending": "待观测",
+      "segmentErrors": "5xx {rate}（{errors}/{requests}）",
       "segmentOnline": "在线",
-      "segmentWarning": "告警/高水位",
+      "segmentWarning": "在线 · 资源告警",
       "segmentOffline": "离线",
       "segmentQuarantined": "隔离维护",
       "segmentUntracked": "未纳管",
@@ -1187,9 +1193,9 @@
       "memory_warning": "内存 ≥75%",
       "storage_critical": "磁盘 ≥90%",
       "storage_warning": "磁盘 ≥75%",
-      "error_rate_critical": "5xx ≥1%",
-      "error_rate_warning": "成功率低于 SLO",
-      "latency_high": "网络延迟偏高"
+      "error_rate_critical": "近 1 小时 5xx ≥1%",
+      "error_rate_warning": "近 1 小时成功率低于 SLO",
+      "latency_high": "近 1 小时网络延迟偏高"
     },
     "states": {
       "loadingTitle": "正在订阅节点实时观测流…",
@@ -1203,8 +1209,10 @@
       "resourceTitle": "实时资源曲线（CPU / 内存）",
       "snapshotTitle": "实时性能与连接快照",
       "alertsTitle": "活跃健康事件 ({count})",
+      "manageEvents": "管理全部 ({count})",
+      "view5xxLogs": "查看 5xx 日志 ({count})",
+      "viewRequestLogs": "查看请求日志",
       "noAlerts": "当前无活跃健康告警事件。",
-      "openPing": "延迟检测",
       "openDetail": "打开节点详情",
       "hint": "SSE 实时推送中 · 按 Esc 关闭",
       "hintPaused": "推送已暂停 · 按 Esc 关闭",
@@ -1230,8 +1238,7 @@
       "severityCritical": "严重",
       "severityWarning": "警告",
       "severityInfo": "信息",
-      "statusActive": "活跃",
-      "statusResolved": "已恢复"
+      "statusActive": "活跃"
     }
   }
 }

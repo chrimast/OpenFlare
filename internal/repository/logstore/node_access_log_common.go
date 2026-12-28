@@ -83,6 +83,7 @@ func toNodeAccessLogFilter(query model.OpenFlareAccessLogQuery) analyticsmodel.N
 		Hosts:           query.Hosts,
 		Path:            query.Path,
 		StatusCode:      query.StatusCode,
+		StatusClass:     query.StatusClass,
 		Since:           query.Since,
 		Until:           query.Until,
 		Page:            query.Page,
@@ -226,6 +227,10 @@ func buildNodeAccessLogFilterWithDialect(f analyticsmodel.NodeAccessLogFilter, d
 		parts = append(parts, "status_code = ?")
 		args = append(args, f.StatusCode)
 	}
+	if f.StatusClass >= 1 && f.StatusClass <= 5 {
+		parts = append(parts, "status_code >= ? AND status_code < ?")
+		args = append(args, f.StatusClass*100, (f.StatusClass+1)*100)
+	}
 	parts, args = appendAccessWindow(parts, args, f, d)
 	if len(parts) == 0 {
 		return d.emptyClause, nil
@@ -319,6 +324,9 @@ func toAnalyticsNodeAccessLog(record *model.OpenFlareAccessLog) analyticsmodel.N
 		ClientASN:      record.ClientASN,
 		TCPRTTUs:       record.TCPRTTUs,
 		OriginTCPRTTUs: record.OriginTCPRTTUs,
+		ErrorReason:    record.ErrorReason,
+		ErrorOrigin:    record.ErrorOrigin,
+		OriginAttempts: record.OriginAttempts,
 		CreatedAt:      record.CreatedAt,
 	}
 }
@@ -372,6 +380,9 @@ func fromAnalyticsNodeAccessLogs(rows []analyticsmodel.NodeAccessLog) []*model.O
 			ClientASN:      row.ClientASN,
 			TCPRTTUs:       row.TCPRTTUs,
 			OriginTCPRTTUs: row.OriginTCPRTTUs,
+			ErrorReason:    row.ErrorReason,
+			ErrorOrigin:    row.ErrorOrigin,
+			OriginAttempts: row.OriginAttempts,
 			CreatedAt:      row.CreatedAt,
 		}
 	}

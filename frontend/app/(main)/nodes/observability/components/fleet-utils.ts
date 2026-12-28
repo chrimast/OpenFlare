@@ -3,7 +3,7 @@ import type {
   NodeFleetHealthState,
   NodeFleetRange,
   NodeFleetRow,
-  NodeFleetUptimeSegment,
+  NodeFleetThresholds,
 } from '@/lib/services/openflare';
 
 export type FleetFilterKey = 'all' | 'anomaly' | 'resource' | 'offline';
@@ -22,6 +22,47 @@ export const FLEET_RANGES: readonly NodeFleetRange[] = [
   '7d',
   '30d',
 ];
+
+export function fleetRangeToHours(range: NodeFleetRange): number {
+  switch (range) {
+    case '1h':
+      return 1;
+    case '6h':
+      return 6;
+    case '7d':
+      return 168;
+    case '30d':
+      return 720;
+    default:
+      return 24;
+  }
+}
+
+export function buildNodeAccessLogsHref(
+  nodeId: string,
+  range: NodeFleetRange,
+  options?: {
+    generatedAt?: string;
+    statusClass?: '1xx' | '2xx' | '3xx' | '4xx' | '5xx';
+  },
+): string {
+  const params = new URLSearchParams({ node_id: nodeId });
+  if (options?.statusClass) {
+    params.set('status_class', options.statusClass);
+  }
+  const parsed = options?.generatedAt
+    ? Date.parse(options.generatedAt)
+    : Number.NaN;
+  if (Number.isFinite(parsed)) {
+    const until = new Date(parsed);
+    const since = new Date(
+      until.getTime() - fleetRangeToHours(range) * 3_600_000,
+    );
+    params.set('since', since.toISOString());
+    params.set('until', until.toISOString());
+  }
+  return `/access-logs?${params.toString()}`;
+}
 
 export function formatNumber(value: number | null | undefined): string {
   if (value == null || !Number.isFinite(value)) return '—';
@@ -73,19 +114,20 @@ export function getFleetHealthTone(state: NodeFleetHealthState): StatusTone {
   }
 }
 
-export function getUptimeSegmentClass(segment: NodeFleetUptimeSegment): string {
-  switch (segment) {
-    case 'online':
-      return 'bg-success/75';
-    case 'warning':
-      return 'bg-warning/85';
-    case 'offline':
-      return 'bg-destructive/90';
-    case 'quarantined':
-      return 'bg-info/60';
-    case 'untracked':
-      return 'bg-muted';
-  }
+const requestColors = {
+  healthy: { text: 'text-success', bar: 'h-2 bg-success/80' },
+  warning: { text: 'text-warning', bar: 'h-2.5 bg-warning' },
+  critical: { text: 'text-destructive', bar: 'h-3 bg-destructive' },
+};
+
+export function requestHealthColors(
+  success: number,
+  thresholds: NodeFleetThresholds,
+) {
+  if (success < (thresholds.success_rate_critical_pct ?? 99))
+    return requestColors.critical;
+  if (success < thresholds.success_rate_slo_pct) return requestColors.warning;
+  return requestColors.healthy;
 }
 
 export function isResourceAlertNode(

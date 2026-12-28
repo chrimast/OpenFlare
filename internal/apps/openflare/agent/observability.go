@@ -8,6 +8,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -96,22 +98,23 @@ func submitAccessBatches(ctx context.Context, node *cpnode.OpenFlareNode, payloa
 }
 
 // Access logs have their own receipt path; host metrics never wait for it.
-func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) {
+func persistHeartbeatObservability(ctx context.Context, node *cpnode.OpenFlareNode, payload protocol.NodePayload, reportedAt time.Time) (factsStored bool) {
 	if node == nil || strings.TrimSpace(node.NodeID) == "" {
-		return
+		return false
 	}
 	nodeID := node.NodeID
 	if payload.Profile == nil && payload.HostMetrics == nil && payload.HealthEvents == nil {
-		return
+		return true
 	}
 	if err := orchestrator.PersistHeartbeatFacts(ctx, nodeID, payload.Profile, payload.HealthEvents, reportedAt); err != nil {
 		zap.L().Error("persist heartbeat observability failed", zap.String("node_id", nodeID), zap.Error(err))
-		return
+		return false
 	}
 
 	if err := observability.RecordHostMetrics(ctx, nodeID, payload.HostMetrics, reportedAt); err != nil {
 		zap.L().Error("persist metric snapshot failed", zap.String("node_id", nodeID), zap.Error(err))
 	}
+	return true
 }
 
 // All batches on this heartbeat share one lazy publication lookup.
@@ -185,6 +188,9 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 			TCPRTTUs:       item.TCPRTTUs,
 			OriginTCPRTTUs: item.OriginTCPRTTUs,
 		}
+		if item.Failure != nil && item.StatusCode >= 500 && item.StatusCode < 600 {
+			attachRequestFailure(record, item.Failure)
+		}
 		attachRequestContext(record, item, normalizedIP, scope)
 		if !readback && qualityEnabled && clientASN > 0 && item.TCPRTTUs > 0 {
 			netquality.RecordPassiveSampleInput(ctx, netquality.PassiveSampleInput{
@@ -208,6 +214,31 @@ func buildAccessRecords(ctx context.Context, nodeID string, logs []protocol.Node
 		records = append(records, record)
 	}
 	return records, nil
+}
+
+// Keep credentials, request paths and arbitrary diagnostic text out of access logs.
+var failureOrigin = regexp.MustCompile(`^([a-zA-Z0-9][a-zA-Z0-9._-]{0,253}|\[[a-fA-F0-9:.]{2,45}\]):([0-9]{1,5})$`)
+
+func attachRequestFailure(record *model.OpenFlareAccessLog, failure *protocol.RequestFailure) {
+	switch failure.Reason {
+	case "origin_dns", "origin_unavailable", "origin_invalid", "origin_response",
+		"origin_refused", "origin_no_route", "origin_connect_timeout", "origin_connect",
+		"origin_tls_timeout", "origin_tls", "origin_certificate", "origin_read_timeout",
+		"origin_write_timeout", "origin_read", "origin_write", "origin_closed",
+		"origin_protocol", "origin_failed", "compute_response", "compute_timeout",
+		"compute_unavailable", "tunnel_unavailable", "edge_config", "default_site",
+		"edge_tls", "connection_limit", "waf_response", "waf_failed", "waf_capacity",
+		"challenge_unavailable", "cache_miss", "pages_unavailable", "edge_response", "edge_internal":
+		record.ErrorReason = failure.Reason
+	default:
+		return
+	}
+	if match := failureOrigin.FindStringSubmatch(failure.Origin); match != nil {
+		if port, err := strconv.ParseUint(match[2], 10, 16); err == nil && port != 0 {
+			record.ErrorOrigin = failure.Origin
+			record.OriginAttempts = failure.Attempts
+		}
+	}
 }
 
 // A partial or old report can still contribute to traffic totals. Never invent

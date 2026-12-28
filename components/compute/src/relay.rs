@@ -6,12 +6,12 @@ use http::{header, Method, Request, Response, StatusCode};
 use hyper::body::Incoming;
 use openflare_compute_call::{has_call_headers, Verifier};
 use openflare_rathole_client::{
-    format_host_port, probe_noise, AttachmentChallenger, RatholeClientPool,
+    format_host_port, probe_noise, AttachmentChallenger, ProbeSchedule, RatholeClientPool,
     RatholeClientServiceSpec, RatholeRelaySpec,
 };
 use reqwest::Url;
 use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -49,6 +49,8 @@ pub(crate) struct RelayCandidate {
     pub(crate) transport_port: u16,
     #[serde(default)]
     pub(crate) supported_transports: Vec<String>,
+    #[serde(default)]
+    pub(crate) probe_supported: bool,
     #[serde(default)]
     pub(crate) noise_public_key: String,
     #[serde(default)]
@@ -133,6 +135,51 @@ pub(crate) struct RelayAgent {
     state: Mutex<RelayRuntimeState>,
 }
 
+type CandidateKey = Vec<(u64, String, u16, String, bool, bool)>;
+
+fn candidate_key(candidates: &[RelayCandidate]) -> CandidateKey {
+    let mut key: CandidateKey = candidates
+        .iter()
+        .map(|c| {
+            (
+                c.id,
+                c.public_addr.clone(),
+                c.transport_port,
+                c.noise_public_key.clone(),
+                c.probe_supported,
+                c.draining,
+            )
+        })
+        .collect();
+    key.sort();
+    key
+}
+
+fn compute_fully_healthy(
+    candidates: &[RelayCandidate],
+    attachments: &[RelayAttachmentGrant],
+    max_relays: usize,
+) -> bool {
+    let eligible = candidates.iter().filter(|c| !c.draining).count();
+    let target = max_relays.min(eligible);
+    target > 0 && attachments.iter().filter(|grant| grant.verified).count() >= target
+}
+
+fn update_compute_rtts(
+    cache: &mut HashMap<u64, i64>,
+    all_candidates: &[RelayCandidate],
+    probed_ids: &[u64],
+    samples: &[(u64, i64)],
+) {
+    cache.retain(|id, _| all_candidates.iter().any(|c| c.id == *id));
+    for id in probed_ids {
+        cache.remove(id);
+    }
+    for (relay_id, rtt) in samples {
+        cache.insert(*relay_id, *rtt);
+    }
+}
+
 struct RelayRuntimeState {
     rtts: HashMap<u64, i64>,
     grants: Vec<RelayAttachmentGrant>,
@@ -141,6 +188,9 @@ struct RelayRuntimeState {
     last_reason: String,
     active: bool,
     challenger: AttachmentChallenger,
+    probe_schedule: ProbeSchedule,
+    last_probe_key: Option<CandidateKey>,
+    last_verified_ids: HashSet<u64>,
     probe_cursor: usize,
 }
 
@@ -169,6 +219,9 @@ impl RelayAgent {
                 last_reason: String::new(),
                 active: false,
                 challenger: AttachmentChallenger::default(),
+                probe_schedule: ProbeSchedule::default(),
+                last_probe_key: None,
+                last_verified_ids: HashSet::new(),
                 probe_cursor: 0,
             }),
         }
@@ -213,6 +266,9 @@ impl RelayAgent {
             }
             state.active = false;
             state.challenger = AttachmentChallenger::default();
+            state.probe_schedule = ProbeSchedule::default();
+            state.last_probe_key = None;
+            state.last_verified_ids.clear();
             state.grants.clear();
             state.last_negotiate_at = None;
             state.last_reason = directive.relay_reason;
@@ -222,38 +278,68 @@ impl RelayAgent {
         let ingress_addr = self.ensure_ingress().await?;
         let max_relays = directive.max_relay_paths.clamp(1, DEFAULT_MAX_RELAYS);
         let edge_ingress = directive.relay_reason == "edge_ingress";
-        let candidates = if edge_ingress {
-            let (mut attached, pending): (Vec<_>, Vec<_>) = directive
-                .candidate_relays
-                .into_iter()
-                .partition(|candidate| {
-                    directive
-                        .attachments
-                        .iter()
-                        .any(|grant| grant.relay_id == candidate.id)
-                });
-            if !pending.is_empty() {
-                let mut state = self.state.lock().await;
-                let count = (max_relays.saturating_sub(attached.len()) + 1).min(pending.len());
-                let challenger = state.challenger.pending();
-                if let Some(next) = pending
-                    .iter()
-                    .find(|candidate| count == 1 && Some(candidate.id) == challenger)
-                {
-                    attached.push(next.clone());
-                } else {
-                    let start = state.probe_cursor % pending.len();
-                    attached.extend(pending.iter().cycle().skip(start).take(count).cloned());
-                    state.probe_cursor = (start + count) % pending.len();
-                }
-            }
-            attached
-        } else {
-            directive.candidate_relays
-        };
-        let probed = probe_relays(&candidates).await;
-        {
+        let key = candidate_key(&directive.candidate_relays);
+        let current_verified: HashSet<u64> = directive
+            .attachments
+            .iter()
+            .filter(|grant| grant.verified)
+            .map(|grant| grant.relay_id)
+            .collect();
+        let fully_healthy =
+            compute_fully_healthy(&directive.candidate_relays, &directive.attachments, max_relays);
+        let should_probe = {
             let mut state = self.state.lock().await;
+            let changed = state.last_probe_key.as_ref() != Some(&key)
+                || state.last_reason != directive.relay_reason;
+            let lost_verified = state
+                .last_verified_ids
+                .iter()
+                .any(|id| !current_verified.contains(id));
+            state.last_verified_ids = current_verified;
+            state.probe_schedule.should_probe(
+                changed,
+                !state.active || lost_verified,
+                fully_healthy,
+                Instant::now(),
+            )
+        };
+
+        let probed = if should_probe {
+            let all_candidates = directive.candidate_relays.clone();
+            let candidates = if edge_ingress {
+                let (mut attached, pending): (Vec<_>, Vec<_>) = directive
+                    .candidate_relays
+                    .into_iter()
+                    .partition(|candidate| {
+                        directive
+                            .attachments
+                            .iter()
+                            .any(|grant| grant.relay_id == candidate.id)
+                    });
+                if !pending.is_empty() {
+                    let mut state = self.state.lock().await;
+                    let count = (max_relays.saturating_sub(attached.len()) + 1).min(pending.len());
+                    let challenger = state.challenger.pending();
+                    if let Some(next) = pending
+                        .iter()
+                        .find(|candidate| count == 1 && Some(candidate.id) == challenger)
+                    {
+                        attached.push(next.clone());
+                    } else {
+                        let start = state.probe_cursor % pending.len();
+                        attached.extend(pending.iter().cycle().skip(start).take(count).cloned());
+                        state.probe_cursor = (start + count) % pending.len();
+                    }
+                }
+                attached
+            } else {
+                directive.candidate_relays
+            };
+            let probed_ids: Vec<u64> = candidates.iter().map(|c| c.id).collect();
+            let samples = probe_relays(&candidates).await;
+            let mut state = self.state.lock().await;
+            state.probe_schedule.record(!samples.is_empty(), Instant::now());
+            state.last_probe_key = Some(key);
             if !state.active || state.last_reason != directive.relay_reason {
                 tracing::info!(
                     node_id = directive.node_id,
@@ -264,10 +350,24 @@ impl RelayAgent {
             }
             state.last_reason = directive.relay_reason.clone();
             state.active = true;
-            for (relay_id, rtt) in &probed {
-                state.rtts.insert(*relay_id, *rtt);
-            }
-        }
+            update_compute_rtts(&mut state.rtts, &all_candidates, &probed_ids, &samples);
+            samples
+        } else {
+            let state = self.state.lock().await;
+            directive
+                .attachments
+                .iter()
+                .filter(|grant| !edge_ingress || grant.verified)
+                .map(|grant| {
+                    let rtt = state
+                        .rtts
+                        .get(&grant.relay_id)
+                        .copied()
+                        .unwrap_or_else(|| grant.rtt_ms.max(0));
+                    (grant.relay_id, rtt)
+                })
+                .collect()
+        };
 
         let mut ranked = probed;
         if edge_ingress {
@@ -283,18 +383,20 @@ impl RelayAgent {
                     .any(|grant| grant.relay_id == id && grant.verified)
             };
             ranked.sort_by_key(|&(id, rtt)| (!verified(id), rtt, id));
-            let mut state = self.state.lock().await;
-            if let (Some(&worst), Some(&candidate)) =
-                (ranked.get(max_relays - 1), ranked.get(max_relays))
-            {
-                if verified(worst.0)
-                    && !verified(candidate.0)
-                    && state.challenger.observe(candidate, worst)
+            if should_probe {
+                let mut state = self.state.lock().await;
+                if let (Some(&worst), Some(&candidate)) =
+                    (ranked.get(max_relays - 1), ranked.get(max_relays))
                 {
-                    ranked.swap(max_relays - 1, max_relays);
+                    if verified(worst.0)
+                        && !verified(candidate.0)
+                        && state.challenger.observe(candidate, worst)
+                    {
+                        ranked.swap(max_relays - 1, max_relays);
+                    }
+                } else {
+                    state.challenger = AttachmentChallenger::default();
                 }
-            } else {
-                state.challenger = AttachmentChallenger::default();
             }
         }
         let desired_relays: Vec<DesiredRelay> = ranked
@@ -517,6 +619,7 @@ async fn probe_relays(candidates: &[RelayCandidate]) -> Vec<(u64, i64)> {
                 relay.transport_port,
                 &relay.noise_public_key,
                 None,
+                relay.probe_supported,
                 PROBE_TIMEOUT,
             )
             .await?;
@@ -536,4 +639,61 @@ async fn probe_relays(candidates: &[RelayCandidate]) -> Vec<(u64, i64)> {
             .then_with(|| a.0.cmp(&b.0))
     });
     healthy.into_iter().map(|(id, _, rtt)| (id, rtt)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mk_candidate(id: u64, draining: bool) -> RelayCandidate {
+        RelayCandidate {
+            id,
+            public_addr: "192.0.2.1".into(),
+            transport_port: 19944,
+            supported_transports: vec!["noise".into()],
+            probe_supported: true,
+            noise_public_key: "pub".into(),
+            weight: 100,
+            draining,
+        }
+    }
+
+    fn mk_grant(relay_id: u64, verified: bool) -> RelayAttachmentGrant {
+        RelayAttachmentGrant {
+            relay_id,
+            relay_public_id: format!("edge-{relay_id}"),
+            service_name: format!("svc-{relay_id}"),
+            transport: "noise".into(),
+            token: "tok".into(),
+            noise_public_key: "pub".into(),
+            public_addr: "192.0.2.1".into(),
+            transport_port: 19944,
+            verified,
+            rtt_ms: 15,
+        }
+    }
+
+    #[test]
+    fn compute_health_requires_full_target_capacity() {
+        let candidates = vec![mk_candidate(1, false), mk_candidate(2, false), mk_candidate(3, true)];
+        assert!(!compute_fully_healthy(&candidates, &[mk_grant(1, true)], 2));
+        assert!(!compute_fully_healthy(
+            &candidates,
+            &[mk_grant(1, true), mk_grant(2, false)],
+            2
+        ));
+        assert!(compute_fully_healthy(
+            &candidates,
+            &[mk_grant(1, true), mk_grant(2, true)],
+            2
+        ));
+    }
+
+    #[test]
+    fn update_compute_rtts_removes_failed_and_dropped_candidates() {
+        let mut rtts = HashMap::from([(1u64, 10), (2u64, 20), (3u64, 30)]);
+        let all = vec![mk_candidate(1, false), mk_candidate(2, false)];
+        update_compute_rtts(&mut rtts, &all, &[1, 2], &[(1, 12)]);
+        assert_eq!(rtts, HashMap::from([(1u64, 12)]));
+    }
 }

@@ -1,8 +1,13 @@
+import {
+  type InstallChannel,
+  quoteShellArgument,
+} from '@/lib/openflare/edge-install';
 import { getFormattingLocale } from '@/i18n/format';
 import { computeInstancesPath } from '@/lib/navigation/openflare-nav';
 import type {
   ApplyResult,
   EdgeStatus,
+  NodeHealthEvent,
   NodeItem,
   NodeStatus,
 } from '@/lib/services/openflare';
@@ -118,46 +123,8 @@ export function getServerUrl(value: string) {
   return value.trim().replace(/\/+$/, '');
 }
 
-export function getImageTag(version?: string): string {
-  if (!version) {
-    return 'latest';
-  }
-  const v = version.toLowerCase();
-  if (
-    v === 'dev' ||
-    v.includes('alpha') ||
-    v.includes('beta') ||
-    v.includes('rc')
-  ) {
-    return 'beta';
-  }
-  if (v.startsWith('v')) {
-    return version;
-  }
-  return 'latest';
-}
-
-function quoteShellArgument(value: string) {
-  return "'" + value.replaceAll("'", "'\\''") + "'";
-}
-
 export const defaultOFCPeerListenPort = 19943;
 export const defaultTunnelIngressPort = 19944;
-
-export function buildEdgeInstallCommand(
-  serverUrl: string,
-  agentToken: string,
-  ofcPeerPort = defaultOFCPeerListenPort,
-) {
-  return [
-    'curl -fsSL https://raw.githubusercontent.com/Rain-kl/OpenFlare/main/scripts/install-openflare-edge.sh -o install-openflare-edge.sh && \\',
-    'sudo bash install-openflare-edge.sh \\',
-    `  --server-url ${quoteShellArgument(serverUrl)} \\`,
-    `  --ofc-peer-port ${ofcPeerPort} \\`,
-    '  --token-type node \\',
-    `  --token ${quoteShellArgument(agentToken)}`,
-  ].join('\n');
-}
 
 export function buildComputeInstallCommand(
   serverUrl: string,
@@ -179,19 +146,15 @@ export function buildComputeInstallCommand(
 export function buildEdgeDockerInstallCommand(
   serverUrl: string,
   agentToken: string,
-  deploymentVersion?: string,
+  channel: InstallChannel = 'stable',
   ofcPeerPort = defaultOFCPeerListenPort,
   tunnelIngressPort = defaultTunnelIngressPort,
 ) {
-  const tag =
-    deploymentVersion?.trim().toLowerCase() === 'development' ||
-    deploymentVersion?.trim().toLowerCase() === 'canary'
-      ? 'canary'
-      : 'latest';
+  const tag = channel === 'canary' ? 'canary' : 'latest';
   const image = `ghcr.io/rain-kl/openflare-edge:${tag}`;
   return [
-    `docker pull ${image}`,
-    'docker rm -f openflare-edge 2>/dev/null || true',
+    `docker pull ${image} && \\`,
+    '(docker rm -f openflare-edge 2>/dev/null || true) && \\',
     'docker run -d --name openflare-edge --restart unless-stopped \\',
     '  --cap-add=NET_RAW \\',
     `  -p ${ofcPeerPort}:${ofcPeerPort}/udp \\`,
@@ -292,6 +255,43 @@ export function getHealthEventTone(event: {
   return 'info';
 }
 
-export function getHealthEventLabel(event: { event_type: string }) {
-  return event.event_type.replaceAll('_', ' ');
+export function getHealthEventLabel(event: NodeHealthEvent, t: NodeMessageT) {
+  switch (event.event_type) {
+    case 'update_failed':
+      return t('obs.updateFailed');
+    case 'update_rolled_back':
+      return t('obs.updateRolledBack');
+    case 'update_recovery_failed':
+      return t('obs.updateRecoveryFailed');
+    case 'sync_error':
+      return t('obs.syncError');
+    default:
+      return event.event_type;
+  }
+}
+
+export function getHealthEventMessage(event: NodeHealthEvent, t: NodeMessageT) {
+  const message = event.message || t('obs.noMessage');
+  if (!event.event_type.startsWith('update_') || !event.metadata_json) {
+    return message;
+  }
+  try {
+    const meta = JSON.parse(event.metadata_json);
+    const target = meta?.target_version;
+    const running = meta?.running_version;
+    if (
+      typeof running === 'string' &&
+      running &&
+      typeof target === 'string' &&
+      target
+    ) {
+      if (event.event_type === 'update_rolled_back') {
+        return t('obs.rollbackVersions', { target, running });
+      }
+      return t('obs.updateVersions', { target, running, message });
+    }
+  } catch {
+    // Legacy or malformed metadata must not hide the original event.
+  }
+  return message;
 }

@@ -5830,7 +5830,7 @@ const docTemplate = `{
                         "AgentTokenAuth": []
                     }
                 ],
-                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\nschema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。",
+                "description": "上报节点状态、指标、健康事件与可选执行器容量，返回远程控制配置与活跃配置元信息。\nschema_version=3，必须提交 access_log_batches 数组（空闲时为 []）。仅移除 access_log_receipts 中已确认的本次批次。\nretry_health_events 为 true 时，健康事件写入失败，下一次心跳需重报未确认的升级结果。",
                 "consumes": [
                     "application/json"
                 ],
@@ -17569,6 +17569,12 @@ const docTemplate = `{
                         "type": "integer",
                         "description": "HTTP 状态码",
                         "name": "status_code",
+                        "in": "query"
+                    },
+                    {
+                        "type": "string",
+                        "description": "HTTP 状态码段（1xx-5xx），不与 status_code 同时使用",
+                        "name": "status_class",
                         "in": "query"
                     },
                     {
@@ -38191,6 +38197,9 @@ const docTemplate = `{
                 "config": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.ConfigManifest"
                 },
+                "retry_health_events": {
+                    "type": "boolean"
+                },
                 "schema_version": {
                     "type": "integer"
                 },
@@ -46041,6 +46050,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -46674,6 +46686,9 @@ const docTemplate = `{
                 },
                 "detections_truncated": {
                     "type": "boolean"
+                },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
                 },
                 "host": {
                     "type": "string"
@@ -52290,6 +52305,9 @@ const docTemplate = `{
                 "created_at": {
                     "type": "string"
                 },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
+                },
                 "host": {
                     "type": "string"
                 },
@@ -55177,7 +55195,13 @@ const docTemplate = `{
                 "ipv4": {
                     "type": "string"
                 },
+                "ipv4_issue": {
+                    "type": "string"
+                },
                 "ipv6": {
+                    "type": "string"
+                },
+                "ipv6_issue": {
                     "type": "string"
                 },
                 "memory_usage_percent": {
@@ -55439,6 +55463,9 @@ const docTemplate = `{
                 "detections": {
                     "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.DetectionBatch"
                 },
+                "failure": {
+                    "$ref": "#/definitions/github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure"
+                },
                 "forwarded_client_ip": {
                     "type": "boolean"
                 },
@@ -55691,6 +55718,9 @@ const docTemplate = `{
                 },
                 "ip": {
                     "type": "string"
+                },
+                "ipv4_probe_expired": {
+                    "type": "boolean"
                 },
                 "last_error": {
                     "type": "string"
@@ -56091,6 +56121,9 @@ const docTemplate = `{
                 "ip": {
                     "type": "string"
                 },
+                "ipv4_probe_expired": {
+                    "type": "boolean"
+                },
                 "last_error": {
                     "type": "string"
                 },
@@ -56174,6 +56207,20 @@ const docTemplate = `{
                     "type": "string"
                 },
                 "task_id": {
+                    "type": "string"
+                }
+            }
+        },
+        "github_com_Rain-kl_OpenFlare_internal_openflare_protocol.RequestFailure": {
+            "type": "object",
+            "properties": {
+                "attempts": {
+                    "type": "integer"
+                },
+                "origin": {
+                    "type": "string"
+                },
+                "reason": {
                     "type": "string"
                 }
             }
@@ -56562,6 +56609,9 @@ const docTemplate = `{
                 "port": {
                     "type": "integer"
                 },
+                "probe_supported": {
+                    "type": "boolean"
+                },
                 "verified_attachments": {
                     "type": "array",
                     "items": {
@@ -56668,6 +56718,9 @@ const docTemplate = `{
                 },
                 "noise_public_key": {
                     "type": "string"
+                },
+                "probe_supported": {
+                    "type": "boolean"
                 },
                 "public_addr": {
                     "type": "string"

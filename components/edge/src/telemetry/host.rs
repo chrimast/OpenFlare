@@ -41,6 +41,7 @@ impl HostCollector {
     pub fn sample(
         &mut self,
         last_error: &str,
+        update: Option<HealthEvent>,
         addresses: [Option<std::net::IpAddr>; 2],
         interval: Duration,
     ) -> HostTelemetry {
@@ -58,16 +59,17 @@ impl HostCollector {
             .filter(|socket| socket.connected)
             .count();
 
-        let health_events = if last_error.is_empty() {
-            vec![]
-        } else {
-            vec![HealthEvent {
+        let mut health_events = Vec::new();
+        if !last_error.is_empty() {
+            health_events.push(HealthEvent {
                 event_type: "sync_error",
                 severity: "warning",
                 message: last_error.into(),
                 triggered_at_unix: crate::policy::unix_now(),
-            }]
-        };
+                metadata: None,
+            });
+        }
+        health_events.extend(update);
 
         HostTelemetry {
             host,
@@ -86,11 +88,13 @@ pub(crate) struct HostTelemetry {
 }
 
 #[derive(Serialize)]
-struct HealthEvent {
-    event_type: &'static str,
-    severity: &'static str,
-    message: String,
-    triggered_at_unix: u64,
+pub(crate) struct HealthEvent {
+    pub event_type: &'static str,
+    pub severity: &'static str,
+    pub message: String,
+    pub triggered_at_unix: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub metadata: Option<serde_json::Value>,
 }
 
 pub(crate) struct TcpSocket {
@@ -185,11 +189,50 @@ mod tests {
     }
 
     #[test]
+    fn dual_stack_requires_both_ports_and_preserves_custom_binds() {
+        use crate::runtime::Listeners;
+        use std::net::TcpListener;
+        assert!(Listeners::new("0.0.0.0:80", Some("0.0.0.0:443"))
+            .unwrap()
+            .auto_dual_stack(false));
+        assert!(!Listeners::new("127.0.0.1:80", Some("0.0.0.0:443"))
+            .unwrap()
+            .auto_dual_stack(false));
+        assert!(!Listeners::new("0.0.0.0:80", None)
+            .unwrap()
+            .auto_dual_stack(false));
+        let mapped = Listeners::new("0.0.0.0:8080", Some("0.0.0.0:8443")).unwrap();
+        assert!(!mapped.auto_dual_stack(false));
+        assert!(mapped.auto_dual_stack(true));
+        assert!(!Listeners::new("127.0.0.1:8080", Some("0.0.0.0:8443"))
+            .unwrap()
+            .auto_dual_stack(true));
+        let Ok(occupied) = TcpListener::bind("[::]:0") else {
+            return;
+        };
+        let http = TcpListener::bind("[::]:0").unwrap();
+        let mut pair = Listeners::new(
+            &format!("0.0.0.0:{}", http.local_addr().unwrap().port()),
+            Some(&format!(
+                "0.0.0.0:{}",
+                occupied.local_addr().unwrap().port()
+            )),
+        )
+        .unwrap();
+        drop(http);
+        assert!(pair.try_dual_stack().is_err());
+        assert!(pair.http.is_ipv4() && pair.tls.unwrap().is_ipv4());
+        drop(occupied);
+        pair.try_dual_stack().unwrap();
+        assert!(pair.http.is_ipv6() && pair.tls.unwrap().is_ipv6());
+    }
+
+    #[test]
     fn config_wake_reports_health_without_resampling_the_host() {
         let mut collector = HostCollector::new(std::env::temp_dir());
         let interval = Duration::from_secs(60);
         let mut report = |error: &str, interval| {
-            serde_json::to_value(collector.sample(error, [None, None], interval)).unwrap()
+            serde_json::to_value(collector.sample(error, None, [None, None], interval)).unwrap()
         };
         assert!(report("", interval)["host_metrics"].is_object());
         let wake = report("sync failed", interval);

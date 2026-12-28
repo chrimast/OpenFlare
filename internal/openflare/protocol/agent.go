@@ -245,6 +245,7 @@ const EdgeSchemaVersion = 3
 
 // NodePayload is the shared Edge registration and heartbeat report.
 type NodePayload struct {
+	IPv4ProbeExpired         bool                               `json:"ipv4_probe_expired,omitempty"`
 	ListenerFamilies         *[2]bool                           `json:"listener_families,omitempty"` // IPv4 and IPv6, absent on single-address agents.
 	SchemaVersion            int                                `json:"schema_version"`
 	Name                     string                             `json:"name"`
@@ -511,6 +512,15 @@ type NodeAccessLog struct {
 	Detections        *DetectionBatch `json:"detections,omitempty"`
 	HTTPMethod        HTTPMethod      `json:"http_method,omitempty"`
 	DetailState       DetailCapture   `json:"detail_state,omitempty"`
+
+	Failure *RequestFailure `json:"failure,omitempty"`
+}
+
+// RequestFailure describes the final 5xx response without raw proxy errors or URLs.
+type RequestFailure struct {
+	Reason   string `json:"reason"`
+	Origin   string `json:"origin,omitempty"`
+	Attempts uint32 `json:"attempts,omitempty"`
 }
 
 // NodeHealthEvent represents a node health event.

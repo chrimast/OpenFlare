@@ -117,6 +117,7 @@ impl ProxyService {
             *ctx = RequestLogContext::new(session, &host);
         }
         let Some(config) = self.state.current() else {
+            ctx.failure_reason = Some("edge_config");
             let _ = session.respond_error(503).await;
             return Ok(true);
         };
@@ -126,6 +127,7 @@ impl ProxyService {
         };
         let Some(matched) = config.bind_route(&host) else {
             let status = config.config.default_server_return_status;
+            ctx.failure_reason = Some("default_site");
             if status == 444 {
                 return Err(Error::new(ConnectionClosed));
             }
@@ -142,6 +144,7 @@ impl ProxyService {
                     .is_none_or(|cert| !offline.allowed(&config, cert))
             })
         {
+            ctx.failure_reason = Some("edge_tls");
             session.respond_error(503).await?;
             return Ok(true);
         }
@@ -261,7 +264,10 @@ impl ProxyService {
             .await
         {
             Ok(result) => result,
-            Err(error) => return respond_waf_error(session, route, &error).await,
+            Err(error) => {
+                ctx.failure_reason = Some("waf_failed");
+                return respond_waf_error(session, route, &error).await;
+            }
         };
         let inspected_body = has_body && matches!(result, policy::WafPrecheck::NeedsBody);
         let mut body_truncated = false;
@@ -278,7 +284,10 @@ impl ProxyService {
             .await?
             {
                 PrebufferReadOutcome::Ready(body) => body,
-                PrebufferReadOutcome::Responded => return Ok(true),
+                PrebufferReadOutcome::Responded => {
+                    ctx.failure_reason = Some("waf_capacity");
+                    return Ok(true);
+                }
             };
             body_truncated = prebuffered.truncated;
             let capability = if restricted || pages_local {
@@ -431,10 +440,12 @@ impl ProxyService {
                 }
             }
             policy::WafDecision::Block { status, body } => {
+                ctx.failure_reason = Some("waf_response");
                 respond_waf_block(session, status, body).await?;
                 return Ok(true);
             }
             policy::WafDecision::Takeover(pow) => {
+                ctx.failure_reason = Some("challenge_unavailable");
                 return self.issue_pow(session, route, &pow, page, &context).await;
             }
         }
@@ -513,6 +524,7 @@ impl ProxyService {
         }
         if policy::pow_required(route, &context, pow_session.is_some()) {
             if let Some(pow) = route.pow.as_ref() {
+                ctx.failure_reason = Some("challenge_unavailable");
                 return self.issue_pow(session, route, pow, page, &context).await;
             }
         }
@@ -535,6 +547,7 @@ impl ProxyService {
             return Ok(true);
         }
         let Some(permit) = self.connections.enter(route, &context.remote_addr) else {
+            ctx.failure_reason = Some("connection_limit");
             session.respond_error(503).await?;
             return Ok(true);
         };
@@ -557,6 +570,7 @@ impl ProxyService {
             return respond_policy_decision(session, decision).await;
         }
         if pages_local {
+            ctx.failure_reason = Some("pages_unavailable");
             if crate::pages::serve_pages(
                 session,
                 route,

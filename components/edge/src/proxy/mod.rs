@@ -295,6 +295,13 @@ impl ProxyHttp for ProxyService {
         response: &mut ResponseHeader,
         ctx: &mut Self::CTX,
     ) -> Result<()> {
+        if response.status.is_server_error() {
+            ctx.failure_reason = Some(if ctx.compute_deployment.is_some() {
+                "compute_response"
+            } else {
+                "origin_response"
+            });
+        }
         if session.cache.enabled() && response.status == http::StatusCode::NOT_MODIFIED {
             ctx.cache_validation_changed_vary =
                 session.cache.maybe_cache_meta().is_some_and(|meta| {
@@ -491,9 +498,10 @@ impl ProxyHttp for ProxyService {
     async fn proxy_upstream_filter(
         &self,
         session: &mut Session,
-        _: &mut Self::CTX,
+        ctx: &mut Self::CTX,
     ) -> Result<bool> {
         if cache::only_if_cached(session.req_header()) {
+            ctx.failure_reason = Some("cache_miss");
             return Err(Error::explain(
                 HTTPStatus(504),
                 "only-if-cached request has no usable cached response",
