@@ -60,6 +60,7 @@ def _verify_core_routing_and_auth(smoke: SmokeEdge):
         row for heartbeat in server.heartbeats for row in heartbeat["access_logs"]
         if row["path"] == "/origin-error"
     ), None))
+    assert failed["cache_reason"] == "site_disabled"
     assert failed["failure"] == {
         "reason": "origin_response", "origin": smoke.origin.removeprefix("http://"), "attempts": 1,
     }
@@ -424,6 +425,67 @@ def _verify_waf_baseline_and_audits(smoke: SmokeEdge):
     assert server.pulls.count("sites.v1") == 1
 
 
+def _verify_static_cache(smoke: SmokeEdge):
+    def get(path, cookie, *extra):
+        headers = ((f"Cookie: {cookie}",) if cookie else ()) + extra
+        return smoke.request("static.edge.test", path, headers=headers)[::3]
+
+    public = "/assets/public.js"
+    assert get(public, "visitor=a") == (200, "anonymous")
+    wait_for(lambda: get(public, "visitor=b", "Cache-Control: only-if-cached") == (200, "anonymous"))
+    assert get(public, None) == (200, "anonymous")
+    assert smoke.origin_server.origins[public] == 1
+    for header in ("Authorization: Bearer fixture", "X-Api-Key: fixture", "X-User: c", "Cache-Control: no-store"):
+        assert get(public, "visitor=c", header) == (200, "visitor=c")
+    assert get(public, "visitor=d") == (200, "anonymous")
+    assert smoke.origin_server.origins[public] == 5
+
+    allowed = "Referer: https://static.edge.test/page?allow=1"
+    path = "/assets/shared.js"
+    assert get(path, "visitor=one", allowed) == (200, "anonymous")
+    cached = "Cache-Control: only-if-cached"
+    wait_for(lambda: get(path, "visitor=two", cached, "Referer: https://STATIC.edge.test:443/other?a=2")
+             == (200, "anonymous"))
+    assert smoke.origin_server.origins[path] == 1
+    for headers in ((), ("Referer: https://other.test/",), ("Referer: http://static.edge.test/",),
+                    ("Referer: https://static.edge.test:8443/",), (allowed, "Origin: https://other.test")):
+        assert get(path, None, cached, *headers)[0] == 504, headers
+
+    path = "/assets/protected.js"
+    assert get(path, "visitor=a", allowed) == (200, "anonymous")
+    wait_for(lambda: get(path, "visitor=b", allowed, "Cache-Control: only-if-cached") == (200, "anonymous"))
+    assert smoke.origin_server.origins[path] == 1
+    for headers in ((), ("Referer: https://other.test/",), ("Referer: https://static.edge.test/page?allow=0",),
+                    (allowed, "Origin: https://other.test")):
+        assert get(path, None, *headers)[0] == 403, headers
+
+    path = "/assets/ip.js"
+    assert get(path, None)[0] == 200
+    assert get(path, None, "Cache-Control: only-if-cached")[0] == 504
+
+    path = "/assets/session.js"
+    for cookie in ("visitor=a", "visitor=b", None) * 2:
+        expected = (200, cookie or "anonymous")
+        assert get(path, cookie) == expected
+        wait_for(lambda: get(path, cookie, "Cache-Control: only-if-cached") == expected)
+    # One anonymous discovery request plus one fill per Vary variant.
+    assert smoke.origin_server.origins[path] == 4
+
+    # A forced revalidation discovers a private response. Do not send the
+    # previous public validator on retry or keep serving the old entry.
+    path = "/assets/change.js"
+    assert get(path, None) == (200, "anonymous")
+    wait_for(lambda: get(path, "visitor=b", "Cache-Control: only-if-cached") == (200, "anonymous"))
+    assert get(path, "visitor=b", "Cache-Control: no-cache") == (200, "visitor=b")
+    assert get(path, None, "Cache-Control: only-if-cached")[0] == 504
+
+    for name in ("private", "login", "profile", "set", "store"):
+        path = f"/assets/{name}.js"
+        for cookie in ("visitor=a", "visitor=b"):
+            assert get(path, cookie) == (200, cookie), name
+        assert get(path, None, "Cache-Control: only-if-cached")[0] == 504, name
+
+
 def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
     request = smoke.request
     server = smoke.server
@@ -464,6 +526,7 @@ def _verify_cache_and_hot_reload(smoke: SmokeEdge, first_offset: int):
                              headers=("Cache-Control: only-if-cached",))[0] == 200, seconds=10)
     assert request("cache.edge.test", "/cache-test")[0] == 200
     assert smoke.origin_server.origins["/cache-test"] == 1
+    _verify_static_cache(smoke)
     for bucket in ("first", "second"):
         hostname = f"{bucket}.buckets.edge.test"
         status, _, _, body = wait_for(lambda h=hostname: request(h))

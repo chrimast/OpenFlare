@@ -452,6 +452,41 @@ class Controller(http.server.BaseHTTPRequestHandler):
             self.answer(b"original", 503)
         elif self.path == "/empty-origin-error":
             self.answer(b"", 503)
+        elif self.path.startswith("/assets/"):
+            self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
+            cookie = self.headers.get("Cookie")
+            headers = [("Content-Type", "text/javascript; charset=utf-8")]
+            if self.path == "/assets/protected.js":
+                headers.append(("Vary", "Accept-Encoding, ReFeReR"))
+                if (self.headers.get("Referer") != "https://static.edge.test/page?allow=1"
+                        or self.headers.get("Origin") or not self.headers.get("X-Real-IP")
+                        or not self.headers.get("X-Forwarded-For")):
+                    self.answer(b"forbidden", 403)
+                    return
+            elif self.path == "/assets/ip.js":
+                headers.append(("Vary", "Accept-Encoding, X-Real-IP"))
+            elif self.path == "/assets/session.js":
+                headers.extend((("Vary", "Accept-Encoding, cOoKiE"), ("Cache-Control", "public, max-age=60")))
+            elif self.path == "/assets/change.js":
+                if self.server.origins[self.path] == 1:
+                    headers.extend((("ETag", '"shared"'), ("Cache-Control", "public, max-age=60")))
+                elif not cookie:
+                    headers.append(("Cache-Control", "private"))
+                elif self.headers.get("If-None-Match"):
+                    self.answer(b"", 304)
+                    return
+            elif self.path == "/assets/store.js":
+                headers.append(("Cache-Control", "no-store"))
+            elif self.path == "/assets/private.js":
+                headers.append(("Cache-Control", "private"))
+            elif self.path == "/assets/login.js" and not cookie:
+                self.answer(b"sign in", 403)
+                return
+            elif self.path == "/assets/profile.js":
+                headers = [("Content-Type", "application/json")]
+            elif self.path == "/assets/set.js":
+                headers.append(("Set-Cookie", "new=1"))
+            self.answer((cookie or "anonymous").encode(), headers=headers)
         elif self.path == "/disk-too-large":
             self.server.origins[self.path] = self.server.origins.get(self.path, 0) + 1
             self.answer(b"x" * (1024 * 1024 + 1), headers=(("Cache-Control", "public, max-age=60"),))
@@ -801,6 +836,7 @@ def release(
             },
         ),
         route(origin, 6, "cache.edge.test", cache_enabled=True, cache_policy="all"),
+        route(origin, 14, "static.edge.test", cache_enabled=True, cache_policy="static"),
         route(origin, 7, "waf.edge.test"),
         route(origin, 8, "strict.edge.test"),
         route(origin, 9, "observe.edge.test"),
@@ -885,7 +921,7 @@ def release(
             "assets": {
                 "certificates": {"1": {"cert_pem": certificate, "cert_sha256": cert_sha256}},
                 "origin_error_html": "<h1>{{host}} {{status}}</h1>",
-                "static_cache_extensions": ["css"],
+                "static_cache_extensions": ["css", "js"],
             },
         }
     )

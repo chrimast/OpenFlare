@@ -25,6 +25,8 @@ definitions:
       bytes_sent:
         description: body bytes = 已提供数据
         type: integer
+      cache_reason:
+        type: string
       cache_status:
         description: $upstream_cache_status
         type: string

@@ -3637,6 +3637,9 @@
               "bytes_sent": {
                 "type": "integer"
               },
+              "cache_reason": {
+                "type": "string"
+              },
               "cache_status": {
                 "type": "string"
               },

@@ -83,6 +83,7 @@ NodePayload (schema_version=2, engine="pingora")
 | `host` | `string` | 请求 Host（用于 Zone 归属） |
 | `path` | `string` | 只保留路径，不含查询串和片段。普通记录最多 100 字符，WAF 审计最多 2048 字符 |
 | `user_agent` | `string` | User-Agent（入库截断至 `512` 字符） |
+| `cache_reason` | `string` | 可选。仅在 `cache_status` 为 `-` 或 `BYPASS` 时记录阻止缓存的原因，如 `path_mismatch`、`set_cookie`、`private`、`response_no_store`、`no_freshness`、`too_large`。主控只接收已知原因码，不保存原始请求头或响应头。旧日志留空。 |
 | `cache_status` | `string` | 缓存阶段：`HIT`、`HIT_MESH`、`PAGES_HIT`、`PAGES_MESH`、`PAGES_MISS`、`MISS`、`BYPASS`、`EXPIRED`、`STALE`、`UPDATING`、`REVALIDATED`、`-` |
 | `status_code` | `int` | 最终 HTTP 响应状态码 |
 | `bytes_sent` | `int64` | 响应体交付字节数（业务口径「已提供数据」） |

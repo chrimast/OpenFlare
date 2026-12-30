@@ -384,7 +384,13 @@ pub fn decode(
         .map(|route| {
             // RouteCache is omitted by Route's wire representation; include global cache policy so defaults/extensions invalidate cleanly.
             let encoded = serde_json::to_vec(&(route, &route.cache, &config.cache))?;
-            Ok((route.id, hex::encode(Sha256::digest(encoded))))
+            let mut digest = Sha256::new();
+            if route.uses_standard_cache() {
+                // Keep peers with different source partitioning rules separate.
+                digest.update(b"anonymous-static-v3");
+            }
+            digest.update(encoded);
+            Ok((route.id, hex::encode(digest.finalize())))
         })
         .collect::<Result<HashMap<_, _>>>()?;
     let upstream_cursors = Arc::new(
@@ -596,6 +602,14 @@ impl Route {
 
     pub fn is_compute(&self) -> bool {
         self.upstream_type == "compute"
+    }
+
+    pub fn uses_standard_cache(&self) -> bool {
+        !self.is_compute()
+            && self
+                .cache
+                .as_ref()
+                .is_some_and(|cache| cache.policy == "static")
     }
 
     pub fn is_tunnel(&self) -> bool {
