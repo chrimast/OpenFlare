@@ -124,6 +124,7 @@ export const openflareWebsiteNavGroup: OpenFlareNavGroup = {
         '/responses/offline/preview',
       ],
     },
+    { titleKey: 'cacheAnalytics', url: '/cache-analytics' },
   ],
 };
 
@@ -217,6 +218,7 @@ export const openflareWebsiteSubNav = [
   { titleKey: 'websites', url: '/websites' },
   { titleKey: 'certificates', url: '/certificates' },
   { titleKey: 'responses', url: '/responses' },
+  { titleKey: 'cacheAnalytics', url: '/cache-analytics' },
 ] as const;
 
 /** DNS 模块页内二级导航 */

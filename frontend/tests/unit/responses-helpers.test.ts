@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
 import {
+  defaultWAFBlockPageHTML,
+  effectiveWAFBlockPageHTML,
+  previewWAFBlockPageHTML,
+} from '@/lib/openflare/waf-block-page';
+import {
   KEY_ENABLED,
   KEY_GET_ONLY,
   KEY_HTML,
@@ -8,8 +13,11 @@ import {
   KEY_SW_DOMAINS,
   KEY_SW_ENABLED,
   KEY_SW_HTML,
+  KEY_WAF_BLOCK_ENABLED,
+  KEY_WAF_BLOCK_HTML,
   mapOptionsToErrorFields,
   mapOptionsToOfflineFields,
+  mapOptionsToWafBlockFields,
   optionsToMap,
 } from '@/app/(main)/responses/components/shared';
 
@@ -55,5 +63,44 @@ describe('responses shared option mappers', () => {
         [KEY_SW_DOMAINS]: '{broken-json',
       }).domains,
     ).toEqual([]);
+  });
+
+  it('maps WAF block page defaults and custom options', () => {
+    expect(mapOptionsToWafBlockFields({})).toEqual({
+      enabled: true,
+      html: '',
+    });
+
+    expect(
+      mapOptionsToWafBlockFields(
+        optionsToMap([
+          { key: KEY_WAF_BLOCK_ENABLED, value: 'false' },
+          { key: KEY_WAF_BLOCK_HTML, value: '<main>{{request_id}}</main>' },
+        ]),
+      ),
+    ).toEqual({
+      enabled: false,
+      html: '<main>{{request_id}}</main>',
+    });
+  });
+
+  it('uses english default template without reason and escapes preview placeholders', () => {
+    expect(effectiveWAFBlockPageHTML('   ')).toBe(defaultWAFBlockPageHTML);
+    expect(defaultWAFBlockPageHTML).toContain('<html lang="en">');
+    expect(defaultWAFBlockPageHTML).not.toContain('{{reason}}');
+    expect(
+      previewWAFBlockPageHTML(
+        '{{status}}|{{host}}|{{request_id}}|{{client_ip}}|{{reason}}|{{other}}',
+        {
+          status: '403',
+          host: 'a.example<script>',
+          requestId: '{{host}}',
+          clientIp: '203.0.113.1',
+          reason: 'ip_match',
+        },
+      ),
+    ).toBe(
+      '403|a.example&lt;script&gt;|{{host}}|203.0.113.1|ip_match|{{other}}',
+    );
   });
 });

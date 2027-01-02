@@ -34,6 +34,7 @@ pub struct Config {
     pub max_request_body: u64,
     pub default_server_return_status: u16,
     pub origin_error_page: Option<OriginErrorPage>,
+    pub waf_block_page: Option<WafBlockPage>,
     pub service_worker: Option<ServiceWorker>,
     pub websocket: bool,
     pub cache: Option<CachePolicy>,
@@ -147,6 +148,21 @@ impl UpstreamUrl {
     }
 }
 
+#[derive(Debug, Clone, Default, Deserialize)]
+pub(crate) struct CachePurgeCommand {
+    #[serde(default)]
+    pub(crate) host: String,
+    pub(crate) generation: u64,
+    #[serde(default)]
+    pub(crate) path_only: bool,
+    pub(crate) route_id: u64,
+    pub(crate) mode: String,
+    #[serde(default)]
+    pub(crate) target: String,
+    #[serde(default)]
+    pub(crate) request_id: String,
+}
+
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 pub struct Route {
     pub id: u64,
@@ -161,6 +177,12 @@ pub struct Route {
     pub custom_headers: Vec<CustomHeader>,
     #[serde(skip)]
     pub cache: Option<RouteCache>,
+    #[serde(default, skip_serializing)]
+    pub(crate) cache_purge_generation: u64,
+    #[serde(default, skip_serializing)]
+    pub(crate) cache_purge_history: Vec<CachePurgeCommand>,
+    #[serde(skip)]
+    pub signed_url: Option<RouteSignedURLConfig>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) performance: Option<Box<crate::runtime::performance::SitePerformance>>,
     #[serde(default, deserialize_with = "deserialize_null_default_vec")]
@@ -185,6 +207,8 @@ pub struct Route {
     pub site_auth_ttl_hours: i64,
     #[serde(default)]
     pub site_auth_key: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub site_oidc_url: String,
     #[serde(default)]
     pub upstream_type: String,
     #[serde(default)]
@@ -380,6 +404,11 @@ pub struct OriginErrorPage {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct WafBlockPage {
+    pub html: String,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ServiceWorker {
     pub domains: Vec<String>,
     pub script: String,
@@ -393,8 +422,89 @@ pub struct CachePolicy {
     pub static_extensions: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheShareScope {
+    #[default]
+    OriginExplicit,
+    PublicPaths,
+    EdgeProtected,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CacheQueryMode {
+    #[default]
+    IncludeAll,
+    IgnoreAll,
+    IgnoreList,
+    IncludeList,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RouteCacheKeyConfig {
+    #[serde(default)]
+    pub query_mode: CacheQueryMode,
+    #[serde(default)]
+    pub query_params: Vec<String>,
+    #[serde(default)]
+    pub extra_vary_headers: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub struct RouteSignedURLConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub secret: String,
+    #[serde(default)]
+    pub paths: Vec<String>,
+    #[serde(default)]
+    pub sign_param: String,
+    #[serde(default)]
+    pub expires_param: String,
+    #[serde(default)]
+    pub bind_client_ip: bool,
+    #[serde(default)]
+    pub clock_skew_sec: u32,
+}
+
+impl RouteSignedURLConfig {
+    pub fn effective_sign_param(&self) -> &str {
+        if self.sign_param.trim().is_empty() {
+            "sign"
+        } else {
+            self.sign_param.trim()
+        }
+    }
+
+    pub fn effective_expires_param(&self) -> &str {
+        if self.expires_param.trim().is_empty() {
+            "expires"
+        } else {
+            self.expires_param.trim()
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Deserialize, Serialize)]
+pub struct RouteCacheAdvanced {
+    #[serde(default)]
+    pub cache_key: Option<RouteCacheKeyConfig>,
+    #[serde(default)]
+    pub signed_url: Option<RouteSignedURLConfig>,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct RouteCache {
     pub policy: String,
     pub rules: Vec<String>,
+    #[serde(default)]
+    pub share_scope: CacheShareScope,
+    #[serde(default)]
+    pub public_paths: Vec<String>,
+    #[serde(default)]
+    pub exclude_paths: Vec<String>,
+    #[serde(default)]
+    pub cache_key: Option<RouteCacheKeyConfig>,
 }

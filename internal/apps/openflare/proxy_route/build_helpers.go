@@ -23,9 +23,11 @@ const (
 )
 
 type proxyRouteJSONFields struct {
-	cacheRulesJSON    string
-	upstreamsJSON     string
-	customHeadersJSON string
+	cacheRulesJSON        string
+	cachePublicPathsJSON  string
+	cacheExcludePathsJSON string
+	upstreamsJSON         string
+	customHeadersJSON     string
 }
 
 type resolvedRouteFields struct {
@@ -34,6 +36,7 @@ type resolvedRouteFields struct {
 	upstreams          []string
 	originHost         string
 	cachePolicy        string
+	cacheShareScope    string
 	limitConnPerServer int
 	limitConnPerIP     int
 	limitRate          string
@@ -70,12 +73,43 @@ func resolveProxyRouteUpstreams(ctx context.Context, upstreamType string, input 
 	}
 }
 
+func resolveProxyRouteCacheInput(input Input) (string, string, []string, []string, []string, error) {
+	cachePolicy := strings.TrimSpace(input.CachePolicy)
+	cacheRules, err := normalizeCacheRules(input.CacheEnabled, cachePolicy, input.CacheRules)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	cacheShareScope, err := normalizeCacheShareScope(input.CacheEnabled, input.CacheShareScope)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	cachePublicPaths, err := normalizeCachePublicPaths(input.CacheEnabled, cacheShareScope, input.CachePublicPaths)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	cacheExcludePaths, err := normalizeCacheExcludePaths(input.CacheEnabled, input.CacheExcludePaths)
+	if err != nil {
+		return "", "", nil, nil, nil, err
+	}
+	return cachePolicy, cacheShareScope, cacheRules, cachePublicPaths, cacheExcludePaths, nil
+}
+
 func marshalProxyRouteJSONFields(
 	upstreams []string,
 	cacheRules []string,
+	cachePublicPaths []string,
+	cacheExcludePaths []string,
 	customHeaders []CustomHeaderInput,
 ) (*proxyRouteJSONFields, error) {
 	cacheRulesJSON, err := json.Marshal(cacheRules)
+	if err != nil {
+		return nil, err
+	}
+	cachePublicPathsJSON, err := json.Marshal(cachePublicPaths)
+	if err != nil {
+		return nil, err
+	}
+	cacheExcludePathsJSON, err := json.Marshal(cacheExcludePaths)
 	if err != nil {
 		return nil, err
 	}
@@ -88,17 +122,31 @@ func marshalProxyRouteJSONFields(
 		return nil, err
 	}
 	return &proxyRouteJSONFields{
-		cacheRulesJSON:    string(cacheRulesJSON),
-		upstreamsJSON:     string(upstreamsJSON),
-		customHeadersJSON: string(customHeadersJSON),
+		cacheRulesJSON:        string(cacheRulesJSON),
+		cachePublicPathsJSON:  string(cachePublicPathsJSON),
+		cacheExcludePathsJSON: string(cacheExcludePathsJSON),
+		upstreamsJSON:         string(upstreamsJSON),
+		customHeadersJSON:     string(customHeadersJSON),
 	}, nil
 }
 
-func applyProxyRouteAuth(route *cpsite.ProxyRoute, input *Input) error {
+func applyProxyRouteAuth(ctx context.Context, route *cpsite.ProxyRoute, input *Input) error {
+	explicitOIDC := input.SiteOIDC != nil
+	oidc, err := resolveSiteOIDCConfig(route, input.SiteOIDC)
+	if err != nil {
+		return err
+	}
+	input.SiteOIDC = oidc
+
 	ttl := 0
 	if input.SiteAuthTTLHours != nil {
 		ttl = *input.SiteAuthTTLHours
-	} else if !input.BasicAuthEnabled && route.SiteAuthTTLHours > 0 {
+	} else if input.SiteOIDC != nil {
+		ttl = 24
+		if route.SiteOIDCSourceID != 0 {
+			ttl = route.SiteAuthTTLHours
+		}
+	} else if !input.BasicAuthEnabled && route.SiteOIDCSourceID == 0 && route.SiteAuthTTLHours > 0 {
 		// Older clients omit the field when editing other route settings.
 		ttl = route.SiteAuthTTLHours
 		input.BasicAuthUsername = route.BasicAuthUsername
@@ -107,6 +155,9 @@ func applyProxyRouteAuth(route *cpsite.ProxyRoute, input *Input) error {
 	input.BasicAuthUsername = strings.TrimSpace(input.BasicAuthUsername)
 	input.BasicAuthPassword = strings.TrimSpace(input.BasicAuthPassword)
 	if err := validateProxyRouteAuth(input, ttl); err != nil {
+		return err
+	}
+	if err := applySiteOIDCPolicy(ctx, route, input.SiteOIDC, explicitOIDC); err != nil {
 		return err
 	}
 	if ttl > 0 {
@@ -136,6 +187,12 @@ func validateProxyRouteAuth(input *Input, ttl int) error {
 	}
 	if ttl > 0 && input.BasicAuthEnabled {
 		return badRequestError(errProxyRouteSiteAuthMode)
+	}
+	if input.SiteOIDC != nil {
+		if ttl == 0 || input.BasicAuthUsername != "" || input.BasicAuthPassword != "" {
+			return badRequestError(errProxyRouteOIDCMode)
+		}
+		return nil
 	}
 	if ttl > 0 && (input.BasicAuthUsername == "" || input.BasicAuthPassword == "" ||
 		len(input.BasicAuthUsername) > maxSiteAuthCredentialBytes || len(input.BasicAuthPassword) > maxSiteAuthCredentialBytes ||
@@ -167,6 +224,9 @@ func populateProxyRouteFields(route *cpsite.ProxyRoute, input Input, resolved re
 	route.CacheEnabled = input.CacheEnabled
 	route.CachePolicy = normalizeCachePolicy(input.CacheEnabled, resolved.cachePolicy)
 	route.CacheRules = resolved.jsonFields.cacheRulesJSON
+	route.CacheShareScope = resolved.cacheShareScope
+	route.CachePublicPaths = resolved.jsonFields.cachePublicPathsJSON
+	route.CacheExcludePaths = resolved.jsonFields.cacheExcludePathsJSON
 	route.CustomHeaders = resolved.jsonFields.customHeadersJSON
 	route.BasicAuthEnabled = input.BasicAuthEnabled
 	route.BasicAuthUsername = input.BasicAuthUsername

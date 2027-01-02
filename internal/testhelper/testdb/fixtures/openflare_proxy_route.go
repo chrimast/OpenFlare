@@ -29,12 +29,21 @@ type ProxyRoute struct {
 	CacheEnabled         bool         `json:"cache_enabled" gorm:"not null;default:false"`
 	CachePolicy          string       `json:"cache_policy" gorm:"size:32;not null;default:''"`
 	CacheRules           string       `json:"cache_rules" gorm:"type:text;not null;default:'[]'"`
+	CacheShareScope      string       `json:"cache_share_scope" gorm:"size:32;not null;default:''"`
+	CachePublicPaths     string       `json:"cache_public_paths" gorm:"type:text;not null;default:'[]'"`
+	CacheExcludePaths    string       `json:"cache_exclude_paths" gorm:"type:text;not null;default:'[]'"`
+	CachePurgeGeneration uint64       `json:"cache_purge_generation" gorm:"not null;default:0"`
+	CacheAdvancedJSON    string       `json:"cache_advanced_json" gorm:"type:text;not null;default:'{}'"`
 	CustomHeaders        string       `json:"custom_headers" gorm:"type:text;not null;default:'[]'"`
 	BasicAuthEnabled     bool         `json:"basic_auth_enabled" gorm:"not null;default:false"`
 	BasicAuthUsername    string       `json:"basic_auth_username" gorm:"size:255;not null;default:''"`
 	BasicAuthPassword    string       `json:"basic_auth_password" gorm:"size:255;not null;default:''"`
 	SiteAuthTTLHours     int          `json:"site_auth_ttl_hours" gorm:"not null;default:0"`
 	SiteAuthKey          string       `json:"-" gorm:"size:64;not null;default:''"`
+	SiteOIDCSourceID     uint64       `json:"-" gorm:"column:site_oidc_source_id;index;not null;default:0"`
+	SiteOIDCIssuer       string       `json:"-" gorm:"column:site_oidc_issuer;type:text;not null;default:''"`
+	SiteOIDCSubjects     string       `json:"-" gorm:"column:site_oidc_subjects;type:text;not null;default:''"`
+	SiteOIDCEmails       string       `json:"-" gorm:"column:site_oidc_emails;type:text;not null;default:''"`
 	UpstreamType         string       `json:"upstream_type" gorm:"size:32;not null;default:'direct'"`
 	TunnelID             *uint        `json:"tunnel_id" gorm:"index"`
 	TunnelTargetAddr     string       `json:"tunnel_target_addr" gorm:"size:512"`

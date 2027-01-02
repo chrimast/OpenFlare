@@ -104,6 +104,34 @@ func TestValidateOriginErrorPageEnabled(t *testing.T) {
 	assert.Contains(t, err.Error(), "true or false")
 }
 
+func TestValidateWAFBlockPageOptions(t *testing.T) {
+	cleanup := setupOptionTestDB(t)
+	defer cleanup()
+	ctx := t.Context()
+
+	require.NoError(t, updateOptions(ctx, []OpenFlareOption{
+		{Key: model.ConfigKeyWAFBlockPageEnabled, Value: "false"},
+		{Key: model.ConfigKeyWAFBlockPageHTML, Value: "<html>{{request_id}}</html>"},
+	}))
+	safeOptions, err := ListSafeBusinessOptions(ctx)
+	require.NoError(t, err)
+	assert.Contains(t, safeOptions, OpenFlareOption{Key: model.ConfigKeyWAFBlockPageEnabled, Value: "false"})
+	assert.Contains(t, safeOptions, OpenFlareOption{Key: model.ConfigKeyWAFBlockPageHTML, Value: "<html>{{request_id}}</html>"})
+
+	require.NoError(t, validateEdgeOption(model.ConfigKeyWAFBlockPageEnabled, "true"))
+	require.NoError(t, validateEdgeOption(model.ConfigKeyWAFBlockPageEnabled, "false"))
+	err = validateEdgeOption(model.ConfigKeyWAFBlockPageEnabled, "invalid")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "true or false")
+
+	require.NoError(t, validateEdgeOption(model.ConfigKeyWAFBlockPageHTML, ""))
+	require.NoError(t, validateEdgeOption(model.ConfigKeyWAFBlockPageHTML, "<html>{{request_id}}</html>"))
+	oversized := strings.Repeat("a", maxOriginErrorPageHTMLBytes+1)
+	err = validateEdgeOption(model.ConfigKeyWAFBlockPageHTML, oversized)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must not exceed")
+}
+
 func TestValidateSWOfflineDomains(t *testing.T) {
 	cases := []struct {
 		name  string

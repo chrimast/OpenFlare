@@ -17,6 +17,28 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     && elf="$(readelf --program-headers --dynamic --wide /out/openflare-dns)" \
     && ! printf '%s\n' "$elf" | grep -E 'INTERP|\(NEEDED\)'
 
+FROM --platform=$BUILDPLATFORM golang:alpine AS geoip-data
+
+ARG BUNDLE_GEOIP=true
+
+ENV GOTOOLCHAIN=""
+
+RUN apk add --no-cache ca-certificates
+
+WORKDIR /workspace
+COPY go.mod go.sum ./
+COPY tools/fetch-resource/ ./tools/fetch-resource/
+
+RUN --mount=type=bind,source=docker/go-toolchain.sh,target=/tmp/go-toolchain.sh \
+    --mount=type=cache,target=/go/pkg/mod \
+    --mount=type=cache,target=/root/.cache/go-build \
+    mkdir -p /out/geoip && \
+    if [ "${BUNDLE_GEOIP}" = "true" ]; then \
+      sh /tmp/go-toolchain.sh && \
+      CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/fetch-resource ./tools/fetch-resource/cmd/fetch-resource && \
+      /tmp/fetch-resource --out-dir /out/geoip --preset dns-geoip --verify-mmdb; \
+    fi
+
 FROM alpine:3.23 AS runtime
 
 RUN apk add --no-cache ca-certificates \
@@ -27,7 +49,10 @@ RUN apk add --no-cache ca-certificates \
 
 COPY --chmod=0755 docker/entrypoints/dns-entrypoint.sh /usr/local/bin/dns-entrypoint
 COPY --from=builder /out/openflare-dns /usr/local/bin/openflare-dns
-RUN apk add --no-cache --virtual .cap-deps libcap-setcap \
+COPY --from=geoip-data /out/geoip /usr/share/openflare-dns/geoip
+RUN chmod 0755 /usr/share/openflare-dns/geoip \
+    && find /usr/share/openflare-dns/geoip -type f -exec chmod 0644 {} + \
+    && apk add --no-cache --virtual .cap-deps libcap-setcap \
     && setcap cap_net_bind_service+ep /usr/local/bin/openflare-dns \
     && apk del .cap-deps
 

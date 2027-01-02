@@ -7,6 +7,23 @@ use pingora_error::ErrorType::{
 use pingora_http::ResponseHeader;
 use std::time::{Duration, Instant};
 
+// An origin must not plant a known verifier or replace a signed site session.
+pub(super) fn strip_upstream_site_cookies(response: &mut ResponseHeader) -> Result<()> {
+    let cookies = response.headers.get_all(http::header::SET_COOKIE);
+    let reserved = |value: &http::HeaderValue| {
+        policy::is_site_cookie(&String::from_utf8_lossy(value.as_bytes()))
+    };
+    if !cookies.iter().any(reserved) {
+        return Ok(());
+    }
+    let allowed: Vec<_> = cookies.iter().filter(|v| !reserved(v)).cloned().collect();
+    response.remove_header(&http::header::SET_COOKIE);
+    for value in allowed {
+        response.append_header(http::header::SET_COOKIE, value)?;
+    }
+    Ok(())
+}
+
 impl ProxyService {
     pub(super) async fn filter_response(
         &self,
@@ -322,14 +339,65 @@ fn should_compress(response: &ResponseHeader, minimum: u64) -> bool {
         )
 }
 
+pub(super) struct WafBlockContext<'a> {
+    pub(super) host: &'a str,
+    pub(super) request_id: &'a str,
+    pub(super) client_ip: &'a str,
+    pub(super) reason: &'a str,
+}
+
+pub(super) fn render_waf_block_body(
+    page: &crate::protocol::config::WafBlockPage,
+    status: u16,
+    ctx: &WafBlockContext<'_>,
+) -> String {
+    let status = status.to_string();
+    let template = page.html.as_str();
+    let mut output = String::with_capacity(template.len() + 128);
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        output.push_str(&rest[..start]);
+        let after_open = &rest[start + 2..];
+        let Some(end) = after_open.find("}}") else {
+            output.push_str("{{");
+            rest = after_open;
+            continue;
+        };
+        let key = &after_open[..end];
+        let replacement = match key {
+            "status" => Some(status.as_str()),
+            "host" => Some(ctx.host),
+            "request_id" => Some(ctx.request_id),
+            "client_ip" => Some(ctx.client_ip),
+            "reason" => Some(ctx.reason),
+            _ => None,
+        };
+        if let Some(value) = replacement {
+            output.push_str(&policy::html_escape(value));
+        } else {
+            output.push_str(&rest[start..start + 2 + end + 2]);
+        }
+        rest = &after_open[end + 2..];
+    }
+    output.push_str(rest);
+    output
+}
+
 pub(super) async fn respond_waf_block(
     session: &mut Session,
     status: u16,
     body: String,
+    page: Option<&crate::protocol::config::WafBlockPage>,
+    ctx: &WafBlockContext<'_>,
 ) -> Result<()> {
-    if body.is_empty() {
-        return session.respond_error(status).await;
-    }
+    let body = if body.trim().is_empty() {
+        match page {
+            Some(page) => render_waf_block_body(page, status, ctx),
+            None => return session.respond_error(status).await,
+        }
+    } else {
+        body
+    };
     session.set_keepalive(None);
     let mut response = ResponseHeader::build(status, Some(4))
         .map_err(|error| Error::because(InternalError, "failed to build block response", error))?;
@@ -388,7 +456,7 @@ pub(super) async fn respond_policy_decision(
             .map_err(|error| Error::because(InternalError, "failed to build response", error))?;
         for (name, value) in headers {
             response
-                .insert_header(name, value)
+                .append_header(name, value)
                 .map_err(|error| Error::because(InternalError, "failed to set header", error))?;
         }
         response
@@ -562,6 +630,27 @@ mod tests {
     }
 
     #[test]
+    fn site_oidc_blocks_origin_cookie_injection_without_combining_application_cookies() {
+        let mut response = ResponseHeader::build(200, None).unwrap();
+        for value in [
+            "theme=dark",
+            "__Host-openflare_site_oidc=known; Secure; Path=/",
+            "__Host-openflare_site_auth=invalid; Secure; Path=/",
+            "lang=en",
+        ] {
+            response.append_header("set-cookie", value).unwrap();
+        }
+        super::strip_upstream_site_cookies(&mut response).unwrap();
+        let values: Vec<_> = response
+            .headers
+            .get_all("set-cookie")
+            .iter()
+            .map(|v| v.to_str().unwrap())
+            .collect();
+        assert_eq!(values, ["theme=dark", "lang=en"]);
+    }
+
+    #[test]
     fn should_compress_skips_partial_and_already_encoded_responses() {
         let mut ok_html = ResponseHeader::build(200, None).unwrap();
         ok_html
@@ -587,5 +676,26 @@ mod tests {
         let mut preencoded = ok_html;
         preencoded.insert_header("Content-Encoding", "br").unwrap();
         assert!(!should_compress(&preencoded, 0));
+    }
+
+    #[test]
+    fn render_waf_block_body_substitutes_and_escapes_context() {
+        let page = crate::protocol::config::WafBlockPage {
+            html: "{{status}}|{{host}}|{{request_id}}|{{client_ip}}|{{reason}}|{{unknown}}|{{unclosed".into(),
+        };
+        let rendered = super::render_waf_block_body(
+            &page,
+            403,
+            &super::WafBlockContext {
+                host: "a.example<script>",
+                request_id: "{{host}}",
+                client_ip: "198.51.100.7",
+                reason: "attack_protection",
+            },
+        );
+        assert_eq!(
+            rendered,
+            "403|a.example&lt;script&gt;|{{host}}|198.51.100.7|attack_protection|{{unknown}}|{{unclosed"
+        );
     }
 }

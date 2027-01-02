@@ -89,12 +89,19 @@ type SnapshotRoute struct {
 	CacheEnabled         bool
 	CachePolicy          string
 	CacheRules           string
+	CacheShareScope      string
+	CachePublicPaths     string
+	CacheExcludePaths    string
+	CachePurgeGeneration uint64
+	CachePurgeHistory    string
+	CacheAdvancedJSON    string
 	CustomHeaders        string
 	BasicAuthEnabled     bool
 	BasicAuthUsername    string
 	BasicAuthPassword    string
 	SiteAuthTTLHours     int
 	SiteAuthKey          string
+	SiteOIDCSourceID     uint64 `gorm:"column:site_oidc_source_id"`
 	UpstreamType         string
 	TunnelID             *uint
 	TunnelTargetAddr     string

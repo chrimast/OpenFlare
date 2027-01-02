@@ -11,9 +11,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
+
+	"github.com/Rain-kl/OpenFlare/internal/automationcontract"
 )
 
 const (
@@ -24,6 +27,7 @@ const (
 	pingoraSnapshotCapability     = "shared-snapshot-v1"
 	pingoraMemoryKeysCapability   = "tls-memory-keys-v1"
 	pingoraWAFWhitelistCapability = "waf-request-whitelist-v1"
+	pingoraCacheScopeCapability   = "site-cache-scope-v1"
 )
 
 // Envelope carries the exact shared business snapshot and its immutable assets.
@@ -40,6 +44,7 @@ type Assets struct {
 	Certificates             map[string]CertificateAsset `json:"certificates"`
 	StaticCacheExtensions    []string                    `json:"static_cache_extensions"`
 	OriginErrorHTML          string                      `json:"origin_error_html,omitempty"`
+	WAFBlockHTML             string                      `json:"waf_block_html,omitempty"`
 	ServiceWorkerScript      string                      `json:"service_worker_script,omitempty"`
 	ServiceWorkerOfflineHTML string                      `json:"service_worker_offline_html,omitempty"`
 }
@@ -61,6 +66,30 @@ func CertificatePEMDigest(certPEM string) string {
 	return hex.EncodeToString(sum[:])
 }
 
+// SiteOIDCOrigin restricts the browser redirects and Edge ticket exchange to one HTTPS origin.
+func SiteOIDCOrigin(raw string) (string, error) {
+	origin, err := automationcontract.HTTPOrigin(raw)
+	if err != nil || !strings.HasPrefix(origin, "https://") || strings.ContainsAny(origin, ",#\\") {
+		return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" || strings.HasSuffix(parsed.Host, ":") {
+		return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+	}
+	if portStr := parsed.Port(); portStr != "" {
+		port, err := strconv.Atoi(portStr)
+		if err != nil || port < 1 || port > 65535 {
+			return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+		}
+	}
+	for i := 0; i < len(origin); i++ {
+		if origin[i] <= 0x20 || origin[i] >= 0x7f {
+			return "", fmt.Errorf("site OIDC requires an HTTPS server address without a path or credentials")
+		}
+	}
+	return origin, nil
+}
+
 // Encode encodes an immutable published snapshot for a node.
 // Only public certificate chains are embedded; private keys are fetched separately in memory.
 func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
@@ -78,8 +107,29 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 		capabilities = append(capabilities, pingoraWAFWhitelistCapability)
 	}
 	hasPerformance := false
-	for _, route := range snapshot.Routes {
-		if len(route.Performance) == 0 {
+	hasPerformanceV2 := false
+	hasCacheScope := false
+	hasCacheAdvanced := false
+	hasOIDC := false
+	for i := range snapshot.Routes {
+		route := &snapshot.Routes[i]
+		if !hasOIDC && route.SiteOIDCURL != "" {
+			capabilities = append(capabilities, "site-oidc-v1")
+			hasOIDC = true
+		}
+		if route.Enabled && !hasCacheAdvanced && HasCacheAdvancedFeatures(route.CacheEnabled, route.CacheAdvanced) {
+			capabilities = append(capabilities, pingoraCacheAdvancedCapability)
+			hasCacheAdvanced = true
+		}
+		if route.Enabled && route.CacheEnabled && !hasCacheScope {
+			scope := NormalizeCacheShareScope(route.CacheShareScope)
+			if scope == CacheShareScopePublicPaths || scope == CacheShareScopeEdgeProtected ||
+				len(route.CachePublicPaths) > 0 || len(route.CacheExcludePaths) > 0 {
+				capabilities = append(capabilities, pingoraCacheScopeCapability)
+				hasCacheScope = true
+			}
+		}
+		if len(route.Performance) == 0 || hasPerformanceV2 {
 			continue
 		}
 		if !hasPerformance {
@@ -94,7 +144,7 @@ func Encode(snapshotJSON, supportFilesJSON string) (string, error) {
 		}
 		if len(policy.Rules) > 0 {
 			capabilities = append(capabilities, "site-performance-v2")
-			break
+			hasPerformanceV2 = true
 		}
 	}
 	data, err := json.Marshal(Envelope{
@@ -130,11 +180,15 @@ func sharedEdgeAssets(snapshot *Document, byPath map[string]string) (Assets, err
 		Certificates:             make(map[string]CertificateAsset),
 		StaticCacheExtensions:    snapshot.Settings.CacheStaticExtensions,
 		OriginErrorHTML:          byPath[OriginErrorPageSupportPath],
+		WAFBlockHTML:             byPath[WAFBlockPageSupportPath],
 		ServiceWorkerScript:      byPath["sw/sw.js"],
 		ServiceWorkerOfflineHTML: byPath["sw/offline.html"],
 	}
 	if snapshot.Settings.OriginErrorPageEnabled && assets.OriginErrorHTML == "" {
 		return Assets{}, fmt.Errorf("missing published origin error page asset")
+	}
+	if snapshot.Settings.WAFBlockPageEnabled && assets.WAFBlockHTML == "" {
+		return Assets{}, fmt.Errorf("missing published WAF block page asset")
 	}
 	if snapshot.Settings.SWOfflineEnabled && len(snapshot.Settings.SWOfflineDomains) > 0 &&
 		(assets.ServiceWorkerScript == "" || assets.ServiceWorkerOfflineHTML == "") {

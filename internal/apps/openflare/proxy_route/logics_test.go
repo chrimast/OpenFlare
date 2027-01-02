@@ -5,6 +5,7 @@ package proxy_route
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	cpsite "github.com/Rain-kl/OpenFlare/internal/controlplane/site"
@@ -184,4 +185,81 @@ func TestNormalizeCachePolicyDefaultsAndLegacy(t *testing.T) {
 
 	_, err = normalizeCacheRules(true, "suffix", nil)
 	require.Error(t, err)
+}
+
+func TestNormalizeCacheShareScopeAndPaths(t *testing.T) {
+	scope, err := normalizeCacheShareScope(false, "public_paths")
+	require.NoError(t, err)
+	assert.Empty(t, scope)
+
+	scope, err = normalizeCacheShareScope(true, "")
+	require.NoError(t, err)
+	assert.Equal(t, edgeconfig.CacheShareScopeOriginExplicit, scope)
+
+	scope, err = normalizeCacheShareScope(true, "edge_protected")
+	require.NoError(t, err)
+	assert.Equal(t, edgeconfig.CacheShareScopeEdgeProtected, scope)
+
+	_, err = normalizeCacheShareScope(true, "unknown")
+	require.EqualError(t, err, errProxyRouteCacheShareScope)
+
+	_, err = normalizeCachePublicPaths(true, edgeconfig.CacheShareScopePublicPaths, nil)
+	require.EqualError(t, err, errProxyRouteCachePublicPathsReq)
+
+	paths, err := normalizeCachePublicPaths(true, edgeconfig.CacheShareScopePublicPaths, []string{"/assets/", " /static ", "/assets/"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/assets/", "/static"}, paths)
+
+	paths, err = normalizeCachePublicPaths(true, edgeconfig.CacheShareScopeOriginExplicit, []string{"/assets/"})
+	require.NoError(t, err)
+	assert.Empty(t, paths)
+
+	_, err = normalizeCacheExcludePaths(true, []string{"/assets/../secret"})
+	require.EqualError(t, err, errProxyRouteCachePathTraversal)
+
+	_, err = normalizeCacheExcludePaths(true, []string{"/assets/%2e%2e/secret"})
+	require.EqualError(t, err, errProxyRouteCachePathTraversal)
+
+	_, err = normalizeCacheExcludePaths(true, []string{"/assets\\secret"})
+	require.EqualError(t, err, errProxyRouteCachePathTraversal)
+
+	_, err = normalizeCacheExcludePaths(true, []string{"assets/"})
+	require.EqualError(t, err, errProxyRouteCachePath)
+
+	excluded, err := normalizeCacheExcludePaths(true, []string{"/private/", "/api"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"/private/", "/api"}, excluded)
+
+	_, err = normalizeCacheExcludePaths(true, []string{"/" + strings.Repeat("a", maxCacheScopePathLength)})
+	require.EqualError(t, err, errProxyRouteCachePathTooLong)
+
+	_, err = normalizeCachePublicPaths(true, edgeconfig.CacheShareScopePublicPaths, []string{"/" + strings.Repeat("a", maxCacheScopePathLength)})
+	require.EqualError(t, err, errProxyRouteCachePathTooLong)
+
+	atLimit, err := normalizeCacheExcludePaths(true, []string{"/" + strings.Repeat("a", maxCacheScopePathLength-1)})
+	require.NoError(t, err)
+	assert.Len(t, atLimit, 1)
+}
+
+func TestApplyCachePatchPreservesAndClearsScopeFields(t *testing.T) {
+	route := &cpsite.ProxyRoute{
+		CacheEnabled:      true,
+		CachePolicy:       "static",
+		CacheRules:        "[]",
+		CacheShareScope:   "public_paths",
+		CachePublicPaths:  `["/assets/"]`,
+		CacheExcludePaths: `["/private/"]`,
+	}
+	newExclude := []string{"/download/"}
+	require.NoError(t, applyCachePatch(route, SettingsPatch{CacheExcludePaths: &newExclude}))
+	assert.Equal(t, "public_paths", route.CacheShareScope)
+	assert.Equal(t, `["/assets/"]`, route.CachePublicPaths)
+	assert.Equal(t, `["/download/"]`, route.CacheExcludePaths)
+
+	disabled := false
+	require.NoError(t, applyCachePatch(route, SettingsPatch{CacheEnabled: &disabled}))
+	assert.False(t, route.CacheEnabled)
+	assert.Empty(t, route.CacheShareScope)
+	assert.Equal(t, "[]", route.CachePublicPaths)
+	assert.Equal(t, "[]", route.CacheExcludePaths)
 }

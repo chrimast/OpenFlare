@@ -1,6 +1,7 @@
 use super::config::{
-    deserialize_null_default_vec, Assets, CachePolicy, Config, LimitConfig, OriginErrorPage,
-    PoWPageConfig, Route, RouteCache, ServiceWorker, WafDocument,
+    deserialize_null_default_vec, Assets, CachePolicy, CacheShareScope, Config, LimitConfig,
+    OriginErrorPage, PoWPageConfig, Route, RouteCache, RouteCacheAdvanced, ServiceWorker,
+    WafBlockPage, WafDocument,
 };
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -35,6 +36,14 @@ struct SharedRoute {
     cache_policy: String,
     #[serde(default)]
     cache_rules: Vec<String>,
+    #[serde(default)]
+    cache_share_scope: String,
+    #[serde(default)]
+    cache_public_paths: Vec<String>,
+    #[serde(default)]
+    cache_exclude_paths: Vec<String>,
+    #[serde(default)]
+    cache_advanced: Option<RouteCacheAdvanced>,
 }
 
 #[derive(Default, Deserialize)]
@@ -60,6 +69,8 @@ struct AssetBundle {
     #[serde(default)]
     origin_error_html: String,
     #[serde(default)]
+    waf_block_html: String,
+    #[serde(default)]
     service_worker_script: String,
     #[serde(default)]
     service_worker_offline_html: String,
@@ -77,6 +88,7 @@ struct Settings {
     origin_error_page_enabled: bool,
     origin_error_page_status_codes: Vec<String>,
     origin_error_page_get_only: bool,
+    waf_block_page_enabled: bool,
     sw_offline_enabled: bool,
     sw_offline_domains: Vec<String>,
     pow_page: PoWPageConfig,
@@ -110,6 +122,16 @@ impl SharedSnapshotEnvelope {
         } else {
             None
         };
+        let waf_block_page = if settings.waf_block_page_enabled {
+            if assets.waf_block_html.trim().is_empty() {
+                bail!("shared snapshot is missing the WAF block page asset");
+            }
+            Some(WafBlockPage {
+                html: assets.waf_block_html,
+            })
+        } else {
+            None
+        };
         let service_worker =
             if settings.sw_offline_enabled && !settings.sw_offline_domains.is_empty() {
                 if assets.service_worker_script.is_empty()
@@ -138,6 +160,7 @@ impl SharedSnapshotEnvelope {
             default_server_return_status: 421,
             max_request_body: 64 * 1024 * 1024,
             origin_error_page,
+            waf_block_page,
             service_worker,
             websocket: true,
             cache,
@@ -164,9 +187,25 @@ impl SharedRoute {
                 &settings.default_limit_req_per_ip,
             ),
         };
-        route.cache = self.cache_enabled.then_some(RouteCache {
+        let cache_key = self
+            .cache_advanced
+            .as_ref()
+            .and_then(|adv| adv.cache_key.clone());
+        route.signed_url = self
+            .cache_advanced
+            .and_then(|adv| adv.signed_url)
+            .filter(|su| su.enabled);
+        route.cache = self.cache_enabled.then(|| RouteCache {
             policy: self.cache_policy,
             rules: self.cache_rules,
+            share_scope: match self.cache_share_scope.trim().to_ascii_lowercase().as_str() {
+                "public_paths" => CacheShareScope::PublicPaths,
+                "edge_protected" => CacheShareScope::EdgeProtected,
+                _ => CacheShareScope::OriginExplicit,
+            },
+            public_paths: self.cache_public_paths,
+            exclude_paths: self.cache_exclude_paths,
+            cache_key,
         });
         route
     }
@@ -218,4 +257,49 @@ fn expand_status_codes(tags: &[String]) -> Result<Vec<u16>> {
     codes.sort_unstable();
     codes.dedup();
     Ok(codes)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::SharedSnapshotEnvelope;
+
+    fn envelope_json(settings: &str, assets: &str) -> String {
+        format!(
+            r#"{{
+                "schema_version": 1,
+                "contract_version": 4,
+                "required_capabilities": [],
+                "snapshot": {{
+                    "routes": [],
+                    "waf": {{}},
+                    "edge_config": {settings}
+                }},
+                "assets": {assets}
+            }}"#
+        )
+    }
+
+    #[test]
+    fn waf_block_page_decodes_disabled_missing_and_present_assets() {
+        let legacy: SharedSnapshotEnvelope = serde_json::from_str(&envelope_json("{}", "{}")).unwrap();
+        assert!(legacy.compile().unwrap().waf_block_page.is_none());
+
+        let missing: SharedSnapshotEnvelope = serde_json::from_str(&envelope_json(
+            r#"{"waf_block_page_enabled":true}"#,
+            r#"{"waf_block_html":"   "}"#,
+        ))
+        .unwrap();
+        assert!(missing.compile().is_err());
+
+        let enabled: SharedSnapshotEnvelope = serde_json::from_str(&envelope_json(
+            r#"{"waf_block_page_enabled":true}"#,
+            r#"{"waf_block_html":"<main>{{request_id}}</main>"}"#,
+        ))
+        .unwrap();
+        let compiled = enabled.compile().unwrap();
+        assert_eq!(
+            compiled.waf_block_page.unwrap().html,
+            "<main>{{request_id}}</main>"
+        );
+    }
 }

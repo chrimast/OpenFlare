@@ -12,6 +12,8 @@ import type {
   AccessLogList,
   AccessLogOverview,
   AccessLogOverviewFilters,
+  CacheAnalyticsFilters,
+  CacheAnalyticsResponse,
   FoldedAccessLogFilters,
   FoldedAccessLogIPFilters,
   FoldedAccessLogIPList,
@@ -46,6 +48,15 @@ export class AccessLogService extends OpenFlareBaseService {
     filters: AccessLogOverviewFilters = {},
   ): Promise<AccessLogOverview> {
     return this.get<AccessLogOverview>('/overview', buildSearchParams(filters));
+  }
+
+  static getCacheAnalytics(
+    filters: CacheAnalyticsFilters = {},
+  ): Promise<CacheAnalyticsResponse> {
+    return this.get<CacheAnalyticsResponse>(
+      '/cache-analytics',
+      buildSearchParams(filters),
+    );
   }
 
   static listFolds(

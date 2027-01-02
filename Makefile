@@ -7,6 +7,7 @@ MODULE := $(shell cd backend && go list -m)
 swagger:
 	tools/codegen/swagger.sh
 	go run ./tools/codegen/generate-automation-catalog
+	go run ./tools/codegen/generate-api-clients
 
 license:
 	tools/lint/update_go_license.sh

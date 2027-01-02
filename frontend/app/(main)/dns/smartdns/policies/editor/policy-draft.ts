@@ -55,7 +55,8 @@ export function createPolicyDraft(policy?: SmartDNSPolicy): PolicyDraft {
     priority: String(policy?.priority ?? 100),
     ttl: String(policy?.ttl ?? 60),
     maxAnswers: String(policy?.max_answers ?? 1),
-    enabled: policy?.enabled ?? true,
+    // New policies start disabled so they can be simulated before taking effect.
+    enabled: policy?.enabled ?? false,
     fallback:
       policy?.fallback_strategy && policy.fallback_strategy !== 'lowest_load'
         ? policy.fallback_strategy
@@ -77,9 +78,31 @@ export function createPolicyDraft(policy?: SmartDNSPolicy): PolicyDraft {
   };
 }
 
+const maxPolicyNameLength = 128;
+
+export function createPolicyCopyDraft(
+  source: SmartDNSPolicy,
+  copySuffix: string,
+): PolicyDraft {
+  const draft = createPolicyDraft(source);
+  const suffixLen = Array.from(copySuffix).length;
+  const baseLimit = Math.max(0, maxPolicyNameLength - suffixLen);
+  const baseName = Array.from(draft.name.trim())
+    .slice(0, baseLimit)
+    .join('')
+    .trimEnd();
+  return {
+    ...draft,
+    name: `${baseName}${copySuffix}`,
+    enabled: false,
+    graph: structuredClone(draft.graph),
+  };
+}
+
 export function buildPolicyPayload(
   draft: PolicyDraft,
   policy?: SmartDNSPolicy,
+  inheritedNodeIds?: string[],
 ): SmartDNSPolicyInput {
   const mode = draft.mode === 'load_balance' ? 'load_balance' : 'smart';
   const priority = Number(draft.priority);
@@ -109,7 +132,7 @@ export function buildPolicyPayload(
       },
       use_tag_weights: draft.preset.useTagWeights,
       filters: {
-        node_ids: policy?.config?.filters?.node_ids ?? [],
+        node_ids: policy?.config?.filters?.node_ids ?? inheritedNodeIds ?? [],
         countries: draft.preset.countries,
         tags: draft.preset.tags,
       },
